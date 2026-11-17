@@ -1,5 +1,5 @@
-# main_rule.py 평가 env 조건 — 시뮬레이션 실행에 쓰는 env_config 만 (실행 설정은 rule_evaluation/config/rule.yaml).
-# env_rule.yaml -> role_rule.yaml -> task_rule.yaml 순으로 합침. 값은 training/config 와 같게 유지 (tests/role/test_config.py).
+# main_mc.py 평가 env 조건 — 시뮬레이션 실행에 쓰는 env_config 만 (실행 설정은 mc_evaluation/config/mc.yaml).
+# env_mc.yaml -> role_mc.yaml -> task_mc.yaml 순으로 합침. 값은 training/config 와 같게 유지 (tests/role/test_config.py).
 # 학습 전용 (PPO · 병렬 수집 · 네트워크 · 보상) 과 GUI 설정은 뺌 — 보상은 평가 지표 · 행동에 영향 없음
 env_config:
   # ---- frontier 할당 (explore): 덩어리 (DBSCAN) -> 1 단계 덩어리 선택 (점수 차례) -> 같은 덩어리 m 대면 구간 분할 · 2 단계 배정 ----
@@ -37,3 +37,12 @@ env_config:
       w_x: 2.0                  # RESCUE 발견 후 만료 (/ N_T)
       w_dup: 0.5                # 할당 충돌 (코드에서 / N_T, 결정당 1 회)
       w_ts: 0.2                 # 자발적 목표 전환 penalty (/ N_T)
+
+  # ---- CBBA 구조 할당 (policies/cbba.py, env/role/simulation.py _run_cbba — rescue cbba 조합) ----
+  #   경로 점수 S_i(p) = Σ_{j ∈ p} λ^(τ_ij(p) - t) 1[τ_ij(p) <= τ_j] (τ_ij = 현재 위치에서 p 순서대로 BFS 이동한 도착 시각),
+  #   삽입 후 경로의 어느 생존자라도 마감을 넘기면 불가, 번들 최대 길이 = 남은 용량. 그룹 안 동기 라운드 (번들 -> 합의), 동률은
+  #   번호 작은 UAV. 재결정 때 번들 앞쪽 len(b) - n_reset 개 유지 (재결정하지 않는 RESCUE UAV 는 실행 중인 첫 항목만)
+  cbba:
+    lambda: 0.99                # 시간 할인 λ
+    n_reset: all_but_first      # 정수 또는 all_but_first (실행 중인 첫 항목만 유지)
+    max_rounds_factor: 1.0      # 합의 라운드 상한 = 계수 x N_t (입찰 대상 수) x D (그룹 통신 그래프 지름)

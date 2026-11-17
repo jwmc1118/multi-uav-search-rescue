@@ -1,9 +1,9 @@
-"""(role, task) = (rule, rule) 모드 학습 루프 rollout == rule_evaluation/run_rules.py (default) 결과 점검.
+"""greedy_greedy_greedy 조합 학습 루프 rollout == mc_evaluation/run_mc.py (default) 결과 점검.
 
     python -m tests.role.test_role_rule_equiv [episodes]
 
-학습 rollout 경로 (RolePPOTorchPolicy.compute_actions -> RoleEnv.step, 구성요소 (components) 전부 rule) 와
-규칙 실행 경로 (RoleSimulation.step(RuleDecider()) — run_rules.py default) 를 같은 seed 로 돌려
+학습 rollout 경로 (RolePPOTorchPolicy.compute_actions -> RoleEnv.step, 구성요소 (components) 전부 greedy) 와
+규칙 실행 경로 (RoleSimulation.step(RuleDecider()) — run_mc.py default) 를 같은 seed 로 돌려
 매 step UAV 위치 / 역할 / 목표와 에피소드 결과(구조 · 만료 · 길이)가 완전히 같은지 확인한다.
 """
 import sys
@@ -41,14 +41,14 @@ def trace_rollout(env, prep, policy, seed):
 
 def main(episodes=5):
     register_all()
-    cfg = base_config(mode=("rule", "rule"))
+    cfg = base_config(mode=("greedy", "greedy", "greedy"))
     env, prep, policy = make(cfg)
     for s in range(episodes):
         a, ra = trace_rules(cfg["env_config"], s)
         b, rb = trace_rollout(env, prep, policy, s)
         assert ra == rb and a == b, f"seed {s}: rules {ra} vs rollout {rb}"
         print(f"  seed {s}: identical {len(a)} steps, rescued/expired/len {ra}")
-    print("test_role_rule_equiv: (rule, rule) rollout == run_rules default")
+    print("test_role_rule_equiv: greedy_greedy_greedy rollout == run_mc default")
 
 
 if __name__ == "__main__":

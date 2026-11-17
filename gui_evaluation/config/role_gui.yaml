@@ -12,12 +12,17 @@ env_config:
                                 #   부족분 >= return_min_deficit -> RESCUE, EXPLORE, RETURN / 그 외 (cap_max 포함) -> RESCUE, EXPLORE
                                 #   (그룹 belief 발견 수 = N_T 면 EXPLORE 제외, 전부 막히면 RETURN)
 
-  # ---- 그리디 정책 (policies/role_rules.py RuleDecider, run_rules · main rules 모드 · rule 헤드) ----
+  # ---- 그리디 규칙 (policies/role_rules.py RuleDecider — greedy 구성요소, run_mc, 마스크 위반 대체) ----
   #   role + rescue (주기 · 이벤트 "1", 그룹): 차례 (급한 생존자에 가장 가까운 UAV) 의 담당 후보 생존자 -> RESCUE,
   #     없으면 EXPLORE (용량 0 RETURN)
   #   role + rescue (이벤트 "2" / "3" / "4", 한 대): 용량 0 RETURN, 할당 가능 생존자 있음 -> RESCUE (여유 시간 τ - t - d 최소 -> 생존자 번호), 없으면 EXPLORE
   #   explore 1 단계: 담당 후보 덩어리 (아래 1 단계 차례), 담당 후보가 없으면 같은 점수 최대 덩어리.
   #     2 단계: 참여자 전원 1:1 Hungarian (구간까지 BFS 거리 합 최소, goal 우대 없음)
+  # ---- CBBA (policies/cbba.py — cbba 구성요소, 설정은 task.yaml cbba) ----
+  #   cbba_cbba_greedy: 재결정 UAV 중 용량 > 0 ∪ 재결정하지 않는 RESCUE UAV 끼리 번들 합의 -> 용량 0 RETURN, 번들 있음 RESCUE
+  #     (첫 항목), 없음 EXPLORE (막히면 RETURN)
+  #   learn_cbba_greedy: 역할은 모델, RESCUE 를 고른 UAV ∪ 재결정하지 않는 RESCUE UAV 끼리 번들 합의 (번들이 비면 EXPLORE —
+  #     rescue_fallback). RESCUE 마스크에 |A_g| > n^res_<i (그룹 누군가가 마감 안에 닿는 생존자 수 > 앞 차례 RESCUE 수)
 
   # ---- 이벤트 (env/role/simulation.py) ----
   # Role 재결정 — 대상 UAV 만 역할부터 다시 결정하고 하위 할당 (생존자 / 덩어리 + 구간 / depot) 까지 다시, 나머지는 유지:
@@ -29,20 +34,26 @@ env_config:
   #   목표 유효 (관측 goal_valid): "2" / "3" / "4" 면 꺼짐, periodic · "1" 은 유지 (기존 목표가 관측에 그대로)
   #   RESCUE 재결정: 자기 현재 목표도 후보 (재결정하지 않는 UAV 가 맡은 생존자만 막음). EXPLORE 재결정: 지금 덩어리도 후보
   #   같은 생존자 / 덩어리를 다시 고르면 새 학습 표본이 아님
-  # 결정 순서 (policies/decision_order.py, 그리디 / 학습 공통, 한 대가 결정할 때마다 남은 대상으로 다시 계산):
-  #   role 차례 = 여유 시간 σ 가 작은 생존자부터 가장 가까운 UAV (닿는 UAV 가 없으면 가까운 생존자 거리 -> 용량 -> 번호),
-  #   RESCUE 를 고르면 바로 생존자 할당 (다음 role 차례는 그 선택을 반영해 다시 계산),
-  #   1 단계 차례 = 남은 UAV x 닿는 덩어리 쌍 중 점수 (N_m / (n_m + 1)) / (d + 1)^α 최대 쌍 (task.yaml explore.order_dist_alpha,
-  #     동률: 큰 덩어리 -> 슬롯 -> 거리 -> 번호, 한 대마다 n 갱신),
+  # 결정 순서 (그룹 모드 = periodic / "1", policies/decision_order.py resolve_order — env · 모델 같은 함수, 한 대가 결정할 때마다
+  # 남은 대상으로 다시 계산. 순서는 그 단계를 결정하는 방법에 딸린다):
+  #   role 차례  role_front = 여유 시간 σ 가 작은 생존자부터 가장 가까운 UAV (닿는 UAV 가 없으면 가까운 생존자 거리 -> 용량 ->
+  #                번호), RESCUE 를 고르면 바로 생존자 할당 — greedy_greedy_greedy, learn_greedy_greedy
+  #              id = 그룹 안 번호 오름차순 — learn_cbba_greedy (생존자는 역할이 모두 정해진 뒤 CBBA), learn_learn_learn (바로 rescue)
+  #              CBBA 번들 (차례 없음) — cbba_cbba_greedy
+  #   1 단계 차례  explore greedy = 남은 UAV x 닿는 덩어리 쌍 중 점수 (N_m / (n_m + 1)) / (d + 1)^α 최대 쌍 (task.yaml
+  #                explore.order_dist_alpha, 동률: 큰 덩어리 -> 슬롯 -> 거리 -> 번호, 한 대마다 n 갱신), explore learn = id
   #   2 단계 = 그 덩어리를 고른 UAV + 기존 배정자를 거리 합 최소 Hungarian 으로 구간 배정 (env, 학습 없음)
   # 덩어리 쪼개짐 / 합쳐짐은 재결정 없이 소속만 이어 붙인다
+  order:
+    role: auto                  # auto = 조합이 정함 (위) | role_front (rescue greedy / learn 일 때만) | id (role learn 일 때만)
+                                #   auto 와 다르면 run / best_model 이름에 꼬리 _rf / _id (예: learn_learn_learn_rf = ablation: 역할 순서만 role_front, 탐색 1 단계는 그대로 id)
   events:
     goal_latch_outside_steps: 3 # explore 목표 셀 유지 (goal latch): 관측되어 frontier 가 아님 / 도달 불가 / 내 구간 밖에 이만큼
                                 #   연속일 때만 변경
     no_segment_steps: 3         # rebalance 후 내 구간이 없는 상태가 이만큼 연속이면 이벤트 "4" (목표 무효)
     comm_hysteresis: 2          # 통신 링크: 생성 거리 <= R_c, 해제 거리 > R_c + 이 값 (그룹 / belief / 보상 / 특징 공통, 0 = 끔)
     log_events: true            # 이벤트 / 역할 전환 / 목표 변경 기록 (info event_stats, custom_metrics)
-    log_dir: null               # 에피소드 로그 JSON 폴더 (null = 저장 안 함. run_rules 는 results/rules/event_logs/<tag>)
+    log_dir: null               # 에피소드 로그 JSON 폴더 (null = 저장 안 함. run_mc 는 results/run_mc/event_logs/<tag>)
     period: 10                  # 주기 재결정 간격 (step, >= 1): t % period == 0 (t = 0 포함) 이면 alive UAV 전원
 
   # ---- 보상 (env/role/simulation.py role_rewards, training/role/ppo.py 결정 단위 SMDP) ----

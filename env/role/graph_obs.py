@@ -4,13 +4,18 @@
 정보 구조 (belief): UAV i 는 자기 n-hop 통신 그룹의 병합된 지식으로 그래프를 만들고 GNN 은 그 위에서 로컬로 계산한다
 (GNN 층 = 통신 라운드가 아님). 그룹이 모르는 생존자는 그래프에 없다. 그룹 밖 UAV 는 마지막 기록이 있으면 메모리 노드로 들어간다.
 노드 특징의 좌표는 절대 정규화 (x / X, y / Y) (frame.normalized), 상대 위치는 간선 특징에만 넣는다.
-BFS 거리는 모두 BFS / d_max (도달 불가 1). 같은 이벤트의 순차 결정 중 앞 차례 결정 (역할, 목표) 은 모델이 결정마다 반영한다.
+BFS 거리는 모두 BFS / d_max (도달 불가 1). 같은 이벤트의 순차 결정 중 앞 차례 결정 (역할, 목표, κ) 은 모델이 결정마다 반영한다.
 depot 은 노드가 아니다 (U 노드의 depot BFS 특징 · σ 의 depot 경유 ETA 로만 들어간다).
 
 노드 (종류별 특징)
     U (UAV)   x, y, c / c_max, 역할 one-hot (3), 목표 위치 (x_g, y_g) (goal_point, 없으면 현재 위치), depot 까지 BFS,
               그룹 연결도 ω^g = (|U_l| - 1) / (|U| - 1), linked ℓ (1 = 현재 그룹 / 0 = 메모리 노드),
-              age a = min(1, (t - t_last) / T_age) (연결 노드 0)                                                     = 12
+              age a = min(1, (t - t_last) / T_age) (연결 노드 0),
+              확정 κ (UAV i 가 결정하는 그래프에서, 단계별 — 순서 방식과 무관):
+                역할 단계 (role · rescue 그래프)  1 = 이번 이벤트에서 재결정하지 않음 (env 관측 team_kappa) 또는 i 보다 먼저 역할을
+                  정함 (rescue learn / greedy 는 생존자까지, rescue cbba 의 RESCUE 는 생존자 없이 — 목표 없음, EXPLORE 는 덩어리 없이)
+                탐색 1 단계 (explore 그래프)  1 = 이번 1 단계에 참여하지 않음 또는 i 보다 먼저 덩어리를 고름
+                i 자신 · 메모리 노드는 0                                                                                 = 13
               U 노드 = 현재 그룹 (linked 1) + 기록이 있는 그룹 밖 UAV (linked 0, 메모리 노드), 상한 = 전체 UAV 수
     S (생존자, s_max)  x, y, 골든타임 경과 비율 min(t / τ, 1)                                                      = 3
     F (frontier 덩어리, k_max)  p^f_m = c* 의 x, y, size_feat(셀 수)                                                = 3
@@ -38,13 +43,14 @@ depot 은 노드가 아니다 (U 노드의 depot BFS 특징 · σ 의 depot 경�
     rescue      후보 = S pointer attention (key 에 U–S 간선)
     explore     후보 = F pointer attention (key 에 U–F 간선). 1 단계만 — 2 단계 구간 배정은 env 의 거리 Hungarian
 목표 지점 g_l: RESCUE = 목표 생존자, EXPLORE = 세그먼트 medoid (없으면 goal 셀), RETURN = depot, 없으면 현재 위치
-(순차 디코딩 중 이번 이벤트에 1 단계를 고른 UAV 는 고른 덩어리의 p^f = 그 UAV 에게 가장 가까운 셀).
+(순차 디코딩 중 이번 이벤트에 1 단계를 고른 UAV 는 고른 덩어리의 p^f = 그 UAV 에게 가장 가까운 셀, rescue cbba 에서 RESCUE 를
+고른 UAV 는 생존자가 아직 없으므로 "목표 없음" = 현재 위치 · 목표 생존자 -1).
 S 노드 순서 (UAV 마다): i 의 할당 가능 후보 (아직 아무도 맡지 않음 · 시간 안에 닿음, BFS 가까운 순) 먼저 -> 나머지 아는 생존자
 (그룹이 맡음 / i 는 못 닿음, BFS 순), 최대 s_max. 할당 행동 = S 인덱스 (0 .. s_max - 1) 또는 s_max + F 인덱스.
 """
 import math
 
-FU, FS, FF, FC = 12, 3, 3, 4
+FU, FS, FF, FC = 13, 3, 3, 4
 EUU, EUS, EUF, ESS, EFF, ESF = 4, 3, 2, 3, 3, 3
 DIST_CLIP = 4.0                  # U–U 거리 / R_c 상한
 SIZE_REF = 100                   # 크기 특징 기준 셀 수 기본값 (explore.size_ref)
@@ -58,7 +64,7 @@ def size_feat(n, c_ref=SIZE_REF):
 
 # 특징 이름 (tests/role/print_obs_spec.py 와 모델 build 순서가 같다)
 U_FEATURES = ("x", "y", "cap", "role_explore", "role_rescue", "role_return", "goal_x", "goal_y", "depot_bfs",
-              "omega_group", "linked", "age")
+              "omega_group", "linked", "age", "kappa")
 S_FEATURES = ("x", "y", "elapsed")
 F_FEATURES = ("x", "y", "size")
 CONTEXT_FEATURES = ("rho_undiscovered", "eta_unexplored", "nu_found_unrescued", "time_elapsed")

@@ -1,6 +1,7 @@
 """학습 그래프 (논문용) — result.json / progress(_prev).csv 와 학습 모델의 평가 기록 (eval_latest.json) 으로 그림 6 개
 (논문용 5 개 + 진단 1 개). 기준선 정책은 실행하지 않는다 — 기준선 구조율은 env.yaml eval.baselines 의 숫자
-(조합 이름: rule_rule_rule / learn_rule_rule / learn_learn_learn, null 은 표시 안 함, 색 · 선 스타일 = training/behavior.py BASELINES).
+(조합 이름: greedy_greedy_greedy / cbba_cbba_greedy / learn_greedy_greedy / learn_cbba_greedy / learn_learn_learn, null 은 표시 안 함,
+색 · 선 스타일 = training/behavior.py BASELINES).
 
     fig_training_performance  (a) 고정 seed 평가 구조율 (평균 ± std, 기준선 수평선, best) (b) 학습 에피소드 구조 · 만료 · 발견율
                               (c) 평균 에피소드 길이 (d) 평균 구조 시각 (발견 -> 구조 step)
@@ -8,7 +9,7 @@
                               (f) UAV 당 에피소드 역할 전환 수 (자발적 / 강제)
     fig_rewards               항목별 한 패널 (UAV 당 에피소드 합, 패널마다 y 범위 독립): Role 합계 | 팀 항 | 늦지 않은 발견 |
                               전환 penalty / Rescue 합계 | 대기 | 발견 후 만료 | 할당 충돌 | 목표 전환 / Explore 합계 | 미발견 |
-                              목표 전환 (rule 인 구성요소 행은 제목에 (rule))
+                              목표 전환 (학습하지 않는 구성요소 행은 제목에 (greedy) / (cbba))
     fig_learning              (a) critic explained variance (V^role / V^res / V^exp) (b) 정책 entropy (c) iteration 당 결정
                               (학습 표본) 수 — 네트워크별 role / rescue / explore 세 줄 (learn 이 아닌 구성요소 줄은 숨김, run_meta.json)
     fig_behavior              최근 평가 (고정 seed, greedy, 학습 모델) 의 에피소드 진행률 10 % 구간 평균:
@@ -284,7 +285,7 @@ REWARD_ROWS = (
     ("explore", "Explore", [("total", EXPLORE_ITEMS), ("undiscovered", ("task_undiscovered",)),
                             ("target switch", ("task_switch_explore",))]),
 )
-MODE_TAG = {"rule": " (rule)", "learn": ""}                                   # 학습하지 않는 구성요소 행 제목 꼬리
+MODE_TAG = {"greedy": " (greedy)", "cbba": " (cbba)", "learn": ""}           # 학습하지 않는 구성요소 행 제목 꼬리
 
 
 def _sum_cols(rows, items):
@@ -296,7 +297,7 @@ def _sum_cols(rows, items):
 
 
 def fig_rewards(logdir, rows, x, window):
-    """Role / Rescue / Explore 행, 보상 항목별 패널. rule 인 구성요소 행은 제목에 (rule) (값은 로그용으로 유지)."""
+    """Role / Rescue / Explore 행, 보상 항목별 패널. 학습하지 않는 구성요소 행은 제목에 (greedy) / (cbba) (값은 로그용으로 유지)."""
     modes = _modes(logdir)
     ncol = max(len(r[2]) for r in REWARD_ROWS)
     fig, ax = plt.subplots(len(REWARD_ROWS), ncol, figsize=(3.6 * ncol, 3.0 * len(REWARD_ROWS)), squeeze=False)
@@ -323,14 +324,14 @@ def fig_rewards(logdir, rows, x, window):
 # ---------------------------------------------------------------- 그림 3
 
 def _modes(logdir):
-    """run 의 구성요소 모드 {role, rescue, explore: rule | learn} (run_meta.json -> 폴더 이름 -> params.json)."""
+    """run 의 구성요소 모드 {role, rescue: greedy | cbba | learn, explore: greedy | learn} (run_meta.json -> 폴더 이름 -> params.json)."""
     from eval_common.model_loader import components_from_meta
     comp = components_from_meta(_load_json(logdir, "run_meta.json"), logdir, _load_json(logdir, "params.json"))
     return {k: v["mode"] for k, v in comp.items()}
 
 
 def _nets(logdir):
-    """그릴 네트워크 (role / rescue / explore) — learn 인 구성요소만 (rule 은 학습 지표가 0 이라 뺀다)."""
+    """그릴 네트워크 (role / rescue / explore) — learn 인 구성요소만 (greedy / cbba 는 학습 지표가 0 이라 뺀다)."""
     modes = _modes(logdir)
     return [k for k in HEAD_COLOR if modes[k] == "learn"]
 
@@ -340,7 +341,7 @@ def _net_lines(nets, key):
 
 
 def fig_learning(logdir, rows, x, window):
-    """(a) critic EV (V^role / V^res / V^exp) (b) 정책 entropy (c) train batch 당 학습 결정 수 — 네트워크별 (rule 인 네트워크 제외)."""
+    """(a) critic EV (V^role / V^res / V^exp) (b) 정책 entropy (c) train batch 당 학습 결정 수 — 네트워크별 (learn 인 네트워크만)."""
     nets = _nets(logdir)
     fig, ax = plt.subplots(1, 3, figsize=(15, 4.2))
     _panel(ax[0], x, rows, _net_lines(nets, _STATS + "vf_explained_var_{}"),
@@ -352,7 +353,7 @@ def fig_learning(logdir, rows, x, window):
 
 
 def fig_diagnostics(logdir, rows, x, window):
-    """진단 (논문용 아님): 네트워크별 approx KL · clip 비율 (rule 인 네트워크 제외), 결정 시점 메모리 노드 수 · 평균 age."""
+    """진단 (논문용 아님): 네트워크별 approx KL · clip 비율 (learn 인 네트워크만), 결정 시점 메모리 노드 수 · 평균 age."""
     nets = _nets(logdir)
     fig, ax = plt.subplots(2, 2, figsize=(11, 7.5))
     _panel(ax[0][0], x, rows, _net_lines(nets, _STATS + "approx_kl_{}"), "Approx. KL (old → new policy)", "approx KL (nats)",
@@ -489,7 +490,7 @@ def fig_undiscovered(logdir):
 
 def save_figures(logdir, baselines=None, ema_window=10):
     """그림 6 개 (FIGS, .png + .pdf) 를 logdir 에 저장. 기록이 없으면 아무것도 안 함. 반환: 저장한 그림 이름.
-    baselines = env.yaml eval.baselines ({rule_rule_rule, learn_rule_rule, learn_learn_learn: 구조율 또는 None})."""
+    baselines = env.yaml eval.baselines ({조합 이름: 구조율 또는 None}, 이름 = training/behavior.py BASELINES)."""
     rows = read_progress(logdir)
     if not rows:
         return []

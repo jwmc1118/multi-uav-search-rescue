@@ -15,10 +15,38 @@ explore_front (B-3) K = 그룹 덩어리 슬롯 (크기 내림차순), n_m = 배
     그룹마다 score 최대 쌍 -> 그 UAV 가 다음 차례, 담당 후보 = 그 덩어리 (빈 덩어리 우선 단계 없음). 한 대 결정할 때마다
     호출부가 n_m 을 갱신해 다시 부른다. 동률: 큰 덩어리 -> 슬롯 순 -> 거리 -> UAV 번호.
 seg_front (B-5)     덩어리마다 참여자 P, 남은 구간을 크기 내림차순 -> 구간 번호, 그 구간에 가장 가까운 참여자 (거리, 번호).
+id_front            그룹마다 남은 UAV 중 번호가 가장 작은 UAV (담당 후보 없음) — role · explore 1 단계를 학습하는 조합의 기본 순서.
+
+순서는 그 단계를 결정하는 방법에 딸린다 (resolve_order, 그룹 모드 = periodic / 이벤트 "1" — 한 대 재결정은 순서 문제 없음):
+    role   greedy -> role_front (역할 · 구조 함께), cbba -> cbba (CBBA 번들에서 결정, 차례 없음),
+           learn  -> rescue greedy 면 role_front (한 대씩 번갈아, 구조 = role_front 담당 후보), rescue cbba / learn 면 id
+    explore 1 단계  greedy -> explore_front, learn -> id
+    role.yaml order.role (auto | role_front | id) 로 role 순서만 덮어쓴다 (ablation): role_front 는 rescue 가 greedy / learn 일
+    때만, id 는 role 이 learn 일 때만 허용 (아니면 ValueError).
 """
 import torch
 
 INF = float("inf")
+ROLE_ORDERS = ("auto", "role_front", "id")
+
+
+def resolve_order(modes, role_order="auto"):
+    """{구성요소: 모드}, order.role -> {"role": role_front | id | cbba, "explore": explore_front | id}."""
+    role_order = role_order or "auto"
+    if role_order not in ROLE_ORDERS:
+        raise ValueError(f"order.role {role_order!r} — {ROLE_ORDERS}")
+    if modes["role"] == "cbba":
+        auto = "cbba"
+    elif modes["role"] == "greedy" or modes["rescue"] == "greedy":
+        auto = "role_front"
+    else:
+        auto = "id"
+    role = auto if role_order == "auto" else role_order
+    if role == "role_front" and modes["rescue"] not in ("greedy", "learn"):
+        raise ValueError(f"order.role role_front — rescue 가 greedy / learn 일 때만 (지금 {modes})")
+    if role == "id" and modes["role"] != "learn":
+        raise ValueError(f"order.role id — role 이 learn 일 때만 (지금 {modes})")
+    return {"role": role, "explore": "explore_front" if modes["explore"] == "greedy" else "id"}
 
 
 def _filter(C, key):
@@ -101,3 +129,12 @@ def seg_front(same, rem, avail, d, size):
     sel, row = _per_group(C, same, rem)
     claim = torch.where(sel, row.float().argmax(-1), torch.full((B, N), -1, device=dev, dtype=torch.long))
     return sel, claim
+
+
+def id_front(group, rem):
+    """그룹마다 남은 UAV (rem) 중 번호가 가장 작은 UAV -> sel (B,N) bool."""
+    B, N = rem.shape
+    idx = torch.arange(N, device=rem.device, dtype=torch.float32)
+    C = group & rem[:, None, :]                                                          # [b,i,j]
+    C = _lexmin(C, [idx.view(1, 1, N)])
+    return (C & group).any(1) & rem

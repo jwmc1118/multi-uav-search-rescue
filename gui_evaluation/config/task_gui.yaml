@@ -4,7 +4,7 @@
 # frontier 할당 (덩어리 · 1 단계 점수 · 2 단계; env/role/explore.py, env/role/clusters.py, env/role/simulation.py)
 # 학습: python -m training.train   (env.yaml + role.yaml + task.yaml)
 
-# ==== 1) rescue / explore 네트워크 · 학습 설정 (rule / model / learn 은 env.yaml components — 네트워크마다 독립) ====
+# ==== 1) rescue / explore 네트워크 · 학습 설정 (greedy / cbba / learn 은 env.yaml components — 네트워크마다 독립) ====
 # ---- 네트워크 (models/role/net.py): rescue · explore 두 네트워크 (encoder · GNN · decoder · critic 모두 따로, 공유 파라미터 없음,
 #   env.yaml model.gnn 설정). 입력 그래프는 같음: 노드 U (그룹 전체 — 역할 무관, 연결 + 메모리 노드) · S · F,
 #   관계 S↔U, F↔U, U↔U, S↔S, F↔F, S↔F (U–S / U–F 간선 층마다 갱신)
@@ -101,3 +101,12 @@ env_config:
     order_dist_alpha: 2.0       # 1 단계 차례 (policies/decision_order.py explore_front, env · 그리디 · 학습 모델 공통):
                                 #   남은 UAV j x 닿는 덩어리 m 의 모든 쌍 중 점수 (N_m / (n_m + 1)) / (d_jm + 1)^α 최대 쌍이 다음 차례
                                 #   (N = 덩어리 크기, n = 배정 수, d = BFS 칸 수, 한 대마다 n 갱신). 모델 config 로 자동 복사
+
+  # ---- CBBA 구조 할당 (policies/cbba.py, env/role/simulation.py _run_cbba — rescue cbba 조합) ----
+  #   경로 점수 S_i(p) = Σ_{j ∈ p} λ^(τ_ij(p) - t) 1[τ_ij(p) <= τ_j] (τ_ij = 현재 위치에서 p 순서대로 BFS 이동한 도착 시각),
+  #   삽입 후 경로의 어느 생존자라도 마감을 넘기면 불가, 번들 최대 길이 = 남은 용량. 그룹 안 동기 라운드 (번들 -> 합의), 동률은
+  #   번호 작은 UAV. 재결정 때 번들 앞쪽 len(b) - n_reset 개 유지 (재결정하지 않는 RESCUE UAV 는 실행 중인 첫 항목만)
+  cbba:
+    lambda: 0.99                # 시간 할인 λ
+    n_reset: all_but_first      # 정수 또는 all_but_first (실행 중인 첫 항목만 유지)
+    max_rounds_factor: 1.0      # 합의 라운드 상한 = 계수 x N_t (입찰 대상 수) x D (그룹 통신 그래프 지름)

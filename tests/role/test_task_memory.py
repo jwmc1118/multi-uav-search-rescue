@@ -38,7 +38,7 @@ def rollout_traces(steps=40, seed=1):
 def check_features(traces):
     from models.role.net import knn_adj
     assert U_FEATURES == ("x", "y", "cap", "role_explore", "role_rescue", "role_return", "goal_x", "goal_y", "depot_bfs",
-                          "omega_group", "linked", "age") and FU == 12
+                          "omega_group", "linked", "age", "kappa") and FU == 13
     assert CONTEXT_FEATURES == ("rho_undiscovered", "eta_unexplored", "nu_found_unrescued", "time_elapsed") and FC == 4
     assert EDGE_FEATURES["SF"] == ("dx", "dy", "bfs")
     n_sf = 0

@@ -38,6 +38,19 @@ def write_csv(path, rows, fields=None):
     return path
 
 
+def write_table(path_no_ext, header, rows):
+    """같은 표를 CSV (path.csv) 와 Markdown (path.md) 으로. rows = [[셀 문자열]]. 반환 [csv, md]."""
+    with open(path_no_ext + ".csv", "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(header)
+        w.writerows(rows)
+    lines = ["| " + " | ".join(header) + " |", "|" + "|".join("---" for _ in header) + "|"]
+    lines += ["| " + " | ".join(str(c) for c in r) + " |" for r in rows]
+    with open(path_no_ext + ".md", "w") as f:
+        f.write("\n".join(lines) + "\n")
+    return [path_no_ext + ".csv", path_no_ext + ".md"]
+
+
 def _jsonable(o):
     if isinstance(o, dict):
         return {str(k): _jsonable(v) for k, v in o.items()}

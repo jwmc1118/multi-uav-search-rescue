@@ -2,7 +2,7 @@
 
 bootstrap 은 seed 고정 (재현 가능), 평균의 percentile CI.
 cohen_dz(d)    효과 크기 Cohen's d_z = 평균(d) / 표준편차(d) (ddof 1) + bootstrap percentile CI (같은 resample 방식)
-diff_stats(d)  main_rule 여러 정책 짝 비교 (쌍 A - B 의 seed 별 차이 d): 평균 · bootstrap CI, win / tie / loss 개수, Wilcoxon p
+diff_stats(d)  main_mc 여러 정책 짝 비교 (쌍 A - B 의 seed 별 차이 d): 평균 · bootstrap CI, win / tie / loss 개수, Wilcoxon p
                (차이가 전부 0 이면 1), d_z (표준편차 0 이면 nan). holm(p 목록) = Holm-Bonferroni 보정 p (nan 은 그대로, 개수에서 뺌)
 """
 import warnings

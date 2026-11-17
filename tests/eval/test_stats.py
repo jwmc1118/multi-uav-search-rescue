@@ -1,4 +1,4 @@
-"""main_rule 짝 비교 통계 점검 (eval_common/stats.py diff_stats · holm). scipy 필요 (requirements.txt).
+"""main_mc 짝 비교 통계 점검 (eval_common/stats.py diff_stats · holm). scipy 필요 (requirements.txt).
 
     python -m tests.eval.test_stats
 

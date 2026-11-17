@@ -21,9 +21,9 @@ UAV i 마다 따로 보상 / advantage / value target. rescue · explore 결정�
             (λ = model.custom_model_config.loss.lambda_<k>, c_e^k = <k>.entropy_coeff, clip_k = rescue / explore.clip_param,
             role 은 최상위 clip_param — training/config/role.yaml / task.yaml)
             policy / KL / entropy 마스크 = info <k>_train (결정을 실제로 했고 모델 출력 그대로 실행) & 구간 완료
-            value 마스크 = 결정 step & 구간 완료. 학습하지 않는 네트워크 (env_config.components 가 rule) 의 표본은
+            value 마스크 = 결정 step & 구간 완료. 학습하지 않는 네트워크 (env_config.components 가 greedy / cbba) 의 표본은
             두 마스크 모두 0
-    rule 네트워크: components 가 rule 인 네트워크는 파라미터 requires_grad False
+    학습하지 않는 네트워크: components 가 learn 이 아닌 네트워크는 파라미터 requires_grad False
             (models/role/net.py) 이고 optimizer_fn 이 requires_grad 인 파라미터만 넘겨 optimizer 에서도 빠진다
             advantage 는 네트워크별 마스크 표준화 (평균 0, 표준편차 1, 미니배치 단위). 마스크 합이 0 이면 그 항은 0 (NaN 없음)
             grad_clip (config) 은 optimizer param group 마다 (= 네트워크별) gradient norm clip (RLlib apply_grad_clipping)
@@ -131,7 +131,7 @@ def compute_role_gae(policy, batch, other_agent_batches=None, episode=None):
              "explore": float(policy.config["gamma"])}          # role γ_r / rescue · explore 최상위 gamma
     done = bool(batch[SampleBatch.DONES][-1])
     comp = env_cfg.get("components") or {}
-    trained = {k: comp.get(k, "learn") == "learn" for k in NETWORKS}    # 네트워크별 학습 여부 (rule 은 표본 없음)
+    trained = {k: comp.get(k, "learn") == "learn" for k in NETWORKS}    # 네트워크별 학습 여부 (greedy / cbba 는 표본 없음)
     role_now = np.round(inf["role"]).astype(int)                 # step 의 역할 (결정 후)
     for k in NETWORKS:
         vf = np.asarray(batch[VF[k]], np.float32).reshape(-1, n)
@@ -280,7 +280,7 @@ def after_loss_init(policy, obs_space, action_space, config):
 
 
 def optimizer_fn(policy, config):
-    """네트워크별 param group (actor + critic, 학습하는 파라미터만 — rule 네트워크는 빠짐). group 의 base_lr:
+    """네트워크별 param group (actor + critic, 학습하는 파라미터만 — learn 이 아닌 네트워크는 빠짐). group 의 base_lr:
     role = 최상위 lr, rescue / explore = <k>.lr (NetworkLRSchedule 이 lr_schedule 배율을 곱한다)."""
     groups = {k: [] for k in NETWORKS}
     for name, p in policy.model.named_parameters():
@@ -292,9 +292,10 @@ def optimizer_fn(policy, config):
         groups[k].append(p)
     net_cfg = policy.model.net.cfg
     lr = {k: float(config["lr"] if k == "role" else net_cfg[k]["lr"]) for k in NETWORKS}
-    pg = [{"params": groups[k], "lr": lr[k], "base_lr": lr[k], "net": k} for k in NETWORKS if groups[k]]
-    if not pg:                       # learn 이 없는 정책 (전부 rule — 평가 · 테스트용 정책 생성): 갱신할 파라미터 없음
-        pg = [{"params": list(policy.model.parameters()), "lr": 0.0, "base_lr": 0.0, "net": "none"}]
+    # param group 에 문자열을 넣지 않는다 — RLlib 1.3 TorchPolicy.set_state 가 옵티마이저 상태 전체를 텐서로 바꾸므로 restore 가 실패
+    pg = [{"params": groups[k], "lr": lr[k], "base_lr": lr[k]} for k in NETWORKS if groups[k]]
+    if not pg:                       # learn 이 없는 정책 (평가 · 테스트용 정책 생성): 갱신할 파라미터 없음
+        pg = [{"params": list(policy.model.parameters()), "lr": 0.0, "base_lr": 0.0}]
     return torch.optim.Adam(pg, lr=config["lr"])
 
 

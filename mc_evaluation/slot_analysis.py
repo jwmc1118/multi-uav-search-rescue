@@ -1,11 +1,11 @@
 """S (생존자) / K (frontier 덩어리) 슬롯 잘림 분석 — 규칙 정책만 (ray / 체크포인트 불필요).
 
-    python -m rule_evaluation.slot_analysis                              # 학습 설정 (training/config), seed 0-49, s_max 16
-    python -m rule_evaluation.slot_analysis --s_max 16,24,32,48 --seeds 0-49 --workers 8
+    python -m mc_evaluation.slot_analysis                              # 학습 설정 (training/config), seed 0-49, s_max 16
+    python -m mc_evaluation.slot_analysis --s_max 16,24,32,48 --seeds 0-49 --workers 8
 
 환경 = training.config_loader.load_config() 의 env_config (학습 설정) 에 s_max 만 바꿔서 실행 (규칙 정책도 rescue 후보를
 victim_slots (BFS 가까운 순 상위 s_max) 안에서 고르므로 s_max 가 행동에 영향). 지표는 eval_common/episode.py slot_snapshot.
-출력 (콘솔 표 + results/rule_evaluation/<시각>_slots/):
+출력 (콘솔 표 + results/mc_evaluation/<시각>_slots/):
     per_episode.csv  decisions.csv (결정마다 S / K 잘림)  tables.md (s_max 별 요약 / 조난자 수 구간별 / 시간대별)
 """
 import argparse
@@ -26,7 +26,7 @@ def _work(args):
     from env.role.simulation import RoleSimulation
     from eval_common.episode import RulePolicy, run_episode_detailed
     sim, pol = RoleSimulation(env_cfg), RulePolicy()
-    pol.name = "rule"
+    pol.name = "greedy"
     per, dec = [], []
     for s in seeds:
         m, _, _ = run_episode_detailed(sim, pol, s, timeseries=False, decision_log=dec)
@@ -77,7 +77,7 @@ def main():
     base = dict(base, events=dict(base.get("events") or {}, log_dir=None))
     seeds = parse_seeds(args.seeds)
     s_list = [int(x) for x in args.s_max.split(",")]
-    out = make_run_dir("rule_evaluation", args.tag)
+    out = make_run_dir("mc_evaluation", args.tag)
     t0 = time.time()
     per, dec = [], []
     ctx = mp.get_context("spawn")
@@ -95,7 +95,7 @@ def main():
     write_csv(os.path.join(out, "decisions.csv"), [{k: v for k, v in d.items()} for d in dec])
 
     md = [f"N = {len(base['agents'])}, num_targets {base['num_targets']}, max_episode_len {base['max_episode_len']}, "
-          f"k_max {base.get('cluster', {}).get('k_max')}, seeds {args.seeds} ({len(seeds)}), rule policy\n"]
+          f"k_max {base.get('cluster', {}).get('k_max')}, seeds {args.seeds} ({len(seeds)}), greedy policy\n"]
     hdr = ["s_max", "rescue", "expire", "role dec/ep", "trunc S frac", "dropped S/dec", "dropped S/trunc dec",
            "urgent/dec", "least-slack dropped frac", "n_assignable mean", "n_assignable max", "S-node overflow/ep",
            "trunc K frac", "dropped K/dec", "dropped K cells/dec", "reachable==dropped"]
@@ -133,7 +133,7 @@ def main():
     text = "\n".join(md)
     with open(os.path.join(out, "tables.md"), "w") as f:
         f.write(text)
-    write_json(os.path.join(out, "meta.json"), {"script": "rule_evaluation/slot_analysis.py", "args": vars(args),
+    write_json(os.path.join(out, "meta.json"), {"script": "mc_evaluation/slot_analysis.py", "args": vars(args),
                                                 "env_config": base, "git": git_info(), "elapsed_s": time.time() - t0})
     print(text)
     print(f"[slots] saved {out}  ({time.time() - t0:.0f}s)")

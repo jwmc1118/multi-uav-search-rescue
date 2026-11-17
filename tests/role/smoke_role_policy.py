@@ -2,9 +2,12 @@
 
     python -m tests.role.smoke_role_policy
 
-1) 구성요소 (role, task) 3 조합 (env_config.components) x (rollout -> 네트워크별 SMDP GAE -> learn_on_batch 2 회): NaN 없음,
-   네트워크별 stats 키, rule 네트워크는 마스크 0 (learn 이 없는 조합은 업데이트 생략)
-2) 학습 재생: SampleBatch.ACTIONS 로 순차 디코딩을 재생한 logits = rollout logits (결정한 head / 에이전트에서)
+1) 조합 5 개 + ablation (greedy_greedy_greedy, cbba_cbba_greedy, learn_greedy_greedy, learn_cbba_greedy, learn_learn_learn,
+   learn_learn_learn + order.role role_front — env_config.components / order, learn 구성요소는 무작위 초기화) x (rollout ->
+   네트워크별 SMDP GAE -> learn_on_batch 2 회): NaN 없음, 네트워크별 stats 키, learn 이 아닌 네트워크는 마스크 0 (learn 이 없는 조합은
+   업데이트 생략)
+2) 학습 재생: SampleBatch.ACTIONS 로 순차 디코딩을 재생한 logits = rollout logits (결정한 head / 에이전트에서) — 결정 순서 (role_front /
+   id) 가 관측과 행동만으로 재현된다
    + 모델이 계산한 explore 1 단계 결정 (s1) · RESCUE 할당 = env 가 실제로 한 결정 (explore_valid_s1 / rescue 결정), 마스크 위반 0
 3) 모델 파라미터가 N 과 무관 (N=4 / N=5 state_dict shape 동일), N=4 가중치를 N=5 모델에 실어 한 에피소드 실행
 4) 네트워크별 파라미터 수
@@ -23,7 +26,9 @@ from training.role.ppo import RolePPOTorchPolicy
 from training.config_loader import load_config
 
 STEPS = 120
-COMBOS = [("rule", "rule"), ("learn", "rule"), ("learn", "learn")]         # (role, task)
+COMBOS = [("greedy", "greedy", "greedy", "auto"), ("cbba", "cbba", "greedy", "auto"), ("learn", "greedy", "greedy", "auto"),
+          ("learn", "cbba", "greedy", "auto"), ("learn", "learn", "learn", "auto"),
+          ("learn", "learn", "learn", "role_front")]                                 # (role, rescue, explore, order.role)
 KINDS = ("role", "rescue", "explore")                                             # 네트워크 (stats · 결정 수)
 HEAD_KEYS = [f"{s}_{k}" for k in KINDS
              for s in ("entropy", "n_decisions", "vf_explained_var", "vf_loss", "value_target_mean", "value_target_std",
@@ -32,6 +37,7 @@ ACT_ORDER = ("role", "task")
 
 
 def base_config(n_agents=None, mode=None):
+    """mode = (role, rescue, explore[, order.role]) — env_config.components / order 와 모델 custom_model_config 에 같이 넣는다."""
     y = load_config()
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     for k, v in y.items():
@@ -43,9 +49,12 @@ def base_config(n_agents=None, mode=None):
     if n_agents:
         cfg["env_config"]["agents"] = [dict(cfg["env_config"]["agents"][0]) for _ in range(n_agents)]
     if mode:
-        comp = {"role": mode[0], "rescue": mode[1], "explore": mode[1]}
+        comp = dict(zip(("role", "rescue", "explore"), mode[:3]))
+        order = mode[3] if len(mode) > 3 else "auto"
         cfg["env_config"]["components"] = comp
-        cfg["model"].setdefault("custom_model_config", {})["components"] = comp
+        cfg["env_config"]["order"] = {"role": order}
+        cmc = cfg["model"].setdefault("custom_model_config", {})
+        cmc["components"], cmc["order_role"] = comp, order
     return cfg
 
 
@@ -126,14 +135,16 @@ def check_combos():
             for k in (f"advantages_{h}" if h != "role" else "advantages", f"{h}_train_mask"):
                 assert np.isfinite(batch[k]).all(), (mode, k)
         dec = {h: int(np.sum(batch[f"{h}_train_mask"])) for h in KINDS}
-        pm = dict(zip(("role", "task"), mode))
+        pm = dict(zip(KINDS, mode[:3]))
+        name = "_".join(mode[:3]) + ("" if mode[3] == "auto" else f" (order.role {mode[3]})")
         for h in KINDS:
-            head = "role" if h == "role" else "task"
-            if pm[head] == "rule":
+            if pm[h] != "learn":
                 assert dec[h] == 0 and np.sum(batch[f"{h}_value_mask"]) == 0, (mode, h)
         err = check_replay(policy, batch)
-        if "learn" not in mode:                                        # 학습할 구성요소 없음 (rule 네트워크는 학습 파라미터 없음)
-            print(f"[1] (role, task) {mode}: decisions {dec}  (no learn component — update skipped)  replay max|Δlogit| {err:.1e}")
+        st = env.sim.ev_stats
+        extra = f"  cbba calls {st['cbba_calls']} fallback {st['rescue_fallback']}" if pm["rescue"] == "cbba" else ""
+        if "learn" not in mode[:3]:                                    # 학습할 구성요소 없음 (학습 파라미터 없음)
+            print(f"[1] {name}: decisions {dec}  (no learn component — update skipped)  replay max|Δlogit| {err:.1e}{extra}")
             continue
         for _ in range(2):
             st = policy.learn_on_batch(batch)
@@ -147,7 +158,7 @@ def check_combos():
             assert mm["s1"] == 0 and mm["res"] == 0, f"모델 / env 결정 불일치 {mm}"
         print(f"    model vs env decisions: steps {mm['steps']}, explore s1 {mm['s1_n']} / RESCUE {mm['res_n']} decisions, "
               f"mismatched steps s1 {mm['s1']} / rescue {mm['res']}")
-        print(f"[1] (role, task) {mode}: decisions {dec}  total_loss {float(ls['total_loss']):.4f}  "
+        print(f"[1] {name}: decisions {dec}  total_loss {float(ls['total_loss']):.4f}{extra}  "
               f"ev role/rescue/explore " + "/".join(f"{float(ls[f'vf_explained_var_{k}']):+.2f}" for k in KINDS) + "  "
               f"replay max|Δlogit| {err:.1e}")
 

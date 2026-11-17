@@ -19,18 +19,22 @@ inspector 폭 = main_gui.py INSPECTOR_WIDTH — 레이아웃 (_inspector_geometr
 Controls
 - Space or Play : play / pause          N or Right or Step : single step
 - click a robot card / UAV on the map / 1..9 / Tab : select robot -> 개인 패널, Esc : 해제
-- O : print selected robot's obs to console        M : cycle available combinations (Rule -> Saved role + task rule / separate / joint)
+- O : print selected robot's obs to console        M : cycle available combinations (model-free combos -> best_model folders)
 - while paused: left-drag = obstacles, right-click = add/remove target
 - Change Map : new random obstacle map + targets   Targets : re-place targets only
-- Save/Load : map file   Model : policy window — Source [Saved models] [Training] -> combo (rule_rule_rule, best_model/<combo>) / Run -> model list
+- Save/Load : map file   Model : policy window — Source [Saved models] [Training] -> Role / Rescue / Explore modes / Run -> model list
 - G or Assign Plots : save assignment analysis figures to results/gui_evaluation/<time>_<policy>_t<step>/ and open the folder
-- P (B) or Path : BFS 경로   C : 덩어리 · 구간 색칠 (전체 맵)   L : 할당 연결선 · 중복 추적   H : 전체 맵 범례
+- P (B) or Path : BFS 경로   C : 덩어리 · 구간 색칠 (전체 맵)   L : 할당 연결선 · CBBA 번들 경로 · 중복 추적   H : 전체 맵 범례
 - V : 센서 범위 (UAV 색 반투명) · 통신 범위 (UAV 색 점선 사각형) — 선택 UAV 가 있으면 그 UAV 만, 없으면 전체
 
 결정 정책 (Model 창 / M 키, gui/model_library.py): Source = Saved models (marl_models/best_model) / Training (marl_models/ 의 run).
-Saved: Combo [rule_rule_rule] = 규칙 정책 (모델 없음), [<role>_<rescue>_<explore>] = best_model/<조합>/model_vXX.
-Training: run (marl_models/<조합>_<시각>) -> 체크포인트 (best + 최근).
-조합 (구성요소 모드) 은 모델 경로 하나로 정해진다 (eval_common/model_loader.py: meta.json / run_meta.json, 없으면 fallback).
+Saved: 구성요소별 모드 버튼 Role [greedy][cbba][learn] / Rescue [greedy][cbba][learn] / Explore [greedy][learn] — 조합 규칙
+(eval_common/model_loader.py check_modes) 에 안 맞는 버튼은 막힘 (Role 을 바꾸면 Rescue / Explore 는 맞는 값으로). learn 이 없으면
+모델 없이 실행 (greedy_greedy_greedy, cbba_cbba_greedy), 있으면 그 모드의 best_model/<이름>/model_vXX 목록.
+Training: run (marl_models/<이름>_<시각>) -> 체크포인트 (best + 최근).
+모델의 조합 (구성요소 모드 · role 순서) 은 모델 경로 하나로 정해진다 (eval_common/model_loader.py: meta.json / run_meta.json, 없으면 fallback).
+CBBA 번들 경로 (rescue cbba 조합, L 토글 — 이 조합으로 바꾸면 켜짐): UAV -> 번들[0] (실행 중, 할당 실선) -> 번들[1] -> ... 을 같은
+UAV 색으로 잇고 두 번째 구간부터 (예약) 는 점선, 번들 생존자 옆에 방문 순서 번호. UAV 카드에 번들 목록. 매 프레임 sim.bundle 로 그린다.
 정책 / 모델을 바꾸면 같은 맵 · 조난자로 에피소드를 처음부터 다시 시작.
 화면의 모든 위치 표기는 월드 좌표 (x, y) 이다 (env/core/coords.py: x 오른쪽, y 위쪽, 원점 = 맵 중앙).
 """
@@ -48,7 +52,8 @@ from env.role.simulation import RoleSimulation
 from env.core.modes import Mode
 from env.core.knowledge import frontier_map
 from gui import style
-from gui.model_library import (RULE_COMBO, RunEntry, check_entry, run_checkpoints, saved_combos, saved_models,
+from eval_common.model_loader import COMPONENT_KEYS, COMPONENT_MODES, MODEL_FREE, check_modes, combo_name, combo_of_name
+from gui.model_library import (RunEntry, check_entry, run_checkpoints, saved_combos, saved_models, saved_models_for,
                                summary, training_runs)
 from gui.style import (STYLE, UI, Usage, cluster_color, draw_cell, draw_edges, draw_marker, draw_path, legend_icon,
                        font as style_font)
@@ -91,18 +96,20 @@ def _font(size, bold=False):
 
 
 class Button:
-    """Bottom-bar button. toggle=True shows on/off state by color."""
+    """Bottom-bar button. toggle=True shows on/off state by color, enabled=False = greyed (Model 창의 막힌 모드)."""
 
-    def __init__(self, rect, text, font, toggle=False):
+    def __init__(self, rect, text, font, toggle=False, enabled=True):
         self.rect = pygame.Rect(rect)
         self.text = text
         self.font = font
         self.toggle = toggle
+        self.enabled = enabled
         self.on = False
 
     def draw(self, surface):
         hover = self.rect.collidepoint(pygame.mouse.get_pos())
         color = UI["button_on"] if (self.toggle and self.on) else (UI["button_hover"] if hover else UI["button"])
+        color = color if self.enabled else UI["supply_off"]
         pygame.draw.rect(surface, color, self.rect, border_radius=5)
         t = self.font.render(self.text, True, UI["button_text"])
         surface.blit(t, t.get_rect(center=self.rect.center))
@@ -125,18 +132,21 @@ class GridMap:
         self.auto_save_plots = auto_save_plots
         self._plot_proc = None
         self._plot_q = None
-        # 결정 정책 (Model 창 / M 키): current = None (Rule) 또는 ModelEntry (Saved model_vXX / Training 체크포인트).
-        # 조합 (role / rescue / explore 구성요소 모드) 은 모델 경로로 정해진다 (eval_common/model_loader.py). 학습 모델 정책은 캐시
+        # 결정 정책 (Model 창 / M 키): current = None (모델 없는 조합 self.free_combo) 또는 ModelEntry (Saved model_vXX / Training
+        # 체크포인트). 모델의 조합 (role / rescue / explore 구성요소 모드) 은 모델 경로로 정해진다 (eval_common/model_loader.py).
+        # 학습 모델 정책은 캐시
         self.current = None
-        self.sel = {"source": "saved", "combo": RULE_COMBO, "run": None}   # Model 창의 지금 선택
-        self.last_saved = {}                 # 조합 폴더 -> 마지막으로 고른 ModelEntry (M 키)
+        self.free_combo = MODEL_FREE[0]      # 모델 없이 도는 조합 (current 가 None 일 때)
+        self.sel = {"source": "saved", "run": None, **combo_of_name(self.free_combo)}   # Model 창의 지금 선택 (+ 구성요소 모드)
+        self.last_saved = {}                 # best_model 폴더 -> 마지막으로 고른 ModelEntry (M 키)
         self._policy_cache = {}              # (checkpoint 경로, 수정 시각) -> LightPolicy
         self.overlay_btns = []               # Model 창 버튼 [(Button, (종류, 값))]
         self.episode_seed = 0                # 정책 전환 시 재시작 seed (sample 모드 행동 샘플링)
         self.event_log = []                  # 최근 결정 이벤트 (role 모드 우측 패널)
         self.event_log_lines = 8             # 패널에 보이는 이벤트 로그 줄 수 (공간이 남으면 더)
         self.show_clusters = False           # C: 전체 맵에 덩어리 · 구간 색칠 (G-2 규칙, 선택 UAV 시점)
-        self.show_links = False              # L: 전체 맵에 UAV -> 생존자 연결선 / 중복 추적
+        self.show_links = False              # L: 전체 맵에 UAV -> 생존자 연결선 · CBBA 번들 경로 / 중복 추적 (rescue cbba 면 켜고 시작)
+        self.link_segments = {}              # 마지막으로 그린 UAV 별 연결선 구간 수 (번들 경로 점검용)
         self.show_ranges = True              # V: 전체 맵에 센서 범위 / 통신 범위 (선택 UAV 가 있으면 그 UAV 만)
         self.show_legend = True              # H: 메인 맵 아래 legend 바 (일반 기호, 기본 표시)
         self.use_main, self.use_personal = Usage(), Usage()   # 이번 프레임에 그린 요소 (범례)
@@ -212,7 +222,7 @@ class GridMap:
         self._build_buttons()
         self.running = True
         os.makedirs(MAP_DIR, exist_ok=True)
-        self.sim.set_components({"role": "rule", "rescue": "rule", "explore": "rule"})
+        self.sim.set_components(combo_of_name(self.free_combo))
         self._apply_start(dict(start or {}))
 
     # ---------- bottom-bar buttons ----------
@@ -282,30 +292,30 @@ class GridMap:
         self.buttons["Play"].text = "Pause" if self.playing else "Play"
 
     def _policy_label(self):
-        """결과 폴더 이름용: rule / 조합 요약을 파일 이름으로 쓸 수 있게."""
+        """결과 폴더 이름용: 모델 없는 조합 이름 / 조합 요약을 파일 이름으로 쓸 수 있게."""
         if self.current is None:
-            return "rule"
+            return self.free_combo
         return "".join(c if c.isalnum() or c in "_-" else "_" for c in summary(self.current))[:80].strip("_")
 
     def policy_text(self, sep=" · "):
-        """화면 표시: Rule / "Saved · learn_learn_rule · model_v01" / "Training · learn_learn_rule_20261104_220048 ·
+        """화면 표시: greedy_greedy_greedy / "Saved · learn_cbba_greedy · model_v01" / "Training · learn_cbba_greedy_20261111_220048 ·
         checkpoint_000300" (상태 메시지는 ASCII 만이라 sep=" - ")."""
-        return "Rule" if self.current is None else summary(self.current).replace(" · ", sep)
+        return self.free_combo if self.current is None else summary(self.current).replace(" · ", sep)
 
     def step_once(self):
         self.sim.recorder.policy = self._policy_label()
-        if not hasattr(self, "_rule"):
+        if not hasattr(self, "_greedy"):
             from policies.role_rules import RuleDecider
-            self._rule = RuleDecider()
+            self._greedy = RuleDecider()
         if self.current is not None and self.model_policy is not None:
             try:
                 done, info = self.model_policy.step(self.sim)
             except Exception as e:
-                self._set_status(f"model inference failed -> Rule: {e}")
-                self.set_rule()
+                self._set_status(f"model inference failed -> {MODEL_FREE[0]}: {e}")
+                self.set_free(MODEL_FREE[0])
                 return
         else:
-            done, info = self.sim.step(self._rule)
+            done, info = self.sim.step(self._greedy)
         self._log_events(info)
         if done:
             self._set_status(f"episode done @t{info['time']}  "
@@ -355,12 +365,12 @@ class GridMap:
                         if fn.endswith(".json"):
                             items.append((f"{d}/{fn}", os.path.join(d, fn)))
             self.overlay_items = items
-        else:                                                # Model 창: Saved model_vXX 또는 Training run · 체크포인트 목록
+        else:                                                # Model 창: 구성요소 모드 -> Saved model_vXX 또는 Training run · 체크포인트
             c = self.current                                 # 창을 열면 지금 정책의 선택을 보여 준다
             if c is None:
-                self.sel.update(source="saved", combo=RULE_COMBO)
+                self.sel.update(source="saved", **combo_of_name(self.free_combo))
             elif c.source == "saved":
-                self.sel.update(source="saved", combo=c.group)
+                self.sel.update(source="saved", **c.spec.modes)
             else:
                 self.sel.update(source="training", run=c.group)
             self._fill_model_items()
@@ -370,12 +380,14 @@ class GridMap:
         cur = self.current.checkpoint if self.current is not None else None
         mark = lambda e: ("* " if cur and e.checkpoint == cur else "  ") + e.label()
         if sel["source"] == "saved":
-            self._saved_combos = saved_combos()
-            if sel["combo"] not in self._saved_combos:
-                sel["combo"] = RULE_COMBO
-            for e in ([] if sel["combo"] == RULE_COMBO else saved_models(sel["combo"])):
+            modes = {k: sel[k] for k in COMPONENT_KEYS}
+            if "learn" not in modes.values():                 # 모델 없이 실행
+                name = combo_name(modes)
+                items.append((("* " if self.current is None and self.free_combo == name else "  ") +
+                              f"run {name} (no model)", ("free", name)))
+            for e in (saved_models_for(modes) if "learn" in modes.values() else []):
                 check_entry(e, self.sim.cfg, self.model_config)
-                items.append((mark(e), e))
+                items.append((mark(e).replace(e.name, f"{e.group}/{e.name}", 1), e))
         else:
             runs = training_runs()
             for r in runs:
@@ -386,7 +398,7 @@ class GridMap:
                         items.append(("      " + mark(e), e))
         self.overlay_items = items
 
-    # ---------- policy (Model 창: Rule / Saved model_vXX / Training 체크포인트) ----------
+    # ---------- policy (Model 창: 모델 없는 조합 / Saved model_vXX / Training 체크포인트) ----------
 
     def _restart(self):
         """정책 전환 후 같은 맵 · 조난자로 처음부터 (규칙 vs 모델을 같은 시나리오에서 비교)."""
@@ -394,14 +406,17 @@ class GridMap:
         if self.model_policy is not None:
             self.model_policy.seed(self.episode_seed)
 
-    def set_rule(self):
+    def set_free(self, name):
+        """모델 없는 조합 (learn 없음, 예: greedy_greedy_greedy · cbba_cbba_greedy) 으로 전환 — greedy 는 그리디 규칙, cbba 는 env 의 CBBA."""
         self.current, self.model_policy = None, None
-        self.sim.set_components({"role": "rule", "rescue": "rule", "explore": "rule"})
+        self.free_combo = name
+        self.sim.set_components(combo_of_name(name))
+        self.show_links = self.sim.components["rescue"] == "cbba"     # CBBA 번들 경로는 켜고 시작
         self._restart()
-        self._set_status("policy: Rule")
+        self._set_status(f"policy: {name}")
 
     def select_entry(self, entry):
-        """entry (ModelEntry) 로 전환 — 조합은 모델 경로로 자동 구성 (role / rescue / explore: rule | learn).
+        """entry (ModelEntry) 로 전환 — 조합은 모델 경로로 자동 구성 (role / rescue / explore 모드 + role 순서).
         로드 불가면 이유를 보여 주고 이전 정책 유지. 반환 성공 여부."""
         from eval_common.checkpoint_policy import SHAPE_KEYS
         err = check_entry(entry, self.sim.cfg, self.model_config)
@@ -421,23 +436,25 @@ class GridMap:
         self.current, self.model_policy = entry, policy
         if entry.source == "saved":
             self.last_saved[entry.group] = entry
-        self.sim.set_components(policy.components)
+        self.sim.set_components(policy.components, policy.spec.order_role)
+        self.show_links = self.sim.components["rescue"] == "cbba"     # CBBA 번들 경로는 켜고 시작
         self._restart()
         self._set_status(f"policy: {self.policy_text(' - ')}  ({policy.describe()})", frames=600)
         return True
 
     def _combos(self):
-        """M 키 순환 조합: rule_rule_rule -> best_model 의 조합 폴더 (이름 순, 로드 가능한 모델이 있는 것만 — structure mismatch
+        """M 키 순환 조합: 모델 없는 조합 (MODEL_FREE) -> best_model 의 폴더 (이름 순, 로드 가능한 모델이 있는 것만 — 로드 불가
         모델만 있는 폴더는 건너뜀)."""
-        return [RULE_COMBO] + [c for c in saved_combos() if any(e.error is None for e in saved_models(c))]
+        return list(MODEL_FREE) + [c for c in saved_combos()
+                                   if any(check_entry(e, self.sim.cfg, self.model_config) is None for e in saved_models(c))]
 
     def cycle_policy(self):
-        """M 키: 지금 가능한 조합을 차례로. Saved 조합은 마지막으로 고른 model_vXX (없으면 가장 최근 버전)."""
+        """M 키: 지금 가능한 조합을 차례로. Saved 폴더는 마지막으로 고른 model_vXX (없으면 가장 최근 버전)."""
         combos = self._combos()
-        now = RULE_COMBO if self.current is None else (self.current.group if self.current.source == "saved" else "-")
+        now = self.free_combo if self.current is None else (self.current.group if self.current.source == "saved" else "-")
         nxt = combos[(combos.index(now) + 1) % len(combos)] if now in combos else combos[0]
-        if nxt == RULE_COMBO:
-            self.set_rule()
+        if nxt in MODEL_FREE:
+            self.set_free(nxt)
             return
         entry = self.last_saved.get(nxt) or ([e for e in saved_models(nxt) if e.error is None] or [None])[-1]
         if entry is not None:
@@ -446,36 +463,39 @@ class GridMap:
     def _apply_start(self, start):
         """시작 조합 (GUI config main: 의 source / combo / model / run / checkpoint, main_gui.py CLI 가 우선)."""
         src, entry = start.get("source") or "saved", None
-        combo = start.get("combo") or RULE_COMBO
-        if src == "saved" and combo != RULE_COMBO:
+        combo = start.get("combo") or MODEL_FREE[0]
+        modes = combo_of_name(combo)
+        if src == "saved" and modes is not None and "learn" not in modes.values():
+            self.set_free(combo)                             # 모델 없는 조합
+        elif src == "saved":
             models = saved_models(combo)
             entry = next((e for e in models if e.name == start.get("model")), None) if start.get("model") else \
                 (models[-1] if models else None)
             if entry is None:
-                print(f"[gui] start: no saved model {start.get('model') or ''} in best_model/{combo} -> Rule")
+                print(f"[gui] start: no saved model {start.get('model') or ''} in best_model/{combo} -> {self.free_combo}")
         elif src == "training":
             run = next((r for r in training_runs() if r.name == start.get("run")), None)
             if run is None:
-                print(f"[gui] start: run {start.get('run')!r} not found under marl_models/ -> Rule")
+                print(f"[gui] start: run {start.get('run')!r} not found under marl_models/ -> {self.free_combo}")
             else:
                 cks = run_checkpoints(run)
                 want = start.get("checkpoint") or "best"
                 entry = next((e for e in cks if e.name == want or e.name.startswith(want + " ")), None) or \
                     (cks[0] if cks and not start.get("checkpoint") else None)
                 if entry is None:
-                    print(f"[gui] start: checkpoint {want!r} not found in {run.name} -> Rule")
+                    print(f"[gui] start: checkpoint {want!r} not found in {run.name} -> {self.free_combo}")
         if entry is not None and not self.select_entry(entry):
-            print(f"[gui] start: {entry.name} cannot be loaded -> Rule: {entry.error}")
+            print(f"[gui] start: {entry.name} cannot be loaded -> {self.free_combo}: {entry.error}")
 
     def _pick_overlay(self, pos):
-        if self.overlay == "model":                          # Source / 조합 버튼
+        if self.overlay == "model":                          # Source / 구성요소 모드 버튼
             for btn, (what, val) in self.overlay_btns:
                 if btn.rect.collidepoint(pos):
-                    if what == "combo" and val == RULE_COMBO:   # rule_rule_rule = 모델 없이 규칙 정책
-                        self.overlay = None
-                        self.set_rule()
+                    if not btn.enabled:                      # 조합 규칙에 안 맞는 모드 — 막음
                         return
                     self.sel[what] = val
+                    if what == "role":                       # Role 을 바꾸면 Rescue / Explore 를 맞는 값으로
+                        self.sel.update(self._fit_modes(val))
                     self._fill_model_items()
                     return
         for rect, path in self.overlay_rects:
@@ -491,6 +511,9 @@ class GridMap:
                     self.sel["run"] = None if self.sel["run"] == path.name else path.name
                     self._fill_model_items()
                     return
+                elif isinstance(path, tuple) and path[0] == "free":   # 모델 없는 조합
+                    self.overlay = None
+                    self.set_free(path[1])
                 else:
                     self.overlay = None
                     self.select_entry(path)                  # path = ModelEntry
@@ -578,6 +601,8 @@ class GridMap:
         if self.show_links:
             self._draw_links(u)
         self._draw_targets(u)
+        if self.show_links:
+            self._draw_bundle_numbers()
         if self.show_path:
             for i, a in enumerate(sim.agents):
                 self._draw_path_on(surf, i, lambda cell: self.cell_center(*cell), 4 if i == self.selected else 2, u)
@@ -660,18 +685,45 @@ class GridMap:
             draw_marker(surf, "comm_range", c, (a.comm_range + 0.5) * self.cs, a.color, u)
         surf.set_clip(None)
 
+    def _bundle_plan(self, i):
+        """UAV i 의 번들 경로 (생존자 목록) — rescue cbba 이고 번들 첫 항목이 지금 목표일 때, 아니면 [지금 목표] (없으면 [])."""
+        a, sim = self.sim.agents[i], self.sim
+        if a.mode is not Mode.RESCUE or a.assigned_target is None:
+            return []
+        plan = sim.bundle[i] if sim.components["rescue"] == "cbba" else []
+        return list(plan) if plan and plan[0] == a.assigned_target else [a.assigned_target]
+
     def _draw_links(self, u):
-        """L 토글: UAV -> 맡은 생존자 실선, 같은 생존자 중복 추적."""
+        """L 토글: UAV -> 맡은 생존자 실선, 같은 생존자 중복 추적. rescue cbba 면 번들 경로 UAV -> 번들[0] -> 번들[1] -> ... (같은
+        UAV 색, 첫 구간 = 할당 실선, 예약 구간 = 점선 — 방문 순서 번호는 _draw_bundle_numbers). self.link_segments = UAV 별 그린 구간 수."""
         surf, sim = self.screen, self.sim
         chasers = {}
+        self.link_segments = {}
         for i, a in enumerate(sim.agents):
-            if a.mode is Mode.RESCUE and a.assigned_target is not None:
-                t = sim.targets[a.assigned_target]
-                draw_path(surf, "assign_link", [self.cell_center(*a.pos), self.cell_center(*t.pos)], a.color, 2, u)
-                chasers[a.assigned_target] = chasers.get(a.assigned_target, 0) + 1
+            plan = self._bundle_plan(i)
+            if not plan:
+                continue
+            pts = [self.cell_center(*a.pos)] + [self.cell_center(*sim.targets[j].pos) for j in plan]
+            draw_path(surf, "assign_link", pts[:2], a.color, 2, u)
+            for k in range(1, len(plan)):
+                draw_path(surf, "bundle_link", pts[k:k + 2], a.color, 2, u)
+            self.link_segments[i] = len(plan)
+            chasers[a.assigned_target] = chasers.get(a.assigned_target, 0) + 1
         for ti, k in chasers.items():
             if k >= 2:
                 draw_marker(surf, "conflict", self.cell_center(*sim.targets[ti].pos), self.cs * 0.9, usage=u)
+
+    def _draw_bundle_numbers(self):
+        """rescue cbba: 번들 생존자 오른쪽 위에 방문 순서 번호 (1, 2, ...) — UAV 색 원 + 번호 (생존자 마커 위에 그린다)."""
+        sim = self.sim
+        if sim.components["rescue"] != "cbba":
+            return
+        r = max(6, self.cs // 3)
+        for i, a in enumerate(sim.agents):
+            for k, j in enumerate(self._bundle_plan(i)):
+                cx, cy = self.cell_center(*sim.targets[j].pos)
+                draw_marker(self.screen, "bundle_order", (cx + self.cs * 0.55, cy - self.cs * 0.55), r, a.color, None,
+                            str(k + 1), self.f_xs, UI["badge_text"])
 
     MAIN_LEGEND = ("obstacle", "free", "unknown", "frontier", "out_of_map", "survivor", "depot", "uav", "path",
                    "sensor_range", "comm_range")
@@ -779,7 +831,10 @@ class GridMap:
             for k in range(a.capacity_max):
                 pygame.draw.rect(surf, UI["supply_on"] if k < a.capacity else UI["supply_off"],
                                  pygame.Rect(px + k * 15, y + 38, 11, 12), border_radius=2)
-            if a.assigned_target is not None:
+            plan = self._bundle_plan(i) if self.sim.components["rescue"] == "cbba" else []
+            if len(plan) > 1:                                # CBBA 번들 (방문 순서)
+                txt = "-> bundle " + " > ".join(f"T{j}" for j in plan)
+            elif a.assigned_target is not None:
                 t = self.sim.targets[a.assigned_target]
                 txt = f"-> T{a.assigned_target} {self.sim.frame.to_xy(t.pos)}"
             elif a.mode is Mode.RESCUE:
@@ -1195,9 +1250,7 @@ class GridMap:
         if self.overlay == "model":                          # Source / 조합 버튼 줄 + 목록
             iy = self._draw_model_buttons(o, iy)
         if not self.overlay_items:
-            empty = "(none)" if self.overlay == "load" else \
-                ("rule_rule_rule = rule policy (no model)" if self.sel["source"] == "saved" and self.sel["combo"] == RULE_COMBO
-                 else "no models")
+            empty = "(none)" if self.overlay == "load" else "no models"
             surf.blit(self.f_sm.render(empty, True, UI["subtext"]), (o.x + 16, iy))
             return
         for name, path in self.overlay_items:
@@ -1210,20 +1263,36 @@ class GridMap:
             self.overlay_rects.append((ir, path))
             iy += 29
 
+    @staticmethod
+    def _fit_modes(role):
+        """Role 모드에 맞는 기본 Rescue / Explore (role greedy -> greedy · greedy, cbba -> cbba · greedy, learn -> learn · learn)."""
+        return {"greedy": {"rescue": "greedy", "explore": "greedy"}, "cbba": {"rescue": "cbba", "explore": "greedy"},
+                "learn": {"rescue": "learn", "explore": "learn"}}[role]
+
+    def _mode_ok(self, comp, mode):
+        """지금 선택에서 comp 만 mode 로 바꾼 조합이 조합 규칙에 맞는가 (Role 은 _fit_modes 로 맞추므로 항상 가능)."""
+        if comp == "role":
+            return True
+        try:
+            check_modes(dict({k: self.sel[k] for k in COMPONENT_KEYS}, **{comp: mode}))
+            return True
+        except ValueError:
+            return False
+
     def _draw_model_buttons(self, o, iy):
-        """Model 창 버튼 줄: Source [Saved models] [Training] / Saved: Combo [rule_rule_rule] [best_model 의 조합 폴더 ...] (넘치면
-        다음 줄로). 반환 다음 줄 y."""
+        """Model 창 버튼 줄: Source [Saved models] [Training] / Saved: Role [greedy][cbba][learn] · Rescue [greedy][cbba][learn] ·
+        Explore [greedy][learn] (조합 규칙에 안 맞는 버튼은 회색 · 막힘, 넘치면 다음 줄로). 반환 다음 줄 y."""
         surf, sel = self.screen, self.sel
         self.overlay_btns = []
 
         def row(label, opts, y):
             surf.blit(self.f_sm.render(label, True, UI["subtext"]), (o.x + 16, y + 7))
             bx = o.x + 110
-            for text, key, on in opts:
+            for text, key, on, *en in opts:
                 w = self.f_sm.size(text)[0] + 24
                 if bx + w > o.right - 16 and bx > o.x + 110:      # 줄 바꿈
                     bx, y = o.x + 110, y + 38
-                b = Button((bx, y, w, 30), text, self.f_sm, toggle=True)
+                b = Button((bx, y, w, 30), text, self.f_sm, toggle=True, enabled=en[0] if en else True)
                 b.on = on
                 b.draw(surf)
                 self.overlay_btns.append((b, key))
@@ -1232,9 +1301,12 @@ class GridMap:
         iy = row("Source", [("Saved models", ("source", "saved"), sel["source"] == "saved"),
                             ("Training", ("source", "training"), sel["source"] == "training")], iy)
         if sel["source"] == "saved":
-            combos = [RULE_COMBO] + getattr(self, "_saved_combos", saved_combos())
-            iy = row("Combo", [(c, ("combo", c), sel["combo"] == c) for c in combos], iy)
-            hint = "best_model/<role>_<rescue>_<explore>/model_vXX  (* = current)" if sel["combo"] != RULE_COMBO else ""
+            for comp in COMPONENT_KEYS:
+                iy = row(comp.capitalize(), [(m, (comp, m), sel[comp] == m, self._mode_ok(comp, m))
+                                             for m in COMPONENT_MODES[comp]], iy)
+            name = combo_name({k: sel[k] for k in COMPONENT_KEYS})
+            hint = (f"best_model/{name}[_rf|_id]/model_vXX  (* = current)" if "learn" in name.split("_")
+                    else f"{name}: no model (* = current)")
         else:
             hint = "runs under marl_models/ (click a run for its checkpoints, * = current)"
         if hint:
@@ -1372,7 +1444,7 @@ class GridMap:
             if ev.key == pygame.K_SPACE: self.toggle_play(); return
             if ev.key in (pygame.K_n, pygame.K_RIGHT): self.step_once(); return
             if ev.key == pygame.K_r: self.reset_sim(); return
-            if ev.key == pygame.K_m:                         # Rule -> Role -> Role + Task -> Training (마지막 모델, 없으면 Model 창)
+            if ev.key == pygame.K_m:                         # 모델 없는 조합 -> best_model 폴더 (마지막으로 고른 모델)
                 self.cycle_policy()
                 return
             if pygame.K_1 <= ev.key <= pygame.K_9:

@@ -1,4 +1,4 @@
-"""논문용 그림 스타일 (IEEE) — main_rule 평가 그림 (rule_evaluation/plots.py).
+"""논문용 그림 스타일 (IEEE) — main_mc 평가 그림 (mc_evaluation/plots.py).
 
     apply_style()                 serif (Times 계열 -> Nimbus Roman -> STIX), mathtext stix, 축 라벨 8.5 pt, 눈금 7.5 pt,
                                   위 · 오른쪽 테두리 없음, 얇은 격자
@@ -9,6 +9,7 @@
     save(fig, path_no_ext, data_rows)   PDF (벡터) + PNG (300 dpi) + 원자료 CSV (같은 이름)
 그림 안에는 제목을 넣지 않는다 (캡션은 논문에서).
 """
+import itertools
 import os
 
 import matplotlib
@@ -21,13 +22,14 @@ from eval_common.io import write_csv  # noqa: E402
 WIDTH = {"single": 3.5, "double": 7.16}
 OKABE_ITO = {"black": "#000000", "orange": "#E69F00", "skyblue": "#56B4E9", "green": "#009E73",
              "yellow": "#F0E442", "blue": "#0072B2", "vermillion": "#D55E00", "purple": "#CC79A7", "gray": "#7F7F7F"}
-COMBO_STYLE = {"rule_rule_rule": (OKABE_ITO["gray"], "s"), "learn_rule_rule": (OKABE_ITO["orange"], "^"),
-               "learn_learn_rule": (OKABE_ITO["green"], "D"), "learn_learn_learn": (OKABE_ITO["blue"], "o")}
-_EXTRA = [(OKABE_ITO[k], m) for k, m in (("vermillion", "v"), ("purple", "P"), ("skyblue", "X"), ("black", "*"),
-                                         ("yellow", "h"))]
+COMBO_STYLE = {"greedy_greedy_greedy": (OKABE_ITO["gray"], "s"), "cbba_cbba_greedy": (OKABE_ITO["vermillion"], "v"),
+               "learn_greedy_greedy": (OKABE_ITO["orange"], "^"), "learn_cbba_greedy": (OKABE_ITO["green"], "D"),
+               "learn_learn_learn": (OKABE_ITO["blue"], "o"), "learn_learn_learn_rf": (OKABE_ITO["purple"], "P"),
+               "learn_cbba_learn": (OKABE_ITO["skyblue"], "X"), "learn_greedy_learn": (OKABE_ITO["yellow"], "h")}
+_EXTRA = [(OKABE_ITO["black"], m) for m in ("*", "p", "d", "<", ">")]   # 그 밖의 label (순서대로, 다 쓰면 처음부터)
 LABEL = {"rescue_rate": "Rescue rate", "expire_rate": "Expire rate", "discover_rate": "Discover rate",
          "explored": "Explored ratio", "episode_len": "Episode length", "rescue_time_mean": "Mean rescue time",
-         "discover_to_rescue_mean": "Discovery-to-rescue time", "undiscovered": "Undiscovered survivors",
+         "discover_to_rescue_mean": "Mean rescue time (discovery → rescue)", "undiscovered": "Undiscovered survivors",
          "golden_slack_mean": "Golden-time slack", "same_cell": "Same-cell overlaps", "conflict_cross": "Cross-group conflicts",
          "escalations": "Escalations", "rescued_per_uav": "Rescued per UAV", "infer_ms_per_decision": "Inference (ms/decision)",
          "trunc_decisions_S": "Truncated decisions (S)", "trunc_frac_S": "Truncated-decision ratio (S)",
@@ -47,13 +49,16 @@ LABEL = {"rescue_rate": "Rescue rate", "expire_rate": "Expire rate", "discover_r
          "conflict_concurrent_same_group_per_dec": "Same-group chases / decision",
          "conflict_concurrent_cross_group_per_dec": "Cross-group chases / decision",
          "wasted_trips_per_dec": "Wasted trips / decision", "wasted_steps_per_dec": "Wasted steps / decision",
-         "conflict_reward_per_dec": "Reward-rule conflicts / decision"}
+         "conflict_reward_per_dec": "Reward-rule conflicts / decision",
+         "cbba_rounds": "CBBA rounds / call", "cbba_cap_hits": "CBBA round-cap hits", "rescue_fallback": "Rescue fallbacks",
+         "cbba_rounds_max": "CBBA rounds (max)", "expired": "Expired survivors", "discover_time_mean": "Discovery time",
+         "decision_ms": "Decision time (ms / event)"}
 ROLE_COLORS = {"explore": OKABE_ITO["skyblue"], "rescue": OKABE_ITO["orange"], "return": OKABE_ITO["gray"]}
 
 
 def policy_styles(labels):
     """{label: {"color", "marker"}} — 조합 이름 (COMBO_STYLE) 은 항상 같은 색, 그 밖의 label 은 순서대로 남은 색."""
-    extra = iter(_EXTRA)
+    extra = itertools.cycle(_EXTRA)
     out = {}
     for lab in labels:
         c, m = COMBO_STYLE[lab] if lab in COMBO_STYLE else next(extra)

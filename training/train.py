@@ -1,21 +1,25 @@
 """학습 엔트리포인트.
 
     python -m training.train -t 10                  # training/config/env.yaml + role.yaml + task.yaml, 10M steps
-    python -m training.train --role learn --role_path marl_models/best_model/learn_rule_rule/model_v01 --rescue learn --explore rule
-    python -m training.train --role learn --rescue rule --explore rule          # role 만 학습
+    python -m training.train --role learn --role_path marl_models/best_model/learn_greedy_greedy/model_v01 --rescue learn --explore learn
+    python -m training.train --role learn --rescue greedy --explore greedy      # role 만 학습 (learn_greedy_greedy)
+    python -m training.train --role learn --rescue cbba --explore greedy        # role 만 학습, 구조 할당 CBBA (learn_cbba_greedy)
     python -m training.train --smoke                # 1 iteration 만
     python -m training.train --local --smoke --run_root /tmp/scratch   # 워커 없이, run 폴더를 다른 곳에
 
-학습 구성요소 (env.yaml components, 명령줄 --<role|rescue|explore> / --<...>_path 가 우선) — role / rescue / explore 각각:
-    rule   규칙 정책 (네트워크 호출 · 학습 없음)
-    learn  학습 (rollout 은 샘플링). path 가 있으면 그 모델의 그 구성요소 가중치로 시작 (접두어 strict), 없으면 무작위 초기화
-    시작 검증 (SystemExit): path 가 없는 경로이거나 path 모델에서 그 구성요소가 rule 이거나 구조 불일치, learn 이 하나도 없음,
-    role rule 인데 rescue / explore 가 rule 이 아님 (모델의 rescue / explore 차례는 모델의 role 결정을 따름)
-    조합 이름 (eval_common/model_loader.py combo_name) = <role 모드>_<rescue 모드>_<explore 모드> (learn 에 path 가 있어도 learn)
-    -> run 폴더 marl_models/<조합>_<시각> · best 모델 best_model/<조합>/model_vXX
-best 기준 = 고정 seed 평가 (eval.every iteration 마다, run_rules 와 같은 seed, 모든 네트워크 argmax) 의 구조율 최대,
+학습 구성요소 (env.yaml components, 명령줄 --<role|rescue|explore> / --<...>_path 가 우선) — role / rescue greedy | cbba | learn,
+explore greedy | learn:
+    greedy  그리디 규칙, cbba  CBBA 번들 (둘 다 env 안의 결정적 계산 — 네트워크 호출 · 학습 없음)
+    learn   학습 (rollout 은 샘플링). path 가 있으면 그 모델의 그 구성요소 가중치로 시작 (접두어 strict), 없으면 무작위 초기화
+    시작 검증 (SystemExit): 조합 규칙 (eval_common/model_loader.py check_modes — role greedy -> rescue · explore greedy, role cbba ->
+    rescue cbba · explore greedy, rescue cbba -> role cbba | learn, learn 이 하나 이상), role.yaml order.role 이 조합에 허용되지 않음,
+    path 가 없는 경로이거나 path 모델에서 그 구성요소가 learn 이 아니거나 구조 불일치
+    이름 (eval_common/model_loader.py combo_name) = <role 모드>_<rescue 모드>_<explore 모드> (learn 에 path 가 있어도 learn) + order.role
+    이 조합의 자동 순서와 다르면 꼬리 _rf (role_front) / _id (예: learn_learn_learn_rf = role_front 순서 ablation)
+    -> run 폴더 marl_models/<이름>_<시각> · best 모델 best_model/<이름>/model_vXX
+best 기준 = 고정 seed 평가 (eval.every iteration 마다, run_mc 와 같은 seed, 모든 네트워크 argmax) 의 구조율 최대,
           같으면 에피소드 길이가 짧은 쪽 (training/fixed_seed_eval.py, training/callbacks.py). 평가는 학습 중인 모델만 실행하고,
-          기준선 (eval.baselines: 조합 이름별 구조율, 예 rule_rule_rule / learn_rule_rule) 은 config 숫자로 로그 · 그림에만 쓴다.
+          기준선 (eval.baselines: 조합 이름별 구조율, 예 greedy_greedy_greedy / learn_cbba_greedy) 은 config 숫자로 로그 · 그림에만 쓴다.
 
 이어서 학습: --resume <run>/checkpoints/checkpoint_XXXXXX. run_meta.json 이 있는 run 의 체크포인트면 그 run 폴더에 이어 쓰고
 그 run 의 구성요소 설정을 쓴다 (지금 config 와 다르면 경고, 폴더 이름과 무관 — 옮겨진 run 도 됨). 그 밖의 체크포인트 (run_meta.json
@@ -23,13 +27,13 @@ best 기준 = 고정 seed 평가 (eval.every iteration 마다, run_rules 와 같
 만든다 (기존 폴더는 건드리지 않음).
 
 저장 구조 (새 학습은 항상 새 폴더 — 기존 run 을 지우거나 덮어쓰지 않는다):
-    marl_models/<조합>_<YYYYMMDD_HHMMSS>[_smoke]/   (예: learn_learn_rule_20261104_220048, --run_root 로 바꿈)
-        run_meta.json                           combo, 구성요소별 {mode, path, path_abs, source}, 시작 시각, config 사본
+    marl_models/<이름>_<YYYYMMDD_HHMMSS>[_smoke]/   (예: learn_cbba_greedy_20261111_220048, --run_root 로 바꿈)
+        run_meta.json                           combo, 구성요소별 {mode, path, path_abs, source}, order (role 순서), 시작 시각, config 사본
         checkpoints/checkpoint_XXXXXX/          CHECKPOINT_FREQ(10) iteration 마다 저장, 전부 유지
         checkpoints/best/checkpoint_XXXXXX/     eval 기준 best (갱신될 때마다 교체, best_info.json 포함)
         fig_*.png / .pdf (--plot-every 마다), eval_latest.json,
         progress.csv, result.json, events.out.tfevents.*, params.json
-    marl_models/best_model/<조합>/model_vXX/   이번 학습의 best (그 조합 폴더의 다음 빈 버전 번호, 학습마다 새 버전)
+    marl_models/best_model/<이름>/model_vXX/   이번 학습의 best (그 폴더의 다음 빈 버전 번호, 학습마다 새 버전)
         checkpoint_XXXXXX/, params.json, best_info.json, meta.json (run_meta + run 경로 + iteration + eval rescue), fig_*.png
 체크포인트를 저장할 때마다 바로 디스크에 남으므로 학습이 중간에 멈춰도 그때까지의 체크포인트와 best 모델은 남는다.
 Ctrl+C 로 멈추면 그 시점도 한 번 더 저장한다. --smoke 는 best_model/ 에 승격하지 않는다 (checkpoints/best/ 는 저장).
@@ -58,15 +62,16 @@ from ray.tune.logger import UnifiedLogger
 from training.callbacks import RoleCallbacks
 from training.catalog import register_all
 from eval_common.checkpoint_policy import resolve_checkpoint, restore_or_explain
-from eval_common.model_loader import (COMPONENT_KEYS, MODES, PREFIXES, UnifiedTaskModel, abs_path, components_from_meta,
-                                      combo_name, describe_components, inspect_model, load_model, load_prefixes, rel)
+from eval_common.model_loader import (COMPONENT_KEYS, COMPONENT_MODES, PREFIXES, IncompatibleModel, UnifiedTaskModel, abs_path,
+                                      check_modes, components_from_meta, combo_name, describe_components, inspect_model,
+                                      load_model, load_prefixes, rel)
 from training.config_loader import load_config, reward_settings_line
 from training.role.ppo import RolePPOTrainer
 from training.reward_plot import PREV_PROGRESS, read_progress, save_figures
 
 # 이어서 학습할 체크포인트. None = 새로 학습 (항상 새 run 폴더)
 # 실행 인자 --resume 을 주면 그쪽이 우선. 예)
-#   RESUME = "marl_models/learn_learn_rule_20261104_220048/checkpoints/checkpoint_000200"
+#   RESUME = "marl_models/learn_cbba_greedy_20261111_220048/checkpoints/checkpoint_000200"
 #   RESUME = "marl_models/best_model/2026-10-16_20-50-03_role/checkpoint_000180"
 RESUME = None
 
@@ -105,7 +110,7 @@ def main():
                     help="이 체크포인트에서 이어서 학습 (checkpoint_XXXXXX 폴더 또는 checkpoint-XX 파일)")
     ap.add_argument("--local", action="store_true", help="num_workers=0 로컬 디버그")
     for k in COMPONENT_KEYS:                               # env.yaml components 보다 우선
-        ap.add_argument(f"--{k}", choices=MODES, default=None, help=f"{k} 구성요소 모드 (env.yaml components.{k}.mode)")
+        ap.add_argument(f"--{k}", choices=COMPONENT_MODES[k], default=None, help=f"{k} 구성요소 모드 (env.yaml components.{k}.mode)")
         ap.add_argument(f"--{k}_path", default=None, help=f"{k} 구성요소 path 모델 (env.yaml components.{k}.path)")
     ap.add_argument("--run_root", default=RUN_ROOT, help="run 폴더를 만들 곳 (기본 marl_models/)")
     ap.add_argument("--plot-every", type=int, default=10,
@@ -153,7 +158,7 @@ def main():
     # run 폴더: 새 학습은 항상 새 폴더 (기존 run 을 지우지 않음). run_meta.json 이 있는 run 의 체크포인트로 이어서 학습하면 그 폴더
     if args.restore:
         print(f"[train] 이어서 학습: {rel(args.restore)}")
-    combo = combo_name(comps)                                  # run 폴더 · best_model 하위 폴더 이름
+    combo = combo_name(comps, config["env_config"]["order"]["role"])   # run 폴더 · best_model 하위 폴더 이름 (+ 순서 꼬리)
     stamp = time.strftime("%Y%m%d_%H%M%S")
     out_dir = resume_dir or os.path.join(abs_path(args.run_root), f"{combo}_{stamp}" + ("_smoke" if args.smoke else ""))
     ckpt_dir = os.path.join(out_dir, "checkpoints")
@@ -163,7 +168,8 @@ def main():
         with open(os.path.join(out_dir, "run_meta.json")) as f:
             run_meta = json.load(f)
     else:
-        run_meta = dict(combo=combo, components=comps, run_dir=rel(out_dir), started_at=time.strftime("%Y-%m-%d %H:%M:%S"),
+        run_meta = dict(combo=combo, components=comps, order=dict(config["env_config"]["order"]), run_dir=rel(out_dir),
+                        started_at=time.strftime("%Y-%m-%d %H:%M:%S"),
                         resumed_from=rel(args.restore) if args.restore else None, config=yaml_cfg)
         with open(os.path.join(out_dir, "run_meta.json"), "w") as f:
             json.dump(run_meta, f, indent=2)
@@ -216,20 +222,18 @@ def _read_components(config, args):
         c = dict(raw.get(k) or {})
         mode = getattr(args, k) or c.get("mode")
         path = getattr(args, f"{k}_path") if getattr(args, f"{k}_path") is not None else c.get("path")
-        if mode not in MODES:
-            raise SystemExit(f"[train] components.{k}.mode {mode!r} — {MODES}")
+        if mode not in COMPONENT_MODES[k]:
+            raise SystemExit(f"[train] components.{k}.mode {mode!r} — {COMPONENT_MODES[k]}")
         out[k] = {"mode": mode, "path": path or None}
     return out
 
 
 def check_components(comps):
     """시작 검증 (SystemExit) -> run_meta 의 구성요소 {mode, path (레포 상대), path_abs, source (path 모델의 그 구성요소 모드)}."""
-    modes = {k: c["mode"] for k, c in comps.items()}
-    if "learn" not in modes.values():
-        raise SystemExit(f"[train] components: learn 인 구성요소가 없습니다 ({describe_components(comps)}) — 하나 이상 learn 으로")
-    if modes["role"] == "rule" and (modes["rescue"] != "rule" or modes["explore"] != "rule"):
-        raise SystemExit("[train] components: role rule 이면 rescue / explore 도 rule 이어야 합니다 (모델의 rescue / explore 차례는 "
-                         "모델의 role 결정을 따름) — role 을 learn 으로")
+    try:
+        check_modes({k: c["mode"] for k, c in comps.items()}, training=True)
+    except ValueError as err:
+        raise SystemExit(f"[train] {err} ({describe_components(comps)})")
     out = {}
     for k, c in comps.items():
         e = {"mode": c["mode"], "path": None, "path_abs": None, "source": None}
@@ -239,18 +243,19 @@ def check_components(comps):
                 raise SystemExit(f"[train] components.{k}: path {c['path']} 가 없습니다")
             try:
                 spec = inspect_model(p, use=(k,))
-            except (UnifiedTaskModel, FileNotFoundError, ValueError) as err:
+            except (UnifiedTaskModel, IncompatibleModel, FileNotFoundError, ValueError) as err:
                 raise SystemExit(f"[train] components.{k}: path {c['path']} 를 쓸 수 없음 — {err}")
-            if spec.modes[k] == "rule":
-                raise SystemExit(f"[train] components.{k}: path {c['path']} 모델의 {k} 는 rule ({spec.describe()}) — 가중치가 없습니다")
+            if spec.modes[k] != "learn":
+                raise SystemExit(f"[train] components.{k}: path {c['path']} 모델의 {k} 는 {spec.modes[k]} ({spec.describe()}) — 가중치가 없습니다")
             e.update(path=rel(p), path_abs=p, source={"component": k, "mode": spec.modes[k], "model": spec.describe()})
         out[k] = e
     return out
 
 
 def setup_components(config, args, resume_dir=None):
-    """구성요소 설정을 정해 env_config.components · 모델 옵션 (custom_model_config.components) 에 넣는다. resume_dir (run_meta.json 이
-    있는 run 을 이어 학습) 면 그 run 의 설정을 쓰고 지금 config 와 다르면 경고. 반환 run_meta 의 components."""
+    """구성요소 설정 · role 순서를 정해 env_config.components / order · 모델 옵션 (custom_model_config.components / order_role) 에
+    넣는다. resume_dir (run_meta.json 이 있는 run 을 이어 학습) 면 그 run 의 설정을 쓰고 지금 config 와 다르면 경고. 조합에 허용되지
+    않는 순서면 SystemExit. 반환 run_meta 의 components."""
     now = _read_components(config, args)
     if resume_dir:
         with open(os.path.join(resume_dir, "run_meta.json")) as f:
@@ -268,9 +273,23 @@ def setup_components(config, args, resume_dir=None):
     else:
         comps = check_components(now)
     modes = {k: c["mode"] for k, c in comps.items()}
+    order = str((config["env_config"].get("order") or {}).get("role") or "auto")
+    if resume_dir:
+        saved_order = str(((run.get("order") or {}).get("role")) or "auto")
+        if saved_order != order:
+            print(f"[warn] 이어서 학습: run 의 order.role ({saved_order}) 이 지금 config ({order}) 와 다름 — run 의 설정을 씁니다")
+        order = saved_order
+    from policies.decision_order import resolve_order
+    try:
+        orders = resolve_order(modes, order)
+    except ValueError as err:
+        raise SystemExit(f"[train] {err}")
     config["env_config"]["components"] = modes
-    config.setdefault("model", {}).setdefault("custom_model_config", {})["components"] = modes
-    print(f"[train] components: {describe_components(comps)}")
+    config["env_config"]["order"] = dict(config["env_config"].get("order") or {}, role=order)
+    cmc = config.setdefault("model", {}).setdefault("custom_model_config", {})
+    cmc["components"], cmc["order_role"] = modes, order
+    print(f"[train] components: {describe_components(comps)}, order role {orders['role']} · explore {orders['explore']} "
+          f"(order.role {order})")
     return comps
 
 

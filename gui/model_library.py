@@ -1,34 +1,35 @@
-"""GUI 모델 선택 창 (Source -> 조합 / Run) 의 목록 — 모델 경로 하나로 조합을 정하는 건 eval_common/model_loader.py.
+"""GUI 모델 선택 창 (Source -> 구성요소 모드 / Run) 의 목록 — 모델 경로 하나로 조합을 정하는 건 eval_common/model_loader.py.
 
-    Saved models   marl_models/best_model/<조합>/model_vXX — 조합 폴더를 그대로 버튼으로 (맨 앞에 모델 없이 도는 rule_rule_rule),
-                   고르면 그 안의 model_vXX 목록 (iter, eval rescue, 구성요소 요약)
+    Saved models   구성요소별 모드 (role greedy | cbba | learn, rescue greedy | cbba | learn, explore greedy | learn, 조합 규칙
+                   check_modes) 를 고르면: learn 이 없으면 모델 없이 실행 (MODEL_FREE 등), learn 이 있으면 그 모드의
+                   marl_models/best_model/<이름>/model_vXX 목록 (role 순서 꼬리 _rf / _id 폴더 포함, iter, eval rescue, 구성요소 요약)
     Training       marl_models/ 아래 checkpoints/ 가 있는 run 폴더 (best_model · _archive 제외) — 조합 이름 표시 (run_meta.json -> 폴더 이름 ->
                    params.json, eval_common/model_loader.py components_from_meta), 고르면 체크포인트 = best + checkpoint_XXXXXX
                    (최신 순, TRAIN_MAX 개)
 
-    saved_combos()                      -> 모델이 있는 best_model 하위 조합 폴더 이름 (이름 순)
-    saved_models(combo)                 -> [ModelEntry] (이름 순), 폴더가 없거나 비면 []
+    saved_combos()                      -> 모델이 있는 best_model 하위 폴더 이름 (이름 순)
+    saved_models(folder)                -> [ModelEntry] (이름 순), 폴더가 없거나 비면 []
+    saved_models_for(modes)             -> 구성요소 모드가 modes 인 폴더들 (꼬리 _rf / _id 포함) 의 [ModelEntry]
     training_runs()                     -> [RunEntry] (최근 순)
     run_checkpoints(run)                -> [ModelEntry] (best 먼저 + 최근 순)
     check_entry(entry, env, model_config)  지금 코드 · GUI 설정으로 로드 가능한지 (이유 문자열 또는 None, 같은 학습 run 은 한 번)
-    summary(entry)                      current 줄 ("Saved · learn_learn_rule · model_v01" / "Training · <run> · checkpoint_000300")
-rescue / explore 분리 전 통합 task 네트워크로 학습된 모델 (rescue / explore 가 rule 아님) 은 "(structure mismatch)" 로 표시되고
-선택되지 않는다.
+    summary(entry)                      current 줄 ("Saved · learn_cbba_greedy · model_v01" / "Training · <run> · checkpoint_000300")
+로드할 수 없는 모델 (예전 모드 이름 · κ 추가 전 U 차원 — eval_common/model_loader.py IncompatibleModel, 통합 task 네트워크) 은
+"(cannot load)" / "(structure mismatch)" 로 표시되고 선택되지 않는다.
 """
 import glob
 import json
 import os
 import re
 
-from eval_common.model_loader import (RUN_META, combo_name, components_from_meta, find_checkpoint, inspect_model,
-                                      iteration_of)
+from eval_common.model_loader import (RUN_META, combo_name, combo_of_name, components_from_meta, find_checkpoint,
+                                      inspect_model, iteration_of, order_from_params)
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUN_ROOT = os.path.join(REPO_ROOT, "marl_models")
 MODEL_ROOT = os.path.join(RUN_ROOT, "best_model")
 SKIP_DIRS = ("best_model", "_archive")                           # marl_models/ 아래 run 이 아닌 폴더 (_archive = 보관, 목록에서 무시)
 TRAIN_MAX = 30                                                   # run 마다 보일 최근 체크포인트 수 (best 제외)
-RULE_COMBO = "rule_rule_rule"                                     # 모델 없이 규칙 정책 (Saved 의 첫 버튼)
 _RUN_CHECK = {}                                                  # (params.json, mtime) -> 로드 불가 이유
 
 
@@ -83,7 +84,11 @@ class RunEntry:
     def __init__(self, path):
         self.path, self.name = path, os.path.basename(path)
         meta = _read_json(os.path.join(path, RUN_META))
-        self.combo = combo_name(components_from_meta(meta, path, _read_json(os.path.join(path, "params.json"))))
+        params = _read_json(os.path.join(path, "params.json"))
+        try:
+            self.combo = combo_name(components_from_meta(meta, path, params), order_from_params(params))
+        except ValueError:                                       # 예전 모드 이름 (로드 불가 — 체크포인트 목록에서 이유 표시)
+            self.combo = "incompatible"
         self.has_meta = meta is not None
 
     def label(self):
@@ -98,12 +103,17 @@ def saved_combos():
                   and any(os.path.isdir(os.path.join(MODEL_ROOT, c, n)) for n in os.listdir(os.path.join(MODEL_ROOT, c))))
 
 
-def saved_models(combo):
-    base = os.path.join(MODEL_ROOT, combo)
+def saved_models(folder):
+    base = os.path.join(MODEL_ROOT, folder)
     if not os.path.isdir(base):
         return []
     names = sorted(n for n in os.listdir(base) if os.path.isdir(os.path.join(base, n)))
-    return [ModelEntry("saved", combo, n, os.path.join(base, n)) for n in names]
+    return [ModelEntry("saved", folder, n, os.path.join(base, n)) for n in names]
+
+
+def saved_models_for(modes):
+    """구성요소 모드가 modes 인 best_model 폴더들 (이름 = 조합, role 순서 꼬리 _rf / _id 포함) 의 모델 (폴더 · 이름 순)."""
+    return [e for c in saved_combos() if combo_of_name(c) == dict(modes) for e in saved_models(c)]
 
 
 def training_runs():
@@ -165,7 +175,7 @@ def check_entry(entry, env, model_config=None):
 
 
 def summary(entry):
-    """current 줄: "Saved · learn_learn_rule · model_v01" / "Training · learn_learn_rule_20261104_220048 · checkpoint_000300"."""
+    """current 줄: "Saved · learn_cbba_greedy · model_v01" / "Training · learn_cbba_greedy_20261111_220048 · checkpoint_000300"."""
     if entry.source == "training":
         return f"Training · {entry.group} · {os.path.basename(os.path.dirname(entry.checkpoint))}"
     return f"Saved · {entry.group} · {entry.name}"

@@ -1,5 +1,5 @@
-# main_rule.py 평가 env 조건 — 시뮬레이션 실행에 쓰는 env_config 만 (실행 설정은 rule_evaluation/config/rule.yaml).
-# env_rule.yaml -> role_rule.yaml -> task_rule.yaml 순으로 합침. 값은 training/config 와 같게 유지 (tests/role/test_config.py).
+# main_mc.py 평가 env 조건 — 시뮬레이션 실행에 쓰는 env_config 만 (실행 설정은 mc_evaluation/config/mc.yaml).
+# env_mc.yaml -> role_mc.yaml -> task_mc.yaml 순으로 합침. 값은 training/config 와 같게 유지 (tests/role/test_config.py).
 # 학습 전용 (PPO · 병렬 수집 · 네트워크 · 보상) 과 GUI 설정은 뺌 — 보상은 평가 지표 · 행동에 영향 없음
 env_config:
   # ---- 맵 / 조난자 ----
@@ -11,7 +11,7 @@ env_config:
   min_passage_width: 2          # random 맵 통로 최소 폭 (칸). 2 = 1 칸 틈 / 대각선 끼임 없이 생성, 1 = 제한 없음
   target_mode: random           # random: 매 에피소드 조난자 수/위치 새로 (depot 에서 도달 가능한 칸만)
   num_targets: [20, 50]         # 조난자 수 범위 (양끝 포함)
-  target_golden_time: [125, 400]  # 조난자 골든타임 범위 (마감 = 에피소드 시작 기준)
+  target_golden_time: [100, 400]  # 조난자 골든타임 범위 (마감 = 에피소드 시작 기준)
   max_targets: 50               # critic 조난자 슬롯 수 (전체 조난자). num_targets 최댓값 이상
   max_episode_len: 400          # 에피소드 최대 길이 t_max. 시간 / 거리 특징의 정규화 분모
   d_max: null                   # 노드 특징 거리 정규화 분모 (최대 BFS 거리). null = rows + cols = 100 (40 x 60 맵)

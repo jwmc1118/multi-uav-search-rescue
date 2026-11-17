@@ -1,14 +1,15 @@
-"""정책 평가의 seed 단위 병렬 실행 (main_rule).
+"""정책 평가의 seed 단위 병렬 실행 (main_mc).
 
-    run_tasks(models, mode, tasks, workers)   models = {정책 슬롯 이름 (main_rule = 정책 label): 모델 경로 | None (= 규칙 정책)},
+    run_tasks(models, mode, tasks, workers)   models = {정책 슬롯 이름 (main_mc = 정책 label): 모델 경로 | 모델 없는 조합 이름
+        (learn 이 없는 조합, 예: greedy_greedy_greedy · cbba_cbba_greedy — env 가 그리디 / CBBA 로 결정)},
         tasks = [Task(key, env_config, free_keys, seed, timeseries, policies)]
         -> [Result(key, seed, per [정책별 행], ts, env_used, sig)] (key, seed 순 정렬)
 
 워커 (multiprocessing spawn) 는 시작할 때 CUDA_VISIBLE_DEVICES="" · torch.set_num_threads(1) 로 맞추고 모델마다 가중치를 한 번만
 읽는다 (eval_common/light_policy.py — eval_common/model_loader.py 로 구성요소 모드 자동 구성, ray.init / trainer 없음).
 받은 task 마다 그 env_config 로 모델을 준비하고 (같은 관측 shape 면 재사용 — task 마다 env 가 달라도 됨)
-policies 순서대로 같은 seed 를 실행해 초기 상태 지문이 같은지 확인한다. 정책마다 그 구성요소 모드 (rule 인 구성요소는 규칙
-정책) 로 실행하고, 두 모델의 실행 env (구성요소 모드 제외) 는 같아야 한다. 결과는 seed 순으로 정렬하므로 workers 수와 무관하게
+policies 순서대로 같은 seed 를 실행해 초기 상태 지문이 같은지 확인한다. 정책마다 그 구성요소 모드 · role 순서 (learn 이 아닌
+구성요소는 env 의 그리디 / CBBA) 로 실행하고, 모델들의 실행 env (구성요소 모드 · order 제외) 는 같아야 한다. 결과는 seed 순으로 정렬하므로 workers 수와 무관하게
 같다 (추론 시간 열 제외). workers = 1 이면 같은 함수를 현재 프로세스에서 실행 (torch 스레드 1).
 run_jobs(fn, tasks, workers) = run_tasks 가 쓰는 범용 풀 실행 (진행률 출력).
 """
@@ -38,13 +39,15 @@ def _init(models, mode):
     torch.set_num_threads(1)
     import ray.rllib.models  # noqa: F401  (ray import 가 SIGTERM 핸들러를 바꾼다 -> 풀 종료 때 traceback, 기본값으로 되돌림)
     from eval_common.light_policy import LightPolicy
+    from eval_common.model_loader import combo_of_name
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
-    _W["pols"] = {name: (LightPolicy(path, mode=mode) if path else None) for name, path in models.items()}
+    _W["pols"] = {name: (None if combo_of_name(path) else LightPolicy(path, mode=mode)) for name, path in models.items()}
+    _W["free"] = {name: combo_of_name(path) for name, path in models.items() if combo_of_name(path)}
     _W["sims"] = {}
 
 
 def _strip(env):
-    return {k: v for k, v in env.items() if k != "components"}
+    return {k: v for k, v in env.items() if k not in ("components", "order")}
 
 
 def _run(task):
@@ -54,9 +57,9 @@ def _run(task):
     env = None
     for name in task.policies:
         model = _W["pols"].get(name)
-        if model is None:
+        if model is None:                                       # 모델 없는 조합 (그리디 / CBBA)
             pol = RulePolicy()
-            pol.name, pol.components = name, None
+            pol.name, pol.components, pol.order_role = name, _W["free"][name], "auto"
         else:
             run_env = _strip(model.prepare(task.env_config, task.free_keys))
             assert env is None or run_env == env, "두 모델의 실행 env (관측 shape 키) 가 다름 — 같은 조건으로 비교할 수 없음"
@@ -70,8 +73,7 @@ def _run(task):
     per, ts, sig = [], [], None
     for name in task.policies:
         pol = pols[name]
-        if pol.components is not None:                          # 그 모델의 구성요소 모드 (rule 구성요소는 env 규칙 정책)
-            sim.set_components(pol.components)
+        sim.set_components(pol.components, pol.order_role)    # 그 정책의 구성요소 모드 · role 순서
         pol.name = name
         m, rows, s = run_episode_detailed(sim, pol, task.seed, timeseries=task.timeseries)
         assert sig is None or s == sig, f"seed {task.seed}: 정책 {name} 의 초기 상태가 다른 정책과 다름 (맵 / 조난자 / 골든타임)"
@@ -87,12 +89,12 @@ def _fmt_t(s):
 
 
 def run_tasks(models, mode, tasks, workers, label="eval"):
-    """models = {슬롯: 모델 경로 | None}. 반환 [Result] — (key, seed) 순. 진행률: 완료 task / 전체, 경과, 예상 남은 시간.
+    """models = {슬롯: 모델 경로 | 모델 없는 조합 이름}. 반환 [Result] — (key, seed) 순. 진행률: 완료 task / 전체, 경과, 예상 남은 시간.
     워커를 띄우기 전에 모델을 이 프로세스에서 한 번 읽어 로드 가능한지 확인한다 (불가능하면 바로 RuntimeError — 워커 초기화가
     실패하면 풀이 워커를 계속 다시 띄우며 멈추지 않기 때문)."""
-    from eval_common.model_loader import load_model
+    from eval_common.model_loader import combo_of_name, load_model
     for name, path in models.items():
-        if path:
+        if not combo_of_name(path):
             try:
                 load_model(path)
             except Exception as e:

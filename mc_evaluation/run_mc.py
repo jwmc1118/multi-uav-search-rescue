@@ -1,8 +1,8 @@
 """그리디 정책 (policies/role_rules.py RuleDecider) 으로 계층 구조 env 를 끝까지 돌리는 baseline / 점검 스크립트.
 
-    python -m rule_evaluation.run_rules                     # env.yaml + role.yaml + task.yaml, seed 0..199, 그리디
-    python rule_evaluation/run_rules.py --episodes 50 --policy random
-    python -m rule_evaluation.run_rules --episodes 20 --tag check   # 결과 파일 이름 = *_check (기준선 파일을 덮어쓰지 않음)
+    python -m mc_evaluation.run_mc                     # env.yaml + role.yaml + task.yaml, seed 0..199, 그리디
+    python mc_evaluation/run_mc.py --episodes 50 --policy random
+    python -m mc_evaluation.run_mc --episodes 20 --tag check   # 결과 파일 이름 = *_check (기준선 파일을 덮어쓰지 않음)
 
 에피소드 k 는 seed k 로 맵 / 조난자 / 골든타임 고정. 출력: 구조율 · 발견율 · 탐색률, 역할 비율 시계열, 이벤트별 횟수,
 평균 결정 빈도, explore 2 단계 통계 (1·2 단계 결정 수, 덩어리당 평균 m, 쪼개짐 · 합쳐짐, 통신 이탈 m 감소,
@@ -13,7 +13,7 @@ UAV-step 수), 이벤트 통계 (재결정 UAV 수, 목표 변경, RESCUE 재결
 부분 귀환 통계 (횟수, 부족분, 다음 충전까지 구조 수, 용량 상태별 역할 선택 비율), 그리고 점검 — 예외 없음 / 마스크 위반 0 /
 같은 step 재결정 <= max_redecide / deadlock 없음 (제자리인 UAV 가 IDLE_LIMIT step 넘게 이어지지 않음. 그룹 지도에
 frontier 가 남았는데 depot 에서 대기하는 것도 포함 — frontier 가 없을 때의 depot 대기만 정상).
-결과: <repo>/results/rules/  episodes_<policy>.csv, summary_<policy>.csv (지표 + 에피소드 진행 10 구간 역할 비율),
+결과: <repo>/results/run_mc/  episodes_<policy>.csv, summary_<policy>.csv (지표 + 에피소드 진행 10 구간 역할 비율),
       role_share_timeseries_<policy>.png, events_<policy>.png, event_logs/<tag>/episode_<seed>.json (이벤트 / 목표 변경 로그)
 """
 import os
@@ -29,7 +29,7 @@ import csv
 
 import numpy as np
 
-OUT_DIR = os.path.join(ROOT, "results", "rules")
+OUT_DIR = os.path.join(ROOT, "results", "run_mc")
 IDLE_LIMIT = 50                  # 제자리 연속 step 이 이보다 길면 deadlock 으로 본다
 
 

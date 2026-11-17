@@ -11,13 +11,14 @@ ray 가 없거나 복원 실패 시 예외를 던지므로 호출부에서 잡�
                        구조를 정하는 값 (structure_diff) 이 체크포인트와 다르면 어떤 키가 다른지 에러. 입력 정규화 분모
                        (NORM_KEYS) 가 다르면 경고만 (self.warnings).
     env_priority=False (evaluation 스크립트): 호출자 env_config (평가 yaml) 를 그대로 쓰되 SHAPE_KEYS 만 체크포인트 값
-                       (free_keys 제외 — main_rule 은 FREE_KEYS, env_config 가 None 이면 체크포인트 env_config).
+                       (free_keys 제외 — main_mc 은 FREE_KEYS, env_config 가 None 이면 체크포인트 env_config).
 
 학습 때와 다른 UAV 수 (N) 로 실행:
     모델 파라미터는 N 과 무관하다 (모든 텐서 shape 가 N 독립 — 에이전트 축은 per-agent 공유 모듈 / attention / pooling).
     그래서 체크포인트 config 로 원래 trainer 를 복원해 가중치를 꺼낸 뒤, 실행용 env_config (호출자 UAV 구성) 로
-    새 trainer 를 만들어 가중치를 옮겨 싣는다. 실행에 쓰는 actor (rule 이 아닌 구성요소 — eval_common/model_loader.py
-    actor_prefixes) 는 strict 로 전부 일치해야 하고, 실행에 안 쓰는 critic / value_norm · rule 구성요소 네트워크는 건너뛴다.
+    새 trainer 를 만들어 가중치를 옮겨 싣는다. 실행에 쓰는 actor (learn 인 구성요소 — eval_common/model_loader.py
+    actor_prefixes) 는 strict 로 전부 일치해야 하고, 실행에 안 쓰는 critic / value_norm · learn 이 아닌 구성요소 네트워크는 건너뛴다.
+    실행 env_config 의 구성요소 모드 · order.role 은 모델 (학습 때) 값.
 """
 import glob
 import os
@@ -43,7 +44,7 @@ def is_role_config(train_cfg):
 
 def runtime_env_config(train_env, caller_env=None, free_keys=()):
     """실행용 env_config = 호출자 env_config (평가 yaml 등) 그대로, SHAPE_KEYS (+ cluster.k_max) 만 체크포인트 값으로 고정.
-    호출자 값이 없으면 (None) 체크포인트 env_config. free_keys: SHAPE_KEYS 중 호출자 값을 그대로 둘 키 (main_rule: FREE_KEYS =
+    호출자 값이 없으면 (None) 체크포인트 env_config. free_keys: SHAPE_KEYS 중 호출자 값을 그대로 둘 키 (main_mc: FREE_KEYS =
     rows / cols / max_targets / max_episode_len / s_max — 모델 파라미터와 무관, 입력 정규화 분모 · S 노드 수만 바뀜). 반환: (env_config, 경고 문자열 목록)."""
     cfg = dict(train_env if caller_env is None else caller_env)
     warnings = []
@@ -194,7 +195,7 @@ def critic_only_mismatch(target, weights, actor_prefixes):
 def load_weights(model, weights, actor_prefixes):
     """체크포인트 가중치(state_dict)를 다른 UAV 수로 만든 model 에 싣는다.
     actor_prefixes (실행에 쓰는 actor — model_loader.actor_prefixes(components)) 는 이름·shape 가 전부 일치해야 하며
-    (불일치 시 어떤 파라미터인지 에러), 그 밖 (critic / value_norm, rule 구성요소 네트워크) 은 shape 가 다르거나 없으면
+    (불일치 시 어떤 파라미터인지 에러), 그 밖 (critic / value_norm, learn 이 아닌 구성요소 네트워크) 은 shape 가 다르거나 없으면
     건너뛴다 (실행에 안 씀). 반환: 건너뛴 키 목록."""
     import torch
     target = model.state_dict()
@@ -222,7 +223,8 @@ def load_weights(model, weights, actor_prefixes):
 
 
 def components_config(train_cfg, modes):
-    """학습 config 사본의 model.custom_model_config.components 를 모델의 구성요소 모드 ({role, rescue, explore: rule | learn}) 로 맞춘다 (rule 인 네트워크는 모델이 호출하지 않음 — 그 결정은 env 의 규칙 정책)."""
+    """학습 config 사본의 model.custom_model_config.components 를 모델의 구성요소 모드 ({role, rescue: greedy | cbba | learn,
+    explore: greedy | learn}) 로 맞춘다 (learn 이 아닌 네트워크는 모델이 호출하지 않음 — 그 결정은 env 의 그리디 / CBBA)."""
     import copy
     cfg = copy.deepcopy(train_cfg)
     cmc = cfg.setdefault("model", {}).setdefault("custom_model_config", {})
@@ -253,7 +255,8 @@ class CheckpointPolicy:
         register_all()
 
         from eval_common.model_loader import actor_prefixes, inspect_model
-        self.components = inspect_model(checkpoint_path).modes           # 통합 task 구조 (rescue / explore 가 rule 아님) 면 여기서 에러
+        spec = inspect_model(checkpoint_path)                           # 예전 모델 · 통합 task 구조면 여기서 에러
+        self.components, self.order_role = spec.modes, spec.order_role
         prefixes = actor_prefixes(self.components)
         train_cfg = components_config(train_cfg, self.components)
         train_env = train_cfg.get("env_config", {})
@@ -266,6 +269,8 @@ class CheckpointPolicy:
             run_env, self.warnings = dict(env_config), norm_diff(train_env, env_config)
         else:
             run_env, self.warnings = runtime_env_config(train_env, env_config, free_keys)
+        from eval_common.model_loader import env_with_components
+        run_env = env_with_components(run_env, self.components, self.order_role)   # 모델의 구성요소 모드 · role 순서
         self.env_priority = env_priority
         self.trained_n = len(train_env.get("agents", []))
         self.running_n = len(run_env.get("agents", []))
@@ -282,7 +287,7 @@ class CheckpointPolicy:
             if not critic_only_mismatch(src.get_policy().model.state_dict(), weights, prefixes):
                 src.stop()
                 raise e
-            print("[checkpoint] critic 입력 차원 / rule 구성요소 네트워크가 지금 코드와 달라 실행에 쓰는 actor 가중치만 불러옴")
+            print("[checkpoint] critic 입력 차원 / learn 이 아닌 구성요소 네트워크가 지금 코드와 달라 실행에 쓰는 actor 가중치만 불러옴")
         # 2) 실행용 env_config 로 trainer 를 만들고 가중치 이식 (UAV 수가 같아도 같은 경로 — 결과는 원래 trainer 와 동일)
         self.trainer = self._make_trainer(train_cfg, run_env)
         self.skipped = load_weights(self.trainer.get_policy().model, weights, prefixes)
@@ -305,8 +310,8 @@ class CheckpointPolicy:
         cfg["explore"] = False
         cfg["num_gpus"] = 0            # 추론은 CPU (학습 때 num_gpus: 1 이어도)
         cfg["env_config"] = copy.deepcopy(env_config)
-        from training.config_loader import sync_order_alpha
-        sync_order_alpha(env_config, cfg.setdefault("model", {}).setdefault("custom_model_config", {}))   # explore 차례 α = env 값
+        from training.config_loader import sync_order
+        sync_order(env_config, cfg.setdefault("model", {}).setdefault("custom_model_config", {}))   # explore 차례 α · role 순서 = env 값
         if env_config.get("s_max") is not None:        # S 노드 수는 env_config.s_max = model.gnn.s_max (RoleNet 이 확인). 가중치는 무관
             mc = cfg.setdefault("model", {}).setdefault("custom_model_config", {})
             mc["gnn"] = dict(mc.get("gnn") or {}, s_max=int(env_config["s_max"]))

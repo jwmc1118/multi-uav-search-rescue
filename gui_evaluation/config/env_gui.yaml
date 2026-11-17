@@ -27,7 +27,7 @@ env_config:
   min_passage_width: 2          # random 맵 통로 최소 폭 (칸). 2 = 1 칸 틈 / 대각선 끼임 없이 생성, 1 = 제한 없음
   target_mode: random           # random: 매 에피소드 조난자 수/위치 새로 (depot 에서 도달 가능한 칸만)
   num_targets: [20, 50]         # 조난자 수 범위 (양끝 포함)
-  target_golden_time: [125, 400]  # 조난자 골든타임 범위 (마감 = 에피소드 시작 기준)
+  target_golden_time: [100, 400]  # 조난자 골든타임 범위 (마감 = 에피소드 시작 기준)
   max_targets: 50               # critic 조난자 슬롯 수 (전체 조난자). num_targets 최댓값 이상
   max_episode_len: 400          # 에피소드 최대 길이 t_max. 시간 / 거리 특징의 정규화 분모
   d_max: null                   # 노드 특징 거리 정규화 분모 (최대 BFS 거리). null = rows + cols = 100 (40 x 60 맵)
@@ -63,11 +63,12 @@ env_config:
 
 # ---- main_gui.py / GUI 화면 설정 · 시작 조합 (학습은 읽지 않음). 정책 · 모델은 GUI 의 Model 창에서도 바꿈 ----
 main:
-  # 시작 조합 (main_gui.py CLI 가 우선) — Model 창의 Source -> 조합 / Run 과 같은 선택
+  # 시작 조합 (main_gui.py CLI 가 우선) — Model 창의 Source -> 구성요소 모드 / Run 과 같은 선택
   source: saved                 # saved (marl_models/best_model) | training (marl_models/ 아래 run)
-  combo: rule_rule_rule         # saved: best_model 아래 조합 폴더 <role>_<rescue>_<explore> (rule_rule_rule = 모델 없이 규칙 정책)
+  combo: greedy_greedy_greedy   # saved: 모델 없는 조합 (greedy_greedy_greedy | cbba_cbba_greedy) 또는 best_model 아래 폴더
+                                #   <role>_<rescue>_<explore>[_rf|_id] (예: learn_cbba_greedy)
   model: null                   # saved 모델 버전 (예: model_v03). null = 그 폴더의 최신 버전
-  run: null                     # training: run 폴더 이름 (예: learn_learn_rule_20261104_220048)
+  run: null                     # training: run 폴더 이름 (예: learn_cbba_greedy_20261111_220048)
   checkpoint: null              # training: best | checkpoint_000420. null = best (없으면 최신)
   model_mode: greedy            # 모델 행동 선택: greedy (argmax) | sample (학습 때와 같은 확률 정책). 이동은 항상 BFS
   figures_dir: results/gui_evaluation   # 임무 할당 분석 그래프 (Assign Plots 버튼 / G 키) 저장 폴더 (레포 기준 상대 경로)

@@ -1,0 +1,153 @@
+"""CBBA 구조 할당 점검 (policies/cbba.py, env/role/simulation.py _run_cbba) — ray 불필요.
+
+    python -m tests.role.test_cbba
+
+[1] 용량: UAV A (용량 2), B (용량 3), 생존자 3 명 (모두 A 가 더 가까움) -> A 번들 <= 2, 남은 생존자는 B
+[2] 마감 순서: A 에서 생존자 1 (τ 25), 2 (τ 100) 둘 다 거리 20, 1–2 사이 20, t = 0 -> 번들 [1, 2] (반대 순서는 1 이 마감을 넘김)
+[3] 충돌: A, B 가 같은 생존자 X 에 입찰 -> 점수 높은 A 가 갖고, 진 B 는 X 와 번들에서 그 뒤 항목 Y 까지 내려놓음 (첫 합의 직후),
+    다음 라운드에 B 가 Y 를 다시 가져감 (수렴 결과)
+[4] env 재계획 (cbba_cbba_greedy): n_reset = all_but_first 면 재결정에서 실행 중인 첫 항목 v1 유지 (뒤에 v2 를 끼움),
+    앞을 모두 비우면 (n_reset 99) 더 나은 경로 [v2, v1] 로 바뀜. 통계 cbba_calls · cbba_bundle_len 기록
+[5] learn_cbba_greedy: RESCUE 마스크 |A_g| > n^res_<i (env role_mask = 모델 r_mask), 번들이 빈 RESCUE UAV 는 EXPLORE 로
+    (rescue_fallback 1, role 학습 표본은 모델이 고른 RESCUE 그대로, 역할 전환 판정은 실제 실행 역할)
+"""
+import copy
+
+import numpy as np
+import torch
+
+from env.core.modes import Mode
+from policies.cbba import cbba
+from policies.role_rules import RuleDecider
+from tests.role.test_events_targeted import add_victim, fresh
+from tests.role.test_explore import connect, line, place, set_front, tick
+
+E, R, D = Mode.EXPLORE.value, Mode.RESCUE.value, Mode.RETURN.value
+CBBA = {"role": "cbba", "rescue": "cbba", "explore": "greedy"}
+LCG = {"role": "learn", "rescue": "cbba", "explore": "greedy"}
+
+
+def check_capacity():
+    d0 = lambda i, j: {0: 5, 1: 15}[i] + (j - 10)                    # A (0) 가 모든 생존자에 더 가까움
+    paths, info = cbba([0, 1], {}, {0: 2, 1: 3}, [10, 11, 12], d0, lambda a, b: 3 * abs(a - b), lambda j: 200, 0,
+                       max_rounds=10)
+    assert len(paths[0]) <= 2 and sorted(paths[0] + paths[1]) == [10, 11, 12] and len(paths[1]) == 1, paths
+    print(f"[1] capacity: A (cap 2) {paths[0]}, B (cap 3) {paths[1]} — remaining survivor to B ({info['rounds']} rounds)")
+
+
+def check_deadline_order():
+    d0, dp, dl = {(0, 1): 20, (0, 2): 20}, {(1, 2): 20, (2, 1): 20}, {1: 25, 2: 100}
+    paths, _ = cbba([0], {}, {0: 3}, [1, 2], lambda i, j: d0[(i, j)], lambda a, b: dp[(a, b)], lambda j: dl[j], 0)
+    assert paths[0] == [1, 2], paths
+    print(f"[2] deadline order: bundle {paths[0]} (1 at t=20 <= 25, 2 at t=40; [2, 1] would reach 1 at t=40 > 25)")
+
+
+def check_conflict():
+    d0 = lambda i, j: {(0, "X"): 1, (0, "Y"): 30, (1, "X"): 5, (1, "Y"): 6}[(i, j)]
+    dp = lambda a, b: 1                                                # X–Y 1 칸: B 는 X 뒤에 Y 를 붙임
+    args = ([0, 1], {}, {0: 1, 1: 2}, ["X", "Y"], d0, dp, lambda j: 100, 0)
+    first, info0 = cbba(*args, max_rounds=0)                         # 첫 합의 직후에서 멈춤
+    assert first == {0: ["X"], 1: []} and info0["cap_hit"], first
+    final, info = cbba(*args, max_rounds=10)
+    assert final == {0: ["X"], 1: ["Y"]} and not info["cap_hit"], final
+    print(f"[3] conflict: A bids X at λ^1 > B's λ^5 -> after first consensus B drops X and the later Y {first}; "
+          f"converged {final} ({info['rounds']} rounds)")
+
+
+def scene_reset(n_reset):
+    sim = fresh(1, components=CBBA, cbba={"n_reset": n_reset})
+    place(sim, [(15, 10)])
+    set_front(sim, line(2, 2, 6))
+    v1 = add_victim(sim, (15, 20), deadline=200)                      # d 10, 여유 큼
+    v2 = add_victim(sim, (15, 12), deadline=30)                       # d 2, 급함
+    tick(sim)
+    sim._assign_rescue(0, v1)
+    sim.bundle[0] = [v1]
+    sim.events = [{"periodic"}]
+    sim._set_decide_order()
+    sim.step(RuleDecider())
+    return sim, v1, v2
+
+
+def check_replan():
+    sim, v1, v2 = scene_reset("all_but_first")
+    assert sim.agents[0].assigned_target == v1 and sim.bundle[0] == [v1, v2], (sim.agents[0].assigned_target, sim.bundle[0])
+    st = sim.ev_stats
+    assert st["cbba_calls"] == 1 and st["cbba_bundle_len"] == [2]
+    sim2, _, _ = scene_reset(99)
+    assert sim2.agents[0].assigned_target == v2 and sim2.bundle[0] == [v2, v1], sim2.bundle[0]
+    print(f"[4] re-plan: n_reset all_but_first keeps the executing first item -> bundle {sim.bundle[0]} (target v1); "
+          f"full reset -> {sim2.bundle[0]} (target v2); cbba_calls 1, bundle len 2")
+
+
+def _model(sim):
+    """sim 설정 그대로의 RoleModel (무작위 초기화) — 관측 space 는 같은 설정의 RoleEnv 로."""
+    from ray.rllib.models import ModelCatalog
+    from ray.rllib.models.catalog import MODEL_DEFAULTS
+
+    from env.role.gym_env import RoleEnv
+    from models.role.rllib_model import RoleModel
+    from training.config_loader import load_config
+    env = RoleEnv(copy.deepcopy(sim.cfg))
+    prep = ModelCatalog.get_preprocessor_for_space(env.observation_space)
+    mc = copy.deepcopy(MODEL_DEFAULTS)
+    mc.update(copy.deepcopy(load_config()["model"]))
+    cmc = mc["custom_model_config"]
+    cmc["components"], cmc["order_role"] = dict(sim.components), sim.order_role
+    cmc["gnn"] = dict(cmc["gnn"], s_max=sim.s_max)
+    torch.manual_seed(0)
+    return RoleModel(prep.observation_space, env.action_space, 0, mc, "test")
+
+
+def as_torch(x):
+    """관측 (dict / tuple / numpy) -> batch 1 텐서."""
+    if isinstance(x, dict):
+        return {k: as_torch(v) for k, v in x.items()}
+    if isinstance(x, tuple):
+        return tuple(as_torch(v) for v in x)
+    return torch.as_tensor(np.asarray(x, np.float32))[None]
+
+
+def check_learn_cbba():
+    from models.role.net import MASK_VALUE, stack_role_obs
+    sim = fresh(3, components=LCG)
+    place(sim, [(15, 10), (15, 20), (15, 30)])                        # 한 그룹 (connect)
+    connect(sim, [[0, 1, 2]])
+    set_front(sim, line(2, 2, 30))
+    u1 = add_victim(sim, (15, 12), deadline=100)                      # UAV 0 d 2, UAV 1 d 8
+    u2 = add_victim(sim, (15, 14), deadline=100)                      # UAV 0 d 4, UAV 1 d 6
+    tick(sim)
+    sim.agents[0].capacity = 2
+    sim.events = [{"periodic"}, {"periodic"}, {"periodic"}]
+    sim._set_decide_order()
+    ob = sim.rl_observation()
+    assert sim.avail_g[sim.comp[0]] == 2 and ob["team_avail"].tolist() == [2, 2, 2]
+    # env 마스크: 앞 차례 RESCUE 수가 |A_g| 에 닿으면 RESCUE 금지
+    assert sim.role_mask(2, n_res_before=1)[R] and not sim.role_mask(2, n_res_before=2)[R]
+    # 모델 마스크: UAV 0, 1 이 RESCUE 를 고르면 (id 차례) UAV 2 의 RESCUE logit 은 막힘
+    model = _model(sim)
+    o = stack_role_obs(as_torch(ob))
+    taken = {"role": torch.tensor([[R, R, R]]), "task": torch.zeros(1, 3, dtype=torch.long)}
+    with torch.no_grad():
+        out = model.net(o, taken=taken)
+    lg = out["logits"]["role"][0]
+    assert float(lg[2, R]) == MASK_VALUE and float(lg[0, R]) > MASK_VALUE and float(lg[1, R]) > MASK_VALUE, lg
+    # env 실행: 모델 행동 RESCUE, RESCUE, EXPLORE -> CBBA 가 u1, u2 를 UAV 0 (용량 2, 더 가까움) 에 -> UAV 1 은 번들이 비어 EXPLORE
+    done, info = sim.step_explicit({"role": np.array([R, R, E]), "task": np.array([0, 0, sim.s_max])})
+    a1 = sim.agents[1]
+    assert sim.bundle[0] == [u1, u2] and sim.agents[0].assigned_target == u1, sim.bundle
+    assert a1.mode is Mode.EXPLORE and sim.ev_stats["rescue_fallback"] == 1, (a1.mode, sim.ev_stats["rescue_fallback"])
+    assert info["role_train"][1] == 1.0 and info["role_valid"][1] == 1.0               # role 표본 = 모델이 고른 RESCUE
+    assert sim.rw["role_switch"][1] == 0.0 and info["role"][1] == E                    # 실행 역할 EXPLORE = 이전 역할 -> 전환 아님
+    print(f"[5] learn_cbba_greedy: |A_g| = 2 -> RESCUE masked for the 3rd UAV after 2 RESCUE picks (env role_mask = model "
+          f"logit {MASK_VALUE:.0e}); CBBA gives u1, u2 to UAV 0 (cap 2) -> UAV 1 empty bundle -> EXPLORE, rescue_fallback 1, "
+          f"role sample kept (role_train 1), no switch penalty (executed EXPLORE)")
+
+
+if __name__ == "__main__":
+    check_capacity()
+    check_deadline_order()
+    check_conflict()
+    check_replan()
+    check_learn_cbba()
+    print("test_cbba: all ok")

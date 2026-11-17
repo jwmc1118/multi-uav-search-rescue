@@ -22,16 +22,25 @@ explore_order (B-3, 점수 (N_m / (n_m + 1)) / (d + 1)^α 최대 쌍, α = 1 —
 [14] 구조를 마치고 EXPLORE 로 돌아온 UAV 는 1 단계 참여
 [15] 새 UAV 가 R1~R3 의 덩어리에 합류하고 R1~R3 도 같은 step 에 재결정 -> 넷 다 1 단계 · 2 단계, 새 표본은 R0 만
 학습 모델
-[11] 정책 rollout 에서 모델이 디코딩한 차례 (role / 1 단계 / 2 단계) == env 가 재현한 차례 (모든 step), 앞 차례 결정이 Context 에
+[11] 정책 rollout 에서 모델이 디코딩한 차례 (role / 1 단계) == env 가 재현한 차례 (모든 step), 마스크 위반 0 — learn_learn_learn (id),
+     learn_learn_learn_rf (role_front), learn_cbba_greedy (id), learn_greedy_greedy (role_front, greedy 구조를 모델이 재현).
+     앞 차례 결정이 Context 에
 """
 import numpy as np
 
 from env.core.modes import Mode
 from policies.role_rules import RuleDecider
-from tests.role.test_events_targeted import add_victim, fresh
+from tests.role.test_events_targeted import add_victim, fresh as _fresh
 from tests.role.test_explore import line, place, set_front, tick, ROWS, COLS
 
 E, R, D = Mode.EXPLORE.value, Mode.RESCUE.value, Mode.RETURN.value
+GREEDY = {"role": "greedy", "rescue": "greedy", "explore": "greedy"}   # role_front + explore_front 차례 (장면 점검)
+
+
+def fresh(n=3, **over):
+    """장면 sim — greedy_greedy_greedy (role 차례 role_front, 1 단계 차례 explore_front). 학습 경로 장면도 같은 차례로
+    (role_fn / explore_fn 이 모델 선택 대신)."""
+    return _fresh(n, components=GREEDY, **over)
 
 
 def run_decide(sim, role=None, rescue=None, explore=None, ev="1", parties=None):
@@ -381,37 +390,49 @@ def check_retained_join():
           f"(order {s2}); only R0 is a new explore sample (R1~R3 same blob -> option continues)")
 
 
-def check_model_order(steps=150):
-    """학습 모델 rollout: 모델이 디코딩한 차례 (stage rank) == env 의 decision_seq (그룹별 상대 순서)."""
+def check_model_order(steps=150, seeds=(0, 1, 2)):
+    """학습 모델 rollout (무작위 초기화): 모델이 디코딩한 차례 (stage rank) == env 의 decision_seq (그룹별 상대 순서), 마스크 위반 0 —
+    조합마다 (learn_learn_learn id · id, learn_learn_learn_rf role_front · id, learn_cbba_greedy id, learn_greedy_greedy role_front —
+    모델이 env rule_rescue 와 같은 생존자를 관측으로 계산해 다음 차례 · 마스크에 반영)."""
     from tests.role.smoke_role_policy import base_config, make
     from training.catalog import register_all
     register_all()
-    env, prep, policy = make(base_config(mode=("learn", "learn")))
-    N = env.n_agents
-    n_cmp = 0
-    for seed in range(3):
-        env.seed(seed)
-        obs = env.reset()
-        for t in range(steps):
-            ob = prep.transform(obs)
-            actions, _, _ = policy.compute_actions(ob[None], explore=True)
-            rank = {k: v[0].cpu().numpy() for k, v in policy.model.last_out["stage"]["rank"].items()}
-            act = {k: [int(np.asarray(a)[0]) for a in v] for k, v in actions.items()}
-            obs, _, done, info = env.step(act)
-            sim = env.sim
-            assert info["mask_violations"] == 0
-            for stage in ("role", "s1"):                                 # 2 단계는 env 의 Hungarian (모델 결정 아님)
-                seq = [j for s, j in sim.last_decision_seq if s == stage]
-                model = [j for j in range(N) if rank[stage][j] > 0]
-                assert sorted(seq) == sorted(model), (t, stage, seq, rank[stage])
-                # env 는 iteration 마다 (그룹별 차례 하나씩) 처리 -> env 순서의 rank 가 감소하면 안 됨
-                assert [rank[stage][j] for j in seq] == sorted(rank[stage][j] for j in seq), (t, stage, seq, rank[stage])
-                n_cmp += len(seq)
-            if done:
-                break
-    assert n_cmp > 0
-    print(f"[11] learned rollouts: model decoding order (role / stage 1) == env decision order at every step "
-          f"({n_cmp} decisions compared), no mask violations")
+    for mode in (("learn", "learn", "learn", "auto"), ("learn", "learn", "learn", "role_front"), ("learn", "cbba", "greedy", "auto"),
+                 ("learn", "greedy", "greedy", "auto")):
+        torch_seed(0)
+        env, prep, policy = make(base_config(mode=mode))
+        N = env.n_agents
+        n_cmp = n_step = 0
+        for seed in seeds:
+            env.seed(seed)
+            obs = env.reset()
+            for t in range(steps):
+                ob = prep.transform(obs)
+                actions, _, _ = policy.compute_actions(ob[None], explore=True)
+                rank = {k: v[0].cpu().numpy() for k, v in policy.model.last_out["stage"]["rank"].items()}
+                act = {k: [int(np.asarray(a)[0]) for a in v] for k, v in actions.items()}
+                obs, _, done, info = env.step(act)
+                sim = env.sim
+                assert info["mask_violations"] == 0, (mode, seed, t, info["mask_violations"])
+                for stage in ("role", "s1") if mode[2] == "learn" else ("role",):   # 2 단계 (와 explore greedy 의 1 단계) 는 env
+                    seq = [j for s_, j in sim.last_decision_seq if s_ == stage]
+                    model = [j for j in range(N) if rank[stage][j] > 0]
+                    assert sorted(seq) == sorted(model), (mode, seed, t, stage, seq, rank[stage])
+                    # env 는 iteration 마다 (그룹별 차례 하나씩) 처리 -> env 순서의 rank 가 감소하면 안 됨
+                    assert [rank[stage][j] for j in seq] == sorted(rank[stage][j] for j in seq), (mode, seed, t, stage, seq)
+                    n_cmp += len(seq)
+                n_step += 1
+                if done:
+                    break
+        assert n_cmp > 0
+        name = "_".join(mode[:3]) + ("" if mode[3] == "auto" else f" (order.role {mode[3]})")
+        print(f"[11] {name} (order {sim.order}): model decoding order == env decision order at every step "
+              f"({n_step} steps, {n_cmp} decisions compared, mask violations 0)")
+
+
+def torch_seed(s):
+    import torch
+    torch.manual_seed(s)
 
 
 if __name__ == "__main__":

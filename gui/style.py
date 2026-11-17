@@ -67,6 +67,8 @@ STYLE = {
     "comm_range":     Style("square_dashed", None, label="Comm range (dashed square, UAV color)", main_label="Comm range"),
     # ---- 링크 오버레이 (L) ----
     "assign_link":    Style("line", None, label="Solid line = UAV to assigned survivor"),
+    "bundle_link":    Style("dashed", None, label="Dashed = CBBA bundle (reserved survivors, visit order)"),
+    "bundle_order":   Style("circle", None, outline=BLACK, label="CBBA bundle visit order (number, UAV color)"),
     "conflict":       Style("ring", BLACK, label="Thick black ring = duplicate pursuit"),
 }
 
