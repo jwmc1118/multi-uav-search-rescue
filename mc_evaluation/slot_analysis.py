@@ -1,10 +1,11 @@
-"""S (생존자) / K (frontier 덩어리) 슬롯 잘림 분석 — 규칙 정책만 (ray / 체크포인트 불필요).
+"""S (생존자) / K (frontier 덩어리) 슬롯 잘림 분석 — 학습 모델 하나 (경량 정책, ray 불필요).
 
-    python -m mc_evaluation.slot_analysis                              # 학습 설정 (training/config), seed 0-49, s_max 16
-    python -m mc_evaluation.slot_analysis --s_max 16,24,32,48 --seeds 0-49 --workers 8
+    python -m mc_evaluation.slot_analysis --model marl_models/best_model/learn_learn_learn/model_v01   # seed 0-49, s_max 16
+    python -m mc_evaluation.slot_analysis --model <모델> --s_max 16,24,32,48 --seeds 0-49 --workers 8
 
-환경 = training.config_loader.load_config() 의 env_config (학습 설정) 에 s_max 만 바꿔서 실행 (규칙 정책도 rescue 후보를
-victim_slots (BFS 가까운 순 상위 s_max) 안에서 고르므로 s_max 가 행동에 영향). 지표는 eval_common/episode.py slot_snapshot.
+환경 = training.config_loader.load_config() 의 env_config (학습 설정) 에 s_max 만 바꿔서 실행 (모델의 구성요소 모드 · memory, 관측
+shape 키는 모델 값 — s_max 는 FREE_KEYS 라 그대로. 구조 후보는 victim_slots (여유 시간 -> BFS 거리 -> 번호 순 상위 s_max) 안이므로 s_max 가 행동에
+영향). 지표는 eval_common/episode.py slot_snapshot.
 출력 (콘솔 표 + results/mc_evaluation/<시각>_slots/):
     per_episode.csv  decisions.csv (결정마다 S / K 잘림)  tables.md (s_max 별 요약 / 조난자 수 구간별 / 시간대별)
 """
@@ -21,12 +22,18 @@ PHASES = (("early", 0.0, 1 / 3), ("mid", 1 / 3, 2 / 3), ("late", 2 / 3, 1.01))
 
 
 def _work(args):
-    env_cfg, seeds = args
+    model, env_cfg, seeds = args
     os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    import torch
+    torch.set_num_threads(1)
     from env.role.simulation import RoleSimulation
-    from eval_common.episode import RulePolicy, run_episode_detailed
-    sim, pol = RoleSimulation(env_cfg), RulePolicy()
-    pol.name = "greedy"
+    from eval_common.checkpoint_policy import FREE_KEYS
+    from eval_common.episode import run_episode_detailed
+    from eval_common.light_policy import LightPolicy
+    pol = LightPolicy(model, mode="greedy")
+    env_cfg = pol.prepare(env_cfg, free_keys=FREE_KEYS)
+    sim = RoleSimulation(env_cfg)
+    pol.name = "model"
     per, dec = [], []
     for s in seeds:
         m, _, _ = run_episode_detailed(sim, pol, s, timeseries=False, decision_log=dec)
@@ -64,6 +71,7 @@ def _table(title, header, rows):
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--model", required=True, help="모델 경로 (best 모델 폴더 또는 학습 체크포인트)")
     ap.add_argument("--s_max", default="16")
     ap.add_argument("--seeds", default="0-49")
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 1) - 2))
@@ -82,7 +90,8 @@ def main():
     per, dec = [], []
     ctx = mp.get_context("spawn")
     with ctx.Pool(args.workers) as pool:
-        jobs = [(dict(copy.deepcopy(base), s_max=S), seeds[w::args.workers]) for S in s_list for w in range(args.workers)
+        jobs = [(os.path.abspath(args.model), dict(copy.deepcopy(base), s_max=S), seeds[w::args.workers])
+                for S in s_list for w in range(args.workers)
                 if seeds[w::args.workers]]
         for k, (p, d) in enumerate(pool.imap_unordered(_work, jobs)):
             per += p
@@ -95,7 +104,7 @@ def main():
     write_csv(os.path.join(out, "decisions.csv"), [{k: v for k, v in d.items()} for d in dec])
 
     md = [f"N = {len(base['agents'])}, num_targets {base['num_targets']}, max_episode_len {base['max_episode_len']}, "
-          f"k_max {base.get('cluster', {}).get('k_max')}, seeds {args.seeds} ({len(seeds)}), greedy policy\n"]
+          f"k_max {base.get('cluster', {}).get('k_max')}, seeds {args.seeds} ({len(seeds)}), model {args.model} (argmax)\n"]
     hdr = ["s_max", "rescue", "expire", "role dec/ep", "trunc S frac", "dropped S/dec", "dropped S/trunc dec",
            "urgent/dec", "least-slack dropped frac", "n_assignable mean", "n_assignable max", "S-node overflow/ep",
            "trunc K frac", "dropped K/dec", "dropped K cells/dec", "reachable==dropped"]

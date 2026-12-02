@@ -2,34 +2,49 @@
 모두 이 함수로 모델을 읽는다.
 
 구성요소 role / rescue / explore, 모드 (COMPONENT_MODES):
-    greedy  그리디 규칙 (policies/role_rules.py, 네트워크 호출 · 학습 없음) — role / rescue / explore
-    cbba    CBBA 번들 (policies/cbba.py, 네트워크 호출 · 학습 없음) — role / rescue
-    learn   학습 (path 가 있으면 그 가중치에서 시작) — 저장된 모델에서는 그 run 이 학습한 구성요소
-조합 규칙 (check_modes — config 로드 · 명령줄 · GUI 공통): role greedy -> rescue greedy · explore greedy, role cbba -> rescue cbba ·
-    explore greedy, rescue cbba -> role cbba 또는 learn. 학습 (training=True) 은 learn 이 하나 이상.
-결정 순서 (그룹 모드) 는 조합이 정한다 (policies/decision_order.py resolve_order, role.yaml order.role 로 role 순서만 덮어씀 — ablation).
-    자동 (auto) 과 다른 role 순서로 학습한 모델은 이름에 꼬리 _rf (role_front) / _id (id 오름차순) 가 붙는다 (예: learn_learn_learn_rf).
+    role     learn (역할 네트워크 — 그룹 안 UAV 번호 오름차순으로 결정) | llf | cbba (규칙 role — 할당기가 역할까지 정한다:
+             재결정 UAV 중 용량 0 은 RETURN, 나머지는 전부 구조 할당에 참여해 배정받으면 RESCUE, 못 받으면 EXPLORE (탐색할 곳이 없으면
+             RETURN). rescue 할당기 = role 과 같은 모드, 따로 고르지 않음 — env/role/simulation.py _decide)
+    rescue   learn (구조 네트워크) | llf (LLF 매칭) | cbba (CBBA 번들) — llf / cbba 는 역할 단계 뒤 env 가 할당
+             (policies/rescue_assign.py, 네트워크 호출 · 학습 없음). role 이 llf / cbba 면 rescue = role
+    explore  learn (탐색 네트워크) | utility (점수 규칙) | minpos (MinPos) — policies/role_rules.py, 네트워크 호출 · 학습 없음
+    learn 은 path 가 있으면 그 가중치에서 시작 — 저장된 모델에서는 그 run 이 학습한 구성요소.
+조합 (check_modes — config 로드 · 명령줄 · GUI 공통): role learn 은 learn_<rescue>_<explore> 9 가지, role llf / cbba 는
+<role>_<explore> 6 가지 (rescue = role). learn 구성요소가 없는 조합 (llf_utility · llf_minpos · cbba_utility · cbba_minpos) 은
+모델 없이 실행한다 (needs_model False — 메모리 노드는 GNN 입력이라 행동과 무관, 이름에 _nomem 꼬리 없음, memory 는 env 기본값).
 
     spec = load_model(path)        path = best 모델 폴더 (best_model/<이름>/model_vXX), 학습 체크포인트 폴더
                                    (<run>/checkpoints/checkpoint_XXXXXX 또는 checkpoints/best) 또는 checkpoint-* 파일
-    spec.components                {"role" | "rescue" | "explore": {"mode": greedy | cbba | learn, "path": 시작 가중치 모델 | None}}
+    spec.components                {"role" | "rescue" | "explore": {"mode": 모드, "path": 시작 가중치 모델 | None}}
     spec.modes                     {구성요소: 모드}
-    spec.order_role                학습 때 config 의 order.role (auto | role_front | id)
     spec.weights                   {파라미터 이름: numpy}
-    spec.combo                     이름 "<role 모드>_<rescue 모드>_<explore 모드>[_rf|_id]" (예: learn_cbba_greedy, learn_learn_learn_rf)
-    spec.describe()                "role learn(from best_model/learn_greedy_greedy/model_v01) · rescue cbba · explore greedy"
+    spec.combo                     이름 "learn_<rescue 모드>_<explore 모드>[_nomem]" / "<role 모드>_learn[_nomem]" (예: learn_cbba_minpos,
+                                   cbba_learn)
+    spec.describe()                "role learn(from best_model/learn_llf_utility/model_v01) · rescue cbba · explore utility"
     inspect_model(path)            가중치 없이 같은 판정 (목록 · 요약용)
-    env_with_components(env, m, order_role)  env_config 에 구성요소 모드 · order.role 을 넣은 사본 (learn 이 아닌 결정은 env 가)
-    combo_name(modes, order_role)  {구성요소: 모드} (+ order.role) -> 이름 (run 폴더 marl_models/<이름>_<시각>, best_model/<이름>/model_vXX)
+    env_with_components(env, m, memory)  env_config 에 구성요소 모드 · memory.enabled 를 넣은 사본 (learn 이 아닌 결정은 env 가,
+                                   memory None = env 의 값 그대로 — 모델 없는 조합)
+    combo_name(modes, memory)      {구성요소: 모드} (+ memory) -> 이름 (run 폴더 marl_models/<이름>_<시각>, best_model/<이름>/model_vXX)
     combo_of_name(name)            폴더 이름 (<이름> 또는 <이름>_<YYYYMMDD_HHMMSS>[_smoke]) -> {구성요소: 모드} 또는 None
-    order_of_name(name)            폴더 이름의 role 순서 꼬리 -> role_front | id | None (꼬리 없음 = auto)
+                                   (cbba_cbba_utility 처럼 role 규칙 조합을 세 마디로 쓰면 None, 모델 없는 조합의 _nomem 도 None)
+    memory_of_name(name)           폴더 이름의 메모리 꼬리 _nomem -> False, 없으면 True
+    needs_model(modes)             learn 구성요소가 있는가 (없으면 모델 없이 실행)
+    spec.memory_enabled            학습 때 env_config.memory.enabled (메타데이터 memory.enabled), 메타데이터에 없으면 None
+    spec.train_seed / seed_label   학습 seed (메타데이터 train_seed, training/seeding.py) — 기록 전 모델은 spec.seed_recorded False
+                                   ("seed 미기록", 로드는 막지 않음)
+    require_memory(spec)           spec.memory_enabled (None 이면 MissingMemory — 모델을 env 에서 실행하는 곳은 이 값만 쓴다)
     load_prefixes(model, weights, prefixes)  접두어로 고른 파라미터를 strict 로드 (이름 · shape 불일치는 에러)
     actor_prefixes(modes)          실행에 쓰는 actor 네트워크 접두어 (learn 인 구성요소)
 네트워크 단위 (접두어 PREFIXES): role · rescue · explore — 로드 · 고정 · 시작 가중치 모두.
 구성요소 판정 순서: 모델 폴더의 meta.json -> run 폴더의 run_meta.json -> 폴더 이름 (best_model/<이름>/model_vXX,
 marl_models/<이름>_<시각>) -> 학습 config (params.json) 에 저장된 구성요소 (env_config.components) -> 전부 learn.
-로드 불가 (IncompatibleModel, GUI 목록에서는 "(cannot load)"): 모드 이름이 지금 규칙이 아님 (예전 rule) 이거나, learn 구성요소의
-U 노드 입력 차원이 지금 그래프 (env/role/graph_obs.py FU) 와 다름 (κ 추가 전 12 차원 모델) — 새로 학습해야 한다.
+이름: role learn = learn_<rescue>_<explore>[_nomem], role llf / cbba = <role>_<explore>[_nomem] (run 폴더는 뒤에
+_<YYYYMMDD_HHMMSS>[_smoke]). _nomem = 메모리 노드 없이 학습 (env_config.memory.enabled false) — learn 구성요소가 있는 조합만.
+메타데이터 (run 폴더 run_meta.json · best 모델 폴더 meta.json, training/train.py 가 저장): memory {"enabled": bool}. 모델을 실행할 때
+env 의 memory.enabled 는 이 값 하나로 정한다 (env_with_components — 평가 · GUI yaml 에는 memory.enabled 가 없다). 메타데이터에 memory 가
+없는 모델은 실행할 수 없다 (MissingMemory, spec.combo = None).
+로드 불가 (IncompatibleModel, GUI 목록에서는 "(cannot load)"): 모드 이름이 지금 규칙이 아님 (COMPONENT_MODES 밖의 예전 모드 이름), learn 구성요소의 U 노드 입력 차원이 지금 그래프
+(env/role/graph_obs.py FU) 와 다름 (κ 추가 전 12 차원 모델) — 새로 학습해야 한다.
 rescue / explore 를 하나로 쓰던 예전 통합 task 네트워크 (net.task_net.*) 로 학습된 모델도 로드 불가 (UnifiedTaskModel).
 """
 import json
@@ -40,11 +55,10 @@ from eval_common.checkpoint_policy import find_params_json, read_weights, resolv
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COMPONENT_KEYS = ("role", "rescue", "explore")
-COMPONENT_MODES = {"role": ("greedy", "cbba", "learn"), "rescue": ("greedy", "cbba", "learn"), "explore": ("greedy", "learn")}
-MODES = ("greedy", "cbba", "learn")                                              # 모든 구성요소 모드 (구성요소별은 COMPONENT_MODES)
-MODEL_FREE = ("greedy_greedy_greedy", "cbba_cbba_greedy")                        # 모델 없이 도는 조합 (평가 · GUI 목록)
-ORDER_TAG = {"role_front": "rf", "id": "id"}                                     # auto 와 다른 role 순서의 이름 꼬리
-COMBO_RE = re.compile(r"^(greedy|cbba|learn)_(greedy|cbba|learn)_(greedy|learn)(?:_(rf|id))?(?:_\d{8}_\d{6})?(?:_smoke)?$")
+COMPONENT_MODES = {"role": ("learn", "llf", "cbba"), "rescue": ("learn", "llf", "cbba"), "explore": ("learn", "utility", "minpos")}
+RULE_ROLES = ("llf", "cbba")                                                     # 규칙 role (할당기가 역할까지, rescue = role)
+COMBO_RE = re.compile(r"^(?:learn_(learn|llf|cbba)|(llf|cbba))_(learn|utility|minpos)(_nomem)?(?:_s\d+)?(?:_\d{8}_\d{6})?(?:_smoke)?$")
+NOMEM = "_nomem"                                                                 # 메모리 노드 없이 (memory.enabled false) 이름 꼬리
 ROLE_PREFIXES = ("net.role_net.", "net.critic_role.", "net.value_norm_role.")    # role 부분 (actor · critic · ValueNorm)
 RESCUE_PREFIXES = ("net.rescue_net.", "net.critic_rescue.", "net.value_norm_rescue.")      # rescue 네트워크
 EXPLORE_PREFIXES = ("net.explore_net.", "net.critic_explore.", "net.value_norm_explore.")   # explore 네트워크
@@ -59,24 +73,27 @@ class UnifiedTaskModel(RuntimeError):
 
 
 class IncompatibleModel(RuntimeError):
-    """지금 코드로 로드할 수 없는 모델 — 예전 모드 이름 (rule) 또는 U 노드 입력 차원이 다름 (κ 추가 전)."""
+    """지금 코드로 로드할 수 없는 모델 — COMPONENT_MODES 밖의 예전 모드 이름 또는 U 노드 입력 차원이 다름 (κ 추가 전)."""
 
 
-def check_modes(m, training=False):
-    """{구성요소: 모드} 검사 — 키 = COMPONENT_KEYS, 값 = COMPONENT_MODES, 조합 규칙 (role greedy -> rescue · explore greedy,
-    role cbba -> rescue cbba · explore greedy, rescue cbba -> role cbba | learn), training 이면 learn 하나 이상. 어기면 ValueError."""
+class MissingMemory(IncompatibleModel):
+    """메타데이터 (meta.json / run_meta.json) 에 memory.enabled 가 없는 모델 — 메모리 노드 사용 여부를 정할 수 없어 실행 불가."""
+
+
+def check_modes(m):
+    """{구성요소: 모드} 검사 — 키 = COMPONENT_KEYS, 값 = COMPONENT_MODES, role 이 llf / cbba 면 rescue = role (learn_* 9 가지 +
+    <role>_<explore> 6 가지). 어기면 ValueError."""
     m = dict(m)
     if set(m) != set(COMPONENT_KEYS) or any(m[k] not in COMPONENT_MODES[k] for k in COMPONENT_KEYS):
         raise ValueError(f"components {m} — 키 {COMPONENT_KEYS}, 값 {COMPONENT_MODES}")
-    if m["role"] == "greedy" and (m["rescue"], m["explore"]) != ("greedy", "greedy"):
-        raise ValueError(f"components {m} — role greedy 이면 rescue greedy · explore greedy")
-    if m["role"] == "cbba" and (m["rescue"], m["explore"]) != ("cbba", "greedy"):
-        raise ValueError(f"components {m} — role cbba 이면 rescue cbba · explore greedy")
-    if m["rescue"] == "cbba" and m["role"] not in ("cbba", "learn"):
-        raise ValueError(f"components {m} — rescue cbba 이면 role 은 cbba 또는 learn")
-    if training and "learn" not in m.values():
-        raise ValueError(f"components {m} — 학습하려면 learn 인 구성요소가 하나 이상 필요")
+    if m["role"] in RULE_ROLES and m["rescue"] != m["role"]:
+        raise ValueError(f"components {m} — role {m['role']} 이면 rescue 할당기도 {m['role']} (rescue = role)")
     return m
+
+
+def needs_model(modes):
+    """learn 구성요소가 있는가 ({구성요소: 모드} 또는 {구성요소: {mode, path}}) — 없으면 모델 없이 실행 (네트워크 없음)."""
+    return any((v["mode"] if isinstance(v, dict) else v) == "learn" for v in dict(modes).values())
 
 
 def modes_of(components):
@@ -84,14 +101,12 @@ def modes_of(components):
     return check_modes({k: (v["mode"] if isinstance(v, dict) else v) for k, v in components.items()})
 
 
-def combo_name(modes, order_role="auto"):
-    """{구성요소: 모드} (또는 {구성요소: {mode, path}}) -> "<role>_<rescue>_<explore>" (learn 에 path 가 있어도 learn). order_role 이
-    조합의 자동 순서와 다르면 꼬리 _rf / _id (policies/decision_order.py resolve_order — 조합에 허용되지 않는 순서면 ValueError)."""
-    from policies.decision_order import resolve_order
+def combo_name(modes, memory=True):
+    """{구성요소: 모드} (또는 {구성요소: {mode, path}}) -> "learn_<rescue>_<explore>" / "<role>_<explore>" (role llf / cbba,
+    learn 에 path 가 있어도 learn). memory false 면 꼬리 _nomem — learn 구성요소가 있는 조합만 (모델 없는 조합은 꼬리 없음)."""
     m = modes_of(modes)
-    name = "_".join(m[k] for k in COMPONENT_KEYS)
-    role = resolve_order(m, order_role)["role"]
-    return name + (f"_{ORDER_TAG[role]}" if role != resolve_order(m, "auto")["role"] else "")
+    parts = [m[k] for k in COMPONENT_KEYS] if m["role"] == "learn" else [m["role"], m["explore"]]
+    return "_".join(parts) + ("" if memory or not needs_model(m) else NOMEM)
 
 
 def combo_of_name(name):
@@ -99,17 +114,18 @@ def combo_of_name(name):
     mt = COMBO_RE.match(name or "")
     if not mt:
         return None
-    try:
-        return check_modes(dict(zip(COMPONENT_KEYS, mt.groups()[:3])))
-    except ValueError:
-        return None
+    rescue, role, explore, nomem = mt.groups()
+    m = {"role": "learn", "rescue": rescue, "explore": explore} if role is None else \
+        {"role": role, "rescue": role, "explore": explore}
+    if nomem and not needs_model(m):
+        return None                                          # 모델 없는 조합에는 _nomem 꼬리가 없다
+    return check_modes(m)
 
 
-def order_of_name(name):
-    """폴더 이름의 role 순서 꼬리 (_rf / _id) -> role_front | id, 꼬리 없거나 이름이 아니면 None."""
+def memory_of_name(name):
+    """폴더 · 조합 이름의 _nomem 꼬리 -> False (메모리 노드 없음), 없으면 True."""
     mt = COMBO_RE.match(name or "")
-    tag = mt.group(4) if mt else None
-    return {v: k for k, v in ORDER_TAG.items()}.get(tag)
+    return not (mt and mt.group(4))
 
 
 def combo_of_path(path, levels=4):
@@ -132,13 +148,8 @@ def modes_from_params(train_cfg):
     return None
 
 
-def order_from_params(train_cfg):
-    """학습 config (params.json) 의 env_config.order.role (없으면 auto)."""
-    return str((((train_cfg or {}).get("env_config") or {}).get("order") or {}).get("role") or "auto")
-
-
 def describe_components(components):
-    """{구성요소: {mode, path}} -> "role learn(from best_model/learn_greedy_greedy/model_v01) · rescue learn · explore greedy"
+    """{구성요소: {mode, path}} -> "role learn(from best_model/learn_llf_utility/model_v01) · rescue learn · explore utility"
     (learn 인데 path 에서 시작했으면 "learn(from ...)")."""
     out = []
     for k in COMPONENT_KEYS:
@@ -167,9 +178,13 @@ def actor_prefixes(modes):
     return tuple(ACTOR[k] for k in COMPONENT_KEYS if modes[k] == "learn")
 
 
-def env_with_components(env_config, modes, order_role="auto"):
-    """env_config 사본에 구성요소 모드 ({구성요소: 모드}) 와 order.role (env/role/simulation.py) 을 넣는다."""
-    return dict(env_config, components=check_modes(modes), order=dict(env_config.get("order") or {}, role=order_role))
+def env_with_components(env_config, modes, memory=True):
+    """env_config 사본에 구성요소 모드 ({구성요소: 모드}), memory.enabled (env/role/simulation.py) 를 넣는다. memory None 이면
+    env_config 의 memory 그대로 (모델 없는 조합 — 평가 · GUI yaml 에는 enabled 가 없으니 env 기본값)."""
+    out = dict(env_config, components=check_modes(modes))
+    if memory is not None:
+        out["memory"] = dict(env_config.get("memory") or {}, enabled=bool(memory))
+    return out
 
 
 def rel(path):
@@ -224,14 +239,39 @@ def iteration_of(checkpoint):
     return int(m.group(1)) if m else None
 
 
+def memory_of_meta(meta):
+    """메타데이터의 memory.enabled (bool), 없으면 None."""
+    v = ((meta or {}).get("memory") or {}).get("enabled")
+    return None if v is None else bool(v)
+
+
+def seed_text(recorded, seed):
+    """학습 seed 표시: 'seed 0' / 'seed null' (고정 안 하고 학습) / 'seed 미기록' (seed 를 기록하기 전 모델)."""
+    return "seed 미기록" if not recorded else f"seed {'null' if seed is None else seed}"
+
+
+def require_memory(spec):
+    """spec.memory_enabled — 메타데이터에 없으면 MissingMemory."""
+    if spec.memory_enabled is None:
+        raise MissingMemory(f"cannot load: {spec.path} — 메타데이터 (meta.json / run_meta.json) 에 memory.enabled 가 없음 "
+                            f"(메모리 노드 사용 여부를 정할 수 없음) — 새로 학습하세요")
+    return spec.memory_enabled
+
+
 class ModelSpec:
     def __init__(self, path, checkpoint, components, meta, meta_kind, weights, train_cfg):
         self.path, self.checkpoint, self.components = path, checkpoint, components
         self.modes = {k: v["mode"] for k, v in components.items()}
-        self.order_role = order_from_params(train_cfg)
-        self.combo = combo_name(self.modes, self.order_role)
+        self.memory_enabled = memory_of_meta(meta)
+        self.combo = None if self.memory_enabled is None else combo_name(self.modes, self.memory_enabled)
         self.meta, self.meta_kind, self.weights, self.train_cfg = meta, meta_kind, weights, train_cfg
         self.iteration = iteration_of(checkpoint)
+        self.seed_recorded = "train_seed" in (meta or {})
+        self.train_seed = (meta or {}).get("train_seed")
+
+    @property
+    def seed_label(self):
+        return seed_text(self.seed_recorded, self.train_seed)
 
     def describe(self):
         return describe_components(self.components)

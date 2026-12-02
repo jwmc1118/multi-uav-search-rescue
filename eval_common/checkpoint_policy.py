@@ -18,7 +18,7 @@ ray 가 없거나 복원 실패 시 예외를 던지므로 호출부에서 잡�
     그래서 체크포인트 config 로 원래 trainer 를 복원해 가중치를 꺼낸 뒤, 실행용 env_config (호출자 UAV 구성) 로
     새 trainer 를 만들어 가중치를 옮겨 싣는다. 실행에 쓰는 actor (learn 인 구성요소 — eval_common/model_loader.py
     actor_prefixes) 는 strict 로 전부 일치해야 하고, 실행에 안 쓰는 critic / value_norm · learn 이 아닌 구성요소 네트워크는 건너뛴다.
-    실행 env_config 의 구성요소 모드 · order.role 은 모델 (학습 때) 값.
+    실행 env_config 의 구성요소 모드 · memory.enabled 는 모델 (학습 때, 메타데이터) 값.
 """
 import glob
 import os
@@ -30,8 +30,10 @@ import numpy as np
 # 관측 / 모델 shape (또는 관측 정규화 분모) 를 정하는 env 설정 — 실행 시에도 체크포인트 값을 따라야 한다
 SHAPE_KEYS = ("max_targets", "s_max", "state_size", "local_channels", "global_downsample", "rows", "cols", "max_episode_len")
 # 모델 파라미터와 무관한 크기 키 — 평가에서는 체크포인트 값으로 고정하지 않고 평가 yaml 값을 쓴다
-# (s_max: S 노드는 attention 집계 + 포인터 점수라 슬롯 수 크기의 파라미터가 없음 — 모델을 만들 때 gnn.s_max = env s_max)
-FREE_KEYS = ("rows", "cols", "max_targets", "max_episode_len", "s_max")
+# (s_max: S 노드는 attention 집계 + 포인터 점수라 슬롯 수 크기의 파라미터가 없음 — 모델을 만들 때 gnn.s_max = env s_max.
+#  cluster.k_max: F 노드도 같은 구조 — K 는 출력 logit 길이 · 인덱스에만 쓰고 K 크기의 층이 없음, 관측 shape 는 모델을 새로 만들 때
+#  env 에 맞춘다)
+FREE_KEYS = ("rows", "cols", "max_targets", "max_episode_len", "s_max", "cluster.k_max")
 # 입력 정규화 분모 — 달라도 실행은 되지만 학습 때와 입력 스케일이 달라진다 (env_priority 에서 경고)
 NORM_KEYS = ("max_episode_len", "d_max", "rows", "cols", "explore.size_ref")
 MODES = ("greedy", "sample")
@@ -56,6 +58,8 @@ def runtime_env_config(train_env, caller_env=None, free_keys=()):
             cfg[k] = train_env[k]
     # 계층 구조: explore 노드 슬롯 수 (cluster.k_max) 도 shape 를 정한다
     tk = (train_env.get("cluster") or {}).get("k_max")
+    if "cluster.k_max" in free_keys:
+        tk = None
     if tk is not None and (cfg.get("cluster") or {}).get("k_max", tk) != tk:
         warnings.append(f"cluster.k_max: {cfg['cluster'].get('k_max')} -> {tk} (checkpoint)")
     if tk is not None:
@@ -223,8 +227,8 @@ def load_weights(model, weights, actor_prefixes):
 
 
 def components_config(train_cfg, modes):
-    """학습 config 사본의 model.custom_model_config.components 를 모델의 구성요소 모드 ({role, rescue: greedy | cbba | learn,
-    explore: greedy | learn}) 로 맞춘다 (learn 이 아닌 네트워크는 모델이 호출하지 않음 — 그 결정은 env 의 그리디 / CBBA)."""
+    """학습 config 사본의 model.custom_model_config.components 를 모델의 구성요소 모드 ({role: learn, rescue: learn | llf | cbba,
+    explore: learn | utility | minpos}) 로 맞춘다 (learn 이 아닌 네트워크는 모델이 호출하지 않음 — 그 결정은 env 의 할당 / 규칙)."""
     import copy
     cfg = copy.deepcopy(train_cfg)
     cmc = cfg.setdefault("model", {}).setdefault("custom_model_config", {})
@@ -254,9 +258,9 @@ class CheckpointPolicy:
                      include_dashboard=False)
         register_all()
 
-        from eval_common.model_loader import actor_prefixes, inspect_model
+        from eval_common.model_loader import actor_prefixes, inspect_model, require_memory
         spec = inspect_model(checkpoint_path)                           # 예전 모델 · 통합 task 구조면 여기서 에러
-        self.components, self.order_role = spec.modes, spec.order_role
+        self.components, self.memory_enabled = spec.modes, require_memory(spec)   # memory 메타데이터가 없으면 MissingMemory
         prefixes = actor_prefixes(self.components)
         train_cfg = components_config(train_cfg, self.components)
         train_env = train_cfg.get("env_config", {})
@@ -270,7 +274,7 @@ class CheckpointPolicy:
         else:
             run_env, self.warnings = runtime_env_config(train_env, env_config, free_keys)
         from eval_common.model_loader import env_with_components
-        run_env = env_with_components(run_env, self.components, self.order_role)   # 모델의 구성요소 모드 · role 순서
+        run_env = env_with_components(run_env, self.components, self.memory_enabled)   # 모델의 구성요소 모드 · memory
         self.env_priority = env_priority
         self.trained_n = len(train_env.get("agents", []))
         self.running_n = len(run_env.get("agents", []))
@@ -310,8 +314,8 @@ class CheckpointPolicy:
         cfg["explore"] = False
         cfg["num_gpus"] = 0            # 추론은 CPU (학습 때 num_gpus: 1 이어도)
         cfg["env_config"] = copy.deepcopy(env_config)
-        from training.config_loader import sync_order
-        sync_order(env_config, cfg.setdefault("model", {}).setdefault("custom_model_config", {}))   # explore 차례 α · role 순서 = env 값
+        from training.config_loader import sync_cbba
+        sync_cbba(env_config, cfg.setdefault("model", {}).setdefault("custom_model_config", {}))   # CBBA 설정 = env 값
         if env_config.get("s_max") is not None:        # S 노드 수는 env_config.s_max = model.gnn.s_max (RoleNet 이 확인). 가중치는 무관
             mc = cfg.setdefault("model", {}).setdefault("custom_model_config", {})
             mc["gnn"] = dict(mc.get("gnn") or {}, s_max=int(env_config["s_max"]))

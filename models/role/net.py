@@ -18,25 +18,33 @@ env/role/graph_obs.py). 세 네트워크의 그래프는 같은 구성:
               explore : V^exp  (extra = [role_self, role_group] ‖ 전역 g_t) + ValueNorm
                         g_t = critic_task_global (3: 미발견 비율, 대기 비율, t / T_max — 학습 전용, actor 는 읽지 않음).
                         V^res / V^exp 는 상태 가치 (고른 행동 특징 없음) — 역할을 벗어난 시점 bootstrap 에도 같은 입력
-components (custom_model_config, train.py 가 env.yaml components 에서 넣음): role / rescue greedy | cbba | learn, explore greedy | learn
-    (조합 규칙 eval_common/model_loader.py check_modes).
-    greedy / cbba : 호출하지 않음 (그 결정은 env 의 그리디 규칙 / CBBA), 파라미터 requires_grad False
-    learn         : 학습 (rollout 은 샘플링). greedy (평가 mode) 면 모든 네트워크 argmax
-    order_role (custom_model_config, config_loader 가 env_config.order.role 에서 복사): 결정 순서 (policies/decision_order.py resolve_order)
+components (custom_model_config, train.py 가 env.yaml components 에서 넣음): role learn | llf | cbba, rescue learn | llf | cbba
+    (role 이 llf / cbba 면 rescue = role), explore learn | utility | minpos (eval_common/model_loader.py check_modes).
+    llf / cbba / utility / minpos : 네트워크를 호출하지 않음 (그 결정은 env 의 할당 / 규칙), 그 네트워크 · critic 파라미터
+                           requires_grad False, critic 값 0. role llf / cbba = 규칙 role (아래 [1])
+    learn                  : 학습 (rollout 은 샘플링). greedy (평가 mode) 면 모든 네트워크 argmax
+    cbba (custom_model_config, config_loader sync_cbba 가 env_config.cbba 에서 복사): 모델 안 CBBA 재현 설정
 
-순차 디코딩 — env _decide 와 같은 흐름 · 같은 차례 함수 (policies/decision_order.py, 한 대가 결정할 때마다 다시 계산):
-  [1] role 차례 (role_front 또는 id) -> 역할 선택 네트워크 -> RESCUE 면 바로 생존자: rescue learn = rescue 네트워크 (역할 반영 후
-      그래프를 따로 계산), rescue greedy = env rule_rescue 와 같은 선택을 관측으로 계산 (_greedy_rescue, 학습 대상 아님 — 다음 차례 ·
-      마스크 · 목표에 반영). rescue cbba 면 생존자는 env 가 역할 단계 뒤 CBBA 로 정하고, RESCUE 마스크에 |A_g| > n^res_<i (관측
-      team_avail, n^res_<i = 이번 이벤트에서 앞 차례에 RESCUE 를 고른 같은 그룹 UAV 수) 를 더한다 (env role_mask 와 같은 조건)
-  [2] EXPLORE 를 고른 재결정 UAV 전원을 1 단계 차례 (explore learn = id) 로 -> explore 네트워크 (지금 덩어리도 후보)
-  결정마다 역할 · 목표 (RESCUE = 생존자 (rescue cbba 면 목표 없음 = 현재 위치), RETURN = depot, EXPLORE 1 단계 = 고른 덩어리의 F 노드
-  위치 p^f) 와 확정 κ 를 연결 노드 상태에 반영하고 다음 차례 그래프를 다시 만든다 (메모리 노드는 마지막 기록 그대로, κ 0).
+순차 디코딩 — env _decide 와 같은 흐름 · 같은 차례 함수 (policies/decision_order.py id_front = 그룹 안 번호 오름차순, 한 대가
+결정할 때마다 다시 계산):
+  [1] 역할 단계 -> 역할 선택 네트워크 -> RESCUE 면: rescue learn = 바로 rescue 네트워크 (역할 반영 후 그래프를 따로 계산),
+      rescue llf / cbba = 역할만 (목표 없음 = 현재 위치, 목표 생존자 -1), RESCUE 마스크에 |A_g| > n^res_<i (관측 team_avail,
+      n^res_<i = 이번 이벤트에서 앞 차례에 RESCUE 를 고른 같은 그룹 UAV 수 — env role_mask 와 같은 조건).
+      규칙 role (role llf / cbba, env _rule_role 과 같은 규칙): 역할 네트워크 없이 용량 (관측 team_capn) 0 이면 RETURN, 아니면
+      RESCUE 후보 (역할 logit = 그 역할 하나만 연 마스크 — logp 0, role 학습 표본은 env 가 0 으로 둔다)
+  [2] 구조 할당 (rescue llf / cbba, explore learn 일 때만 — 탐색 단계 그래프와 fallback 참여자를 위해): env 와 같은 관측 값 ·
+      같은 함수 (policies/rescue_assign.py llf / cbba_assign, numpy, gradient 없음) 로 RESCUE UAV 의 생존자를 정하고, 못 받은 UAV
+      는 fallback (탐색 가능하면 EXPLORE -> [3] 참여, 아니면 RETURN). 행동 task = 배정 슬롯 (fallback RETURN = S, EXPLORE = 고른
+      덩어리 S + k) — 학습 재생은 이 task 로 같은 할당을 복원한다 (다시 계산하지 않음). 행동 role 은 네트워크가 고른 RESCUE 그대로.
+  [3] EXPLORE 인 재결정 UAV 전원 (fallback 포함) 을 번호 순으로 -> explore 네트워크 (explore learn, 지금 덩어리도 후보)
+  결정마다 역할 · 목표 (RESCUE = 생존자, RETURN = depot, EXPLORE 1 단계 = 고른 덩어리의 F 노드 위치 p^f) 와 확정 κ 를 연결 노드
+  상태에 반영하고 다음 차례 그래프를 다시 만든다 (메모리 노드는 마지막 기록 그대로, κ 0).
   κ 는 단계별: 역할 단계 = 재결정 안 함 (관측 team_kappa) 또는 앞 차례에 역할을 정함, 1 단계 = 이번 1 단계에 참여하지 않음 또는 앞
   차례에 덩어리를 고름 (자신 · 메모리 노드 0).
-  학습 재생 (taken = SampleBatch.ACTIONS) 도 같은 루프 — 순서 (role_front / id) 는 관측과 행동만으로 정해지므로 그대로 재현된다.
+  학습 재생 (taken = SampleBatch.ACTIONS) 도 같은 루프 — 순서 (id) 는 관측만으로, 할당은 행동 task 로 정해지므로 그대로 재현된다.
 모든 파라미터는 N (UAV 수) 과 무관.
 """
+import contextlib
 import copy
 import math
 
@@ -45,7 +53,7 @@ import torch.nn as nn
 import torch.nn.functional as Fn
 
 from env.role.graph_obs import DIST_CLIP, EFF, ESF, ESS, EUF, EUS, EUU, FC, FF, FS, FU
-from policies.decision_order import explore_front, id_front, resolve_order, role_front, role_sigma
+from policies.decision_order import id_front
 from models.role.gnn import HeteroGNN, mlp2
 from models.common.critic import RichCentralCritic, CRITIC_TASK_DIM, CRITIC_GLOBAL_DIM
 from models.common.value_norm import ValueNorm
@@ -54,7 +62,6 @@ MASK_VALUE = -1e9          # 마스크된 후보 / 역할의 logit
 ROLE_EXPLORE, ROLE_RESCUE, ROLE_RETURN = 0, 1, 2
 N_ROLES = 3
 NETWORKS = ("role", "rescue", "explore")        # actor 네트워크 = value head (네트워크마다 critic 1 개)
-COMPONENT_MODES = ("greedy", "cbba", "learn")
 
 GNN_DEFAULTS = {"embed_dim": 128, "n_layers": 2, "knn_k": 6, "s_max": 16, "attn_heads": 4}
 CRITIC_DEFAULTS = {"cnn_filters": [[16, 3, 2], [32, 3, 2], [64, 3, 1]], "state_features": 128, "local_features": 64,
@@ -73,10 +80,7 @@ NET_DEFAULTS = {
 }
 LOSS_DEFAULTS = {"lambda_role": 1.0, "lambda_rescue": 1.0, "lambda_explore": 1.0}   # L = Σ_k λ_k L^k
 DEFAULT_ROLE_MODEL_OPTIONS = {"activation": "relu",
-                              "order_dist_alpha": 1.0,   # explore 1 단계 차례의 α — env_config.explore.order_dist_alpha 와 같아야
-                                                         #   함 (training/config_loader.py 가 복사, 파라미터 아님)
-                              "order_role": "auto",      # role 결정 순서 — env_config.order.role (config_loader 가 복사)
-                              "components": {"role": "learn", "rescue": "learn", "explore": "learn"}}   # greedy | cbba | learn
+                              "components": {"role": "learn", "rescue": "learn", "explore": "learn"}}
 
 # 간선 BASE 방향 (a 행, b 열) 과 관계 (이름, src, dst, 간선 키) — 세 네트워크 공통
 BASE = {"UU": ("U", "U"), "US": ("U", "S"), "UF": ("U", "F"), "SS": ("S", "S"), "FF": ("F", "F"), "SF": ("S", "F")}
@@ -89,16 +93,17 @@ EDGE_UPDATE = ("US", "UF")
 
 
 def resolve_model_options(options):
-    """custom_model_config -> {'activation', 'order_dist_alpha', 'components', 'gnn': {...}, 'role' / 'rescue' / 'explore': {...},
-    'loss': {...}}. 모르는 키 (예전 config 에 남은 삭제된 항목) 는 무시."""
+    """custom_model_config -> {'activation', 'components', 'cbba', 'gnn': {...}, 'role' / 'rescue' / 'explore': {...}, 'loss': {...}}.
+    모르는 키 (예전 config 에 남은 삭제된 항목) 는 무시. cbba = env CBBA 설정 (env/role/simulation.py CBBA_DEFAULTS 위에)."""
     options = dict(options or {})
     out = copy.deepcopy(DEFAULT_ROLE_MODEL_OPTIONS)
     out.update({k: options[k] for k in DEFAULT_ROLE_MODEL_OPTIONS if k in options and k != "components"})
     out["components"] = dict(DEFAULT_ROLE_MODEL_OPTIONS["components"],
                              **{k: v for k, v in (options.get("components") or {}).items() if k in NETWORKS})
     from eval_common.model_loader import check_modes
-    check_modes(out["components"])                       # 모드 값 · 조합 규칙 (어기면 ValueError)
-    resolve_order(out["components"], out["order_role"])   # 조합에 허용되지 않는 순서면 ValueError
+    check_modes(out["components"])                       # 모드 값 (어기면 ValueError)
+    from env.role.simulation import CBBA_DEFAULTS
+    out["cbba"] = dict(CBBA_DEFAULTS, **{k: v for k, v in (options.get("cbba") or {}).items() if k in CBBA_DEFAULTS})
     out["gnn"] = dict(GNN_DEFAULTS, **{k: v for k, v in (options.get("gnn") or {}).items() if k in GNN_DEFAULTS})
     for h in NETWORKS:
         hc = copy.deepcopy(NET_DEFAULTS[h])
@@ -111,13 +116,13 @@ def resolve_model_options(options):
 
 
 AGENT_KEYS = ("local", "role_self", "role_group", "role_mask", "role_needed",
-              "s_ids", "s_pos", "s_tau", "s_held", "s_elapsed", "rescue_mask", "us_d", "us_slack", "us_sigma", "ss_dist",
-              "k_pos", "k_size", "k_n", "uk_d", "kk_dist", "explore_mask", "explore_cur", "explore_kcap", "explore_size",
-              "sf_dist", "mem_valid", "mem_age", "mem_pos", "mem_cap", "mem_role", "mem_goal", "mem_depot_d", "mem_omega",
+              "s_ids", "s_pos", "s_tau", "s_held", "s_elapsed", "rescue_mask", "us_d", "us_sigma", "ss_dist",
+              "asg_d", "asg_tau", "asg_pair",
+              "k_pos", "k_size", "uk_d", "kk_dist", "explore_mask", "explore_cur", "explore_kcap", "sf_dist", "mem_valid", "mem_age", "mem_pos", "mem_cap", "mem_role", "mem_goal", "mem_depot_d", "mem_omega",
               "mem_target")
 TEAM_KEYS = ("team_ctx", "team_cap", "team_comm", "team_target", "team_slot", "team_gpos", "team_depot_d", "depot_pos",
-             "team_rho", "team_eta", "team_nu", "team_time", "team_omega", "team_kappa", "team_avail", "team_multi", "geo",
-             "group", "time", "state",
+             "team_rho", "team_eta", "team_nu", "team_time", "team_omega", "team_kappa", "team_avail", "team_capn",
+             "team_bundle", "team_ev2", "geo", "adj", "group", "time", "state",
              "critic_tasks", "critic_task_present", "critic_team", "critic_global", "critic_task_global")
 
 
@@ -129,6 +134,11 @@ def stack_role_obs(obs):
     for k in TEAM_KEYS:
         out[k] = obs[k].float()
     return out
+
+
+def _no_section(name):
+    """profile 이 없을 때의 구간 (아무것도 안 함)."""
+    return contextlib.nullcontext()
 
 
 def _masked(logits, mask):
@@ -169,14 +179,18 @@ class GraphNetwork(nn.Module):
         self.gnn = HeteroGNN(NODE_DIMS, EDGE_DIMS, BASE, RELATIONS, D, g["n_layers"], g["attn_heads"], edge_update=EDGE_UPDATE)
         self.ctx = mlp2(FC, D, D)
 
+    need = None                          # 마지막 층에서 쓰는 (노드 종류, 간선 키) — 하위 클래스가 정함 (HeteroGNN need)
+
     def encode(self, gr):
-        h, _, e = self.gnn(gr["x"], gr["mask"], gr["edge"], gr["adj"])
+        h, _, e = self.gnn(gr["x"], gr["mask"], gr["edge"], gr["adj"], need=self.need)
         r = torch.arange(gr["ii"].shape[0], device=gr["ii"].device)
         return h, e, r, self.ctx(gr["ctx"])
 
 
 class RoleNetwork(GraphNetwork):
     """역할 선택: logits = ξ_dec(h_i^(L) ‖ ξ_ctx(c_i)) ∈ R^3."""
+
+    need = (("U",), ())                  # decoder 는 결정 UAV 의 U 임베딩만 쓴다
 
     def __init__(self, D, g):
         super().__init__(D, g)
@@ -194,6 +208,7 @@ class PointerNetwork(GraphNetwork):
     def __init__(self, D, g, clip, cand, edge):
         super().__init__(D, g)
         self.D, self.clip, self.cand, self.edge = D, float(clip), cand, edge
+        self.need = (("U", cand), (edge,))  # pointer 는 U · 후보 노드 임베딩과 U–후보 간선만 쓴다
         self.w_q = nn.Linear(2 * D, D)
         self.w_k = nn.Linear(2 * D, D)
 
@@ -223,8 +238,8 @@ class RoleNet(nn.Module):
         self.rescue_net = PointerNetwork(D, g, cfg["rescue"]["pointer_clip"], "S", "US")
         self.explore_net = PointerNetwork(D, g, cfg["explore"]["pointer_clip"], "F", "UF")
         self.modes = dict(cfg["components"])
-        self.order = resolve_order(self.modes, cfg["order_role"])
-        self.cbba_mask = self.modes["role"] == "learn" and self.modes["rescue"] == "cbba"   # RESCUE 추가 조건 (learn_cbba_greedy)
+        self.assign_after = self.modes["rescue"] in ("llf", "cbba")   # 구조 할당이 역할 단계 뒤 (RESCUE 마스크 |A_g| > n^res_<i)
+        self.role_rule = self.modes["role"] != "learn"                 # 규칙 role (용량 0 = RETURN, 나머지 RESCUE 후보)
         role_ctx = dims["role_self"] + dims["role_group"]
 
         def critic(hc, extra):
@@ -238,27 +253,30 @@ class RoleNet(nn.Module):
         self.critic_role = critic(cfg["role"], role_ctx)
         self.critic_rescue = critic(cfg["rescue"], role_ctx + dims["critic_task_global"])     # V^res (+ 전역 g_t, 학습 전용)
         self.critic_explore = critic(cfg["explore"], role_ctx + dims["critic_task_global"])   # V^exp (+ 전역 g_t, 학습 전용)
-        for k in (k for k in NETWORKS if self.modes[k] != "learn"):   # greedy / cbba: 학습되지 않음 (ppo.py optimizer_fn 도 제외)
+        for k in (k for k in NETWORKS if self.modes[k] != "learn"):   # learn 이 아님: 학습되지 않음 (ppo.py optimizer_fn 도 제외)
             for p in list(self.head_networks()[k].parameters()) + list(getattr(self, f"critic_{k}").parameters()):
                 p.requires_grad_(False)
         self.debug_trace = None              # 리스트를 넣으면 순차 디코딩 차례별 그래프 / 임베딩을 기록 (테스트용)
-        self.timing = None                   # dict 를 넣으면 GNN 호출 수 / 결정 수 / 시간을 더한다 (G 로그)
+        self.profile = None                  # 결정 시간 단계 측정 (env/role/stage_timer.py StageTimer — 평가 LightPolicy.act 가 sim.tm
+                                             #   을 넣는다: 그래프 구성 = obs_gnn, 네트워크 forward = infer. None = 측정 안 함)
         for k in NETWORKS:
             if cfg[k]["value_norm"]:
                 setattr(self, f"value_norm_{k}", ValueNorm())
 
-    @staticmethod
-    def _greedy_rescue(mask, claim, multi, slack, ids):
-        """env policies/role_rules.py rule_rescue 와 같은 생존자 슬롯 (G,): 그룹 모드 (multi — 재결정 원인이 periodic / "1" 뿐) 이고
-        role_front 담당 후보 claim 이 마스크 안이면 claim, 아니면 마스크 안에서 (여유 시간, 생존자 번호) 최소. 여유 시간 = 관측
-        us_slack 의 자기 행 ((τ - t - d) / T_max, [-1, 1] — 할당 가능 후보는 0 이상이고 τ - t <= T_max 면 정수 slack 과 같은 순서)."""
-        inf = torch.full_like(slack, float("inf"))
-        c = claim.clamp(min=0)
-        use_c = multi & (claim >= 0) & mask.gather(1, c[:, None])[:, 0]
-        k1 = torch.where(mask, slack, inf)
-        tie = mask & (k1 == k1.min(-1, keepdim=True).values)
-        slot = torch.where(tie, ids, inf).argmin(-1)
-        return torch.where(use_c, c, slot)
+    def _assign_rows(self, ob, rows, on_res):
+        """rollout: 행 b 마다 env 와 같은 구조 할당 (policies/rescue_assign.py, 관측 정수 원값) -> 배정 슬롯 (B,N) (없으면 -1)."""
+        import numpy as np
+        from policies import rescue_assign as ra
+        B, N = on_res.shape
+        out = torch.full((B, N), -1, dtype=torch.long, device=on_res.device)
+        with (self.profile.section("assign") if self.profile is not None else _no_section("assign")):   # 결정 시간: 할당
+            for b in rows:
+                R = [int(i) for i in np.flatnonzero(on_res[b].cpu().numpy())]
+                V = ra.make_view(lambda k: ob[k][b].detach().cpu().numpy())
+                asg = ra.cbba_assign(V, R, self.cfg["cbba"])[0] if self.modes["rescue"] == "cbba" else ra.llf(V, R)
+                for i, s_ in asg.items():
+                    out[b, i] = int(s_)
+        return out
 
     def head_networks(self):
         """{네트워크 이름: actor 네트워크} — 세 네트워크는 파라미터를 공유하지 않는다."""
@@ -284,8 +302,9 @@ class RoleNet(nn.Module):
 
     # ------------------------------------------------------------ forward
 
-    def forward(self, ob, taken=None, greedy=False):
-        """ob: stack_role_obs() 결과. taken: {'role', 'task'} (B,N) long — 학습 재생 시 실제 행동.
+    def forward(self, ob, taken=None, greedy=False, values=True):
+        """ob: stack_role_obs() 결과. taken: {'role', 'task'} (B,N) long — 학습 재생 시 실제 행동. values=False 면 critic 을
+        계산하지 않는다 (values / values_norm = 0 — 행동만 쓰는 평가 경로, eval_common/light_policy.py).
         반환: logits {role (B,N,3), task (B,N,T+K)} (결정 시점 마스크 적용), actions {role, task} (B,N),
         stage {'s1', 'rescue', 'rank'}, values / values_norm {role, rescue, explore} (B,N) (learn 이 아닌 네트워크는 0)."""
         B, N = ob["role_self"].shape[:2]
@@ -304,13 +323,13 @@ class RoleNet(nn.Module):
         comm = ob["team_comm"]
         rc = torch.minimum(comm[:, :, None], comm[:, None, :]).clamp(min=1e-6)   # 쌍별 R_c
         cap = ob["team_cap"]
-        rd, rsl, ed = own(ob["us_d"]), own(ob["us_slack"]), own(ob["uk_d"])
         ar_k = torch.arange(K, device=dev)
         no_s = torch.zeros(B, N, T, dtype=torch.bool, device=dev)
         no_f = torch.zeros(B, N, K, dtype=torch.bool, device=dev)
 
         # 순차 디코딩 상태 (팀 테이블 — 절대 좌표, 연결 노드)
-        role_act = cur_role.clone()
+        role_act = cur_role.clone()                                         # 행동 role (네트워크 선택)
+        role_g = cur_role.clone()                                           # 그래프 상태의 역할 (fallback 이면 실제 실행 역할)
         cur = ob["explore_cur"][..., 0].round().long()
         task_act = torch.where(cur >= 0, T + cur, torch.zeros_like(cur))  # 결정 없는 UAV: 지금 덩어리 (없으면 0, dummy)
         s1 = torch.zeros(B, N, dtype=torch.bool, device=dev)
@@ -344,7 +363,7 @@ class RoleNet(nn.Module):
             mU = link | memn
             lk = link[..., None]
             p = torch.where(lk, pos[bi], A("mem_pos"))                      # (G,N,2)
-            ra = torch.where(link, role_act[bi], A("mem_role").round().long().clamp(0, N_ROLES - 1))
+            ra = torch.where(link, role_g[bi], A("mem_role").round().long().clamp(0, N_ROLES - 1))
             tg = torch.where(link, tgt[bi], A("mem_target"))
             sl = torch.where(link, slot_now[bi], torch.full_like(slot_now[bi], -1))   # 슬롯 (연결 노드만)
             f = lambda live, mem: torch.where(link, live, mem)[..., None]
@@ -379,16 +398,16 @@ class RoleNet(nn.Module):
                    "FF": knn_adj(A("kk_dist"), mF, self.knn_k), "SF": knn_adj(A("sf_dist"), mS, self.knn_k, mF)}
             return {"bi": bi, "ii": ii, "ctx": ctx[bi, ii], "x": x, "mask": mask, "edge": edge, "adj": adj}
 
-        def run(net, gr):
-            if self.timing is not None:
-                import time
-                t0 = time.perf_counter()
-                out = net(gr)
-                self.timing["gnn_s"] = self.timing.get("gnn_s", 0.0) + time.perf_counter() - t0
-                self.timing["gnn_calls"] = self.timing.get("gnn_calls", 0) + 1
-                self.timing["gnn_rows"] = self.timing.get("gnn_rows", 0) + int(gr["ii"].shape[0])
-                return out
-            return net(gr)
+        prof = self.profile
+        sec = prof.section if prof is not None else _no_section
+
+        def build_sec(bi, ii):                                              # 그래프 텐서 (노드 · 간선 특징, kNN) = GNN 관측
+            with sec("obs_gnn"):
+                return build(bi, ii)
+
+        def run(net, gr):                                                   # 네트워크 forward = 추론
+            with sec("infer"):
+                return net(gr)
 
         def scatter(base, bi, ii, val):
             return base.index_put((bi, ii), val)
@@ -398,54 +417,45 @@ class RoleNet(nn.Module):
                 self.debug_trace.append({"stage": stage, "sel": sel.clone(), "graph": gr, "h": h, "logits": lg})
 
         rank = {k: torch.zeros(B, N, dtype=torch.long, device=dev) for k in ("role", "s1")}   # 실제 차례 (1, 2, ...)
-        rescue_on, explore_on = (self.modes[k] == "learn" for k in ("rescue", "explore"))   # greedy / cbba = 네트워크 호출 안 함
-        # ---- [1] role 차례 (role_front | id) -> 역할 선택 -> RESCUE 면 바로 할당 (rescue learn, 한 대마다 차례 재계산). role 이 learn
-        #      이 아니면 결정은 전부 env (그리디 / CBBA) 이므로 네트워크를 부르지 않는다 ----
-        valid = s_valid & res_mask0
-        sig = role_sigma(ids, rsl, valid, group, needed)
-        rem = needed.clone() if self.modes["role"] == "learn" else torch.zeros_like(needed)
+        role_on, rescue_on, explore_on = (self.modes[k] == "learn" for k in NETWORKS)   # 아니면 네트워크 호출 안 함
+        # ---- [1] 역할 단계 (번호 순) -> 역할 선택 -> rescue learn 이면 RESCUE 는 바로 할당 (한 대마다 차례 재계산) ----
+        rem = needed.clone()
         for it in range(N):
             if not bool(rem.any()):
                 break
             res_mask = res_mask0 & ~taken_victims()
-            if self.order["role"] == "role_front":
-                sel, claim = role_front(group, rem, cap, ids, rd, sig, valid & res_mask)
-            else:
-                sel, claim = id_front(group, rem), torch.full_like(ids[..., 0], -1).long()
+            sel = id_front(group, rem)
             bi, ii = sel.nonzero(as_tuple=True)
             rank["role"] = torch.where(sel, torch.full_like(rank["role"], it + 1), rank["role"])
             r_mask = r_mask0.clone()
             r_mask[..., ROLE_RESCUE] &= res_mask.any(-1)                    # 남은 생존자 없으면 RESCUE 금지
-            if self.cbba_mask:                                              # |A_g| > 앞 차례에 RESCUE 를 고른 같은 그룹 UAV 수
+            if self.assign_after:                                           # |A_g| > 앞 차례에 RESCUE 를 고른 같은 그룹 UAV 수
                 n_res = (group & (done & needed & (role_act == ROLE_RESCUE))[:, None, :]).sum(-1)
                 r_mask[..., ROLE_RESCUE] &= ob["team_avail"] > n_res.float()
             r_mask[..., ROLE_RETURN] |= ~r_mask.any(-1)
-            gr = build(bi, ii)
-            lg_raw, h = run(self.role_net, gr)
-            lg = _masked(lg_raw, r_mask[bi, ii].float())
-            ra = choose(lg, "role", bi, ii)
-            trace("role", sel, gr, h, lg)
+            if self.role_rule:                                              # 규칙 role: 용량 0 = RETURN, 아니면 RESCUE 후보
+                ra = torch.where(ob["team_capn"][bi, ii] > 0.5, torch.full_like(ii, ROLE_RESCUE), torch.full_like(ii, ROLE_RETURN))
+                lg = _masked(torch.zeros(ii.shape[0], N_ROLES, device=dev), Fn.one_hot(ra, N_ROLES).float())
+            else:
+                gr = build_sec(bi, ii)
+                lg_raw, h = run(self.role_net, gr)
+                lg = _masked(lg_raw, r_mask[bi, ii].float())
+                ra = choose(lg, "role", bi, ii)
+                trace("role", sel, gr, h, lg)
             role_logits = scatter(role_logits, bi, ii, lg)
             role_act = scatter(role_act, bi, ii, ra)
+            role_g = scatter(role_g, bi, ii, ra)
             tgt = scatter(tgt, bi, ii, torch.full_like(ii, -1, dtype=tgt.dtype))
             ne = ra != ROLE_EXPLORE
             slot_now = scatter(slot_now, bi[ne], ii[ne], torch.full_like(ii[ne], -1))
             ret = ra == ROLE_RETURN
             goal = scatter(goal, bi[ret], ii[ret], ob["depot_pos"][bi[ret]])        # RETURN 목표 = depot
             on = ra == ROLE_RESCUE
-            if self.modes["rescue"] == "cbba":                              # 생존자는 역할 단계 뒤 CBBA -> 목표 없음 = 현재 위치
+            if self.assign_after:                                           # 생존자는 역할 단계 뒤 할당 -> 목표 없음 = 현재 위치
                 goal = scatter(goal, bi[on], ii[on], pos[bi[on], ii[on]])
-            if self.modes["rescue"] == "greedy" and bool(on.any()):         # env rule_rescue 와 같은 선택 (관측만, 학습 아님)
-                b2, i2 = bi[on], ii[on]
-                rsc = self._greedy_rescue(res_mask[b2, i2], claim[b2, i2], ob["team_multi"][b2, i2] > 0.5, rsl[b2, i2],
-                                          ids[b2, i2])
-                vid = ids[b2, i2, rsc]
-                picked = scatter(picked, b2, i2, vid)
-                tgt = scatter(tgt, b2, i2, vid)
-                goal = scatter(goal, b2, i2, ob["s_pos"][b2, i2, rsc])
             if rescue_on and bool(on.any()):                                # rescue 네트워크 (역할 반영 후 따로 계산)
                 b2, i2 = bi[on], ii[on]
-                gr2 = build(b2, i2)
+                gr2 = build_sec(b2, i2)
                 al_raw, h2 = run(self.rescue_net, gr2)
                 al = _masked(torch.cat([al_raw, al_raw.new_zeros(al_raw.shape[0], K)], -1),
                              torch.cat([res_mask[b2, i2], no_f[b2, i2]], -1).float())     # F 칸은 전부 차단
@@ -463,21 +473,37 @@ class RoleNet(nn.Module):
             fin = fin | sel                                                 # κ: 역할을 정함
             rem = rem & ~sel
 
-        # ---- [2] explore 1 단계: EXPLORE 를 고른 재결정 UAV 전원 1 단계 차례 (explore learn = id, 실제 선택으로 n_k 갱신) ----
-        rem = needed & (role_act == ROLE_EXPLORE) & explore_on
+        # ---- [2] 구조 할당 (rescue llf / cbba · explore learn): env 와 같은 할당 -> 배정 목표, fallback (EXPLORE / RETURN) ----
+        on_res = needed & (role_act == ROLE_RESCUE)
+        if self.assign_after and explore_on and bool(on_res.any()):
+            if taken is not None:                                           # 재생: rollout 이 행동 task 에 남긴 할당
+                tk = taken["task"].long()
+                slot = torch.where(on_res & (tk < T), tk, torch.full_like(tk, -1))
+            else:
+                slot = self._assign_rows(ob, sorted({int(b) for b in on_res.nonzero(as_tuple=True)[0].tolist()}), on_res)
+            got = on_res & (slot >= 0)
+            sc = slot.clamp(0, T - 1)
+            tgt = torch.where(got, ids.gather(2, sc[..., None])[..., 0], tgt)
+            goal = torch.where(got[..., None], ob["s_pos"].gather(2, sc[..., None, None].expand(B, N, 1, 2))[:, :, 0], goal)
+            fb = on_res & ~got
+            fb_exp = fb & r_mask0[..., ROLE_EXPLORE]                       # 탐색 가능 (역할 마스크의 EXPLORE 조건) -> EXPLORE
+            fb_ret = fb & ~r_mask0[..., ROLE_EXPLORE]                      # 아니면 RETURN
+            role_g = torch.where(fb_exp, torch.full_like(role_g, ROLE_EXPLORE), role_g)
+            role_g = torch.where(fb_ret, torch.full_like(role_g, ROLE_RETURN), role_g)
+            goal = torch.where(fb_ret[..., None], ob["depot_pos"][:, None, :].expand(B, N, 2), goal)
+            task_act = torch.where(got, slot, task_act)
+            task_act = torch.where(fb_ret, torch.full_like(task_act, T), task_act)
+
+        # ---- [3] 탐색 1 단계: EXPLORE 인 재결정 UAV 전원 (fallback 포함) 번호 순 ----
+        rem = needed & (role_g == ROLE_EXPLORE) & explore_on
         fin = ~rem                                                          # κ (1 단계): 참여하지 않음 = 1, 덩어리를 고르면 1
-        n_now = torch.round(ob["k_n"] * N)
         for it in range(N):
             if not bool(rem.any()):
                 break
-            if self.order["explore"] == "explore_front":
-                sel, _ = explore_front(group, rem, exp_mask, ed, ob["explore_size"], n_now,
-                                       float(self.cfg["order_dist_alpha"]), ob["geo"][:, 2])
-            else:
-                sel = id_front(group, rem)
+            sel = id_front(group, rem)
             bi, ii = sel.nonzero(as_tuple=True)
             rank["s1"] = torch.where(sel, torch.full_like(rank["s1"], it + 1), rank["s1"])
-            gr = build(bi, ii)
+            gr = build_sec(bi, ii)
             al_raw, h = run(self.explore_net, gr)
             al = _masked(torch.cat([al_raw.new_zeros(al_raw.shape[0], T), al_raw], -1),
                          torch.cat([no_s[bi, ii], exp_mask[bi, ii]], -1).float())   # S 칸은 전부 차단
@@ -488,8 +514,6 @@ class RoleNet(nn.Module):
             task_act = scatter(task_act, bi, ii, a)
             s1 = s1 | sel
             slot_now = scatter(slot_now, bi, ii, ex)
-            inc = Fn.one_hot(slot_now.clamp(0, K - 1), K).float() * sel[..., None].float()
-            n_now = n_now + torch.einsum("bij,bjk->bik", group.float(), inc)
             goal = scatter(goal, bi, ii, ob["k_pos"][bi, ii, ex])
             fin = fin | sel                                                 # κ: 덩어리를 고름
             rem = rem & ~sel
@@ -504,9 +528,13 @@ class RoleNet(nn.Module):
         g_task = ob["critic_task_global"][:, None, :].expand(B, N, -1)         # 전역 g_t (rescue / explore critic 전용, actor 미사용)
         task_ctx = torch.cat([role_ctx, g_task], -1)
         zero = torch.zeros(B, N, device=dev)
-        raw = {"role": self.critic_role(ob["state"], ob["local"], role_ctx, **ckw),
-               "rescue": self.critic_rescue(ob["state"], ob["local"], task_ctx, **ckw) if rescue_on else zero,
-               "explore": self.critic_explore(ob["state"], ob["local"], task_ctx, **ckw) if explore_on else zero}
+        if not values:
+            raw = {h: zero for h in NETWORKS}
+        else:
+            with sec("critic"):
+                raw = {"role": self.critic_role(ob["state"], ob["local"], role_ctx, **ckw) if role_on else zero,
+                       "rescue": self.critic_rescue(ob["state"], ob["local"], task_ctx, **ckw) if rescue_on else zero,
+                       "explore": self.critic_explore(ob["state"], ob["local"], task_ctx, **ckw) if explore_on else zero}
         vn = self.value_norms()
         values = {h: (vn[h].denormalize(v) if vn[h] is not None and not (v is zero) else v) for h, v in raw.items()}
         return {"logits": {"role": role_logits, "task": task_logits},

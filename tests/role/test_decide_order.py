@@ -1,51 +1,45 @@
-"""결정 순서 (policies/decision_order.py) + 그리디 배정 + 학습 경로 점검.
+"""결정 순서 (policies/decision_order.py id_front) + utility 탐색 1 단계 + 재결정 + 학습 모델 일치 점검.
 
     python -m tests.role.test_decide_order
 
-role_order (B-1)
- [1] 생존자 A (급함) 근처 R1, R2 / 생존자 B 근처 R4 / 멀리 R0, R3 -> 차례 R1 -> R4 -> 나머지 (가까운 생존자 거리 -> 용량 -> 번호)
- [2] R1 이 A, B 모두에 가장 가까우면 A 가 R1, B 는 그다음으로 가까운 UAV
- [3] 거리 동률 -> 용량 많은 UAV, 용량 동률 -> 번호 작은 UAV / 용량 0 UAV 는 담당 후보가 아니고 맨 뒤
- [4] 생존자 5 명, UAV 2 대 -> 가장 급한 두 생존자만 담당 후보
- [5] σ 는 이벤트 시작 D_0 기준 고정: 가까운 UAV 가 먼저 빠져도 생존자 순서가 바뀌지 않음
- [6] 학습 경로: 맨 앞 UAV 가 EXPLORE / 다른 생존자를 고르면 비어 있는 생존자의 가장 가까운 UAV 가 바로 다음 차례
- [7] 그리디: [1] 배치에서 R1 -> A, R4 -> B RESCUE, 나머지 EXPLORE / GUI 장면 (R0 멀리, R4 바로 옆) 은 R4 가 RESCUE
-explore_order (B-3, 점수 (N_m / (n_m + 1)) / (d + 1)^α 최대 쌍, α = 1 — 단위 점검은 tests/role/test_explore_order.py)
- [8] 덩어리 (10, 9, 8) · UAV 5 대 / (50, 6, 4) · 5 대 / 4 개 · 2 대 / 먼 2 셀 덩어리: env 그리디의 1 단계 차례 · 덩어리가 점수 규칙을
-     따로 계산한 결과와 같다 (한 대마다 n 갱신)
+역할 단계
+ [1] 그룹 안 번호 오름차순 (그룹끼리는 동시에 한 대씩) — 역할 · 생존자와 무관
+utility 탐색 1 단계 (점수 (N_m / (n_m + 1)) / (d + 1)^α 최대 덩어리, α = 1, 번호 순 — 단위 점검은 tests/role/test_explore_order.py)
+ [8] 덩어리 (10, 9, 8) · UAV 5 대 / (50, 6, 4) · 5 대 / 4 개 · 2 대 / 먼 2 셀 덩어리: env 의 1 단계 차례 · 덩어리 = 점수 규칙을 따로
+     계산한 결과 (번호 순, 한 대마다 n 갱신) — n 갱신이 다음 UAV 의 선택을 바꾸는 장면 포함
  [9] 기존 배정자가 있는 덩어리는 n 에 포함 (재결정하지 않는 기존 배정자)
-[10] 학습 경로: 맨 앞 UAV 가 담당 후보 대신 다른 덩어리를 고르면 실제 선택으로 n_m 이 갱신되어 다음 차례가 바뀜
+[10] 학습 경로: 앞 UAV 가 점수 최대 대신 다른 덩어리를 고르면 실제 선택으로 n_m 이 갱신되어 뒤 UAV 의 선택이 바뀜
 재결정 (EXPLORE 를 고른 재결정 UAV 는 전원 1 단계, 같은 덩어리 재선택 = 새 표본 아님)
-[12] 이벤트 "1" 에서 R1 -> RESCUE, R2 / R3 EXPLORE: 1 단계에 참여해 같은 덩어리를 다시 고름 -> explore_valid 0 (표본 아님),
-     explore keep 2 / 2
+[12] 이벤트 "1" 에서 R1 -> RESCUE (|A_g| = 1 이라 R2 / R3 는 RESCUE 마스크) -> R2 / R3 EXPLORE: 1 단계에 참여해 같은 덩어리를 다시
+     고름 -> explore_valid 0 (표본 아님), explore keep 2 / 2
 [13] R1 이 빠진 영역은 rebalance 로 다시 나뉘고 남은 UAV 는 자기 goal 쪽 구간 유지
 [14] 구조를 마치고 EXPLORE 로 돌아온 UAV 는 1 단계 참여
 [15] 새 UAV 가 R1~R3 의 덩어리에 합류하고 R1~R3 도 같은 step 에 재결정 -> 넷 다 1 단계 · 2 단계, 새 표본은 R0 만
-학습 모델
-[11] 정책 rollout 에서 모델이 디코딩한 차례 (role / 1 단계) == env 가 재현한 차례 (모든 step), 마스크 위반 0 — learn_learn_learn (id),
-     learn_learn_learn_rf (role_front), learn_cbba_greedy (id), learn_greedy_greedy (role_front, greedy 구조를 모델이 재현).
-     앞 차례 결정이 Context 에
+학습 모델 (검증: env 와 모델의 결정 순서 · 결과 일치)
+[11] 9 조합 learn_<rescue>_<explore> + 규칙 role 학습 조합 llf_learn · cbba_learn 각각 정책 rollout (무작위 초기화, seed 0 · 1, 100 step 넘게): 모델이 디코딩한 차례 (역할 /
+     1 단계) == env 의 차례, 모델의 할당 (rescue learn = 고른 생존자, rescue llf / cbba · explore learn = 모델 안 할당 재현 —
+     배정 생존자 · fallback) == env 실제 할당, explore learn 의 1 단계는 모델 행동 그대로 (대체 규칙 0), 마스크 위반 0.
+     규칙 role: 모델의 역할 (용량 0 = RETURN, 나머지 RESCUE 후보) == env 의 할당 참여 / RETURN
 """
 import numpy as np
 
 from env.core.modes import Mode
 from policies.role_rules import RuleDecider
 from tests.role.test_events_targeted import add_victim, fresh as _fresh
-from tests.role.test_explore import line, place, set_front, tick, ROWS, COLS
+from tests.role.test_explore import connect, line, place, set_front, tick, ROWS, COLS
 
 E, R, D = Mode.EXPLORE.value, Mode.RESCUE.value, Mode.RETURN.value
-GREEDY = {"role": "greedy", "rescue": "greedy", "explore": "greedy"}   # role_front + explore_front 차례 (장면 점검)
+LLFU = {"role": "learn", "rescue": "llf", "explore": "utility"}      # 장면 점검 (구조 LLF, 탐색 utility)
 
 
 def fresh(n=3, **over):
-    """장면 sim — greedy_greedy_greedy (role 차례 role_front, 1 단계 차례 explore_front). 학습 경로 장면도 같은 차례로
-    (role_fn / explore_fn 이 모델 선택 대신)."""
-    return _fresh(n, components=GREEDY, **over)
+    """장면 sim — learn_llf_utility (역할은 role_fn, 구조 LLF, 탐색 utility 점수)."""
+    return _fresh(n, components=LLFU, **over)
 
 
 def run_decide(sim, role=None, rescue=None, explore=None, ev="1", parties=None):
-    """parties (기본 전원) 에 이벤트 ev, role / rescue / explore = {UAV: 값} 또는 None (None 이면 그리디).
-    rescue 값은 생존자 번호 (그 UAV 슬롯으로 바꿈). 반환 (role 차례, s1 차례)."""
+    """parties (기본 전원) 에 이벤트 ev, role / explore = {UAV: 값} 또는 None (None 이면 대체 규칙 RuleDecider — 역할 rule_role,
+    탐색 utility 점수). 반환 (role 차례, s1 차례)."""
     g = RuleDecider()
     parties = range(sim.n_agents) if parties is None else parties
     sim.events = [{ev} if i in parties else set() for i in range(sim.n_agents)]
@@ -71,128 +65,20 @@ def run_decide(sim, role=None, rescue=None, explore=None, ev="1", parties=None):
     return [j for st, j in sim.decision_seq if st == "role"], [j for st, j in sim.decision_seq if st == "s1"]
 
 
-def scene1():
+def check_role_order():
     sim = fresh(5)
     sim.time = 0
-    place(sim, [(15, 20), (5, 8), (5, 10), (20, 5), (25, 32)])      # R0 멀리, R1 / R2 는 A 근처, R3 멀리, R4 는 B 근처
+    place(sim, [(15, 20), (5, 8), (5, 10), (20, 5), (25, 32)])
+    connect(sim, [[0, 2, 4], [1, 3]])
     set_front(sim, line(28, 10, 30))
-    a = add_victim(sim, (5, 5), deadline=20)                          # A: σ = 20 - 3 = 17 (급함)
-    b = add_victim(sim, (25, 35), deadline=100)                       # B: σ = 97
-    tick(sim)
-    return sim, a, b
-
-
-def check_role_basic():
-    sim, a, b = scene1()
-    order, _ = run_decide(sim)
-    assert order == [1, 4, 0, 2, 3] and sim.cur_claim[1] == a and sim.cur_claim[4] == b, (order, sim.cur_claim)
-    assert all(sim.cur_claim.get(i) is None for i in (0, 2, 3))
-    print(f"[1] order {order}: R1 -> A, R4 -> B, then rest (no free survivor left -> capacity -> index)")
-
-
-def check_shared_nearest():
-    sim = fresh(5)
-    sim.time = 0
-    place(sim, [(25, 5), (5, 10), (5, 22), (25, 20), (25, 35)])
-    set_front(sim, line(28, 10, 30))
-    a = add_victim(sim, (5, 5), deadline=20)                          # R1 d 5
-    b = add_victim(sim, (5, 15), deadline=100)                        # R1 d 5, R2 d 7
+    add_victim(sim, (5, 5), deadline=20)
+    add_victim(sim, (25, 35), deadline=100)
     tick(sim)
     order, _ = run_decide(sim)
-    assert order[:2] == [1, 2] and sim.cur_claim[1] == a and sim.cur_claim[2] == b, (order, sim.cur_claim)
-    print(f"[2] R1 nearest to both: A (urgent) -> R1, B -> next nearest R2; order {order}")
-
-
-def check_ties_and_zero_cap():
-    sim = fresh(4)
-    sim.time = 0
-    place(sim, [(5, 9), (5, 1), (5, 6), (25, 35)])                    # A 까지 R0 d 4, R1 d 4, R2 d 1 (용량 0)
-    set_front(sim, line(28, 10, 30))
-    a = add_victim(sim, (5, 5), deadline=40)
-    tick(sim)
-    sim.agents[2].capacity = 0
-    sim.agents[0].capacity, sim.agents[1].capacity = 2, 3
-    order, _ = run_decide(sim)
-    assert order[0] == 1 and order[-1] == 2 and sim.cur_claim[1] == a and sim.cur_claim.get(2) is None, (order, sim.cur_claim)
-    sim = fresh(4)
-    sim.time = 0
-    place(sim, [(5, 9), (5, 1), (5, 6), (25, 35)])
-    set_front(sim, line(28, 10, 30))
-    a = add_victim(sim, (5, 5), deadline=40)
-    tick(sim)
-    sim.agents[2].capacity = 0
-    sim.agents[0].capacity, sim.agents[1].capacity = 2, 2
-    order2, _ = run_decide(sim)
-    assert order2[0] == 0 and order2[-1] == 2, order2
-    print(f"[3] tie d 4: capacity 3 > 2 -> R1 first {order}; same capacity -> lower index R0 {order2}; capacity-0 R2 "
-          f"(closest, d 1) never a claim, last")
-
-
-def check_more_victims():
-    sim = fresh(2)
-    sim.time = 0
-    place(sim, [(10, 10), (20, 30)])
-    set_front(sim, line(28, 10, 30))
-    vs = [add_victim(sim, p, deadline=dl) for p, dl in (((10, 14), 40), ((12, 12), 30), ((20, 26), 35), ((5, 5), 90),
-                                                        ((25, 35), 80))]
-    tick(sim)
-    sig = {v: min(dl - sim._dist(i, sim.targets[v].pos) for i in range(2)) for v, dl in zip(vs, (40, 30, 35, 90, 80))}
-    urgent = sorted(vs, key=lambda v: (sig[v], v))[:2]
-    run_decide(sim)
-    assert sorted(sim.cur_claim.values()) == sorted(urgent), (sim.cur_claim, urgent, sig)
-    print(f"[4] 5 survivors, 2 UAVs: claims {sim.cur_claim} = two most urgent (σ {[sig[v] for v in urgent]})")
-
-
-def fixed_sigma_scene():
-    sim = fresh(5)
-    sim.time = 0
-    place(sim, [(2, 35), (10, 10), (10, 20), (25, 10), (25, 30)])
-    set_front(sim, line(28, 12, 20))
-    a = add_victim(sim, (10, 13), deadline=13)                        # R1 d 3 -> σ 10, R2 d 7
-    c = add_victim(sim, (10, 7), deadline=30)                         # R1 d 3 -> σ 27 (R1 이 빠지면 R2 d 13 -> 17)
-    b = add_victim(sim, (25, 33), deadline=23)                        # R4 d 3 -> σ 20
-    tick(sim)
-    return sim, a, b, c
-
-
-def check_fixed_sigma():
-    sim, a, b, c = fixed_sigma_scene()
-    order, _ = run_decide(sim, role={1: E, 2: E})                      # A 의 담당 R1, 그다음 R2 가 EXPLORE
-    assert order[:3] == [1, 2, 4], order                               # σ 고정: B (20) 가 C (27) 보다 먼저 -> R4
-    print(f"[5] σ fixed at event start: R1 and R2 (A's nearest) pick EXPLORE -> next is R4 for B (σ 20) "
-          f"not C (recomputed σ would be 17): order {order}")
-
-
-def check_learned_path():
-    sim, a, b = scene1()
-    order, _ = run_decide(sim, role={1: E})
-    assert order[:2] == [1, 2] and sim.cur_claim[2] == a, (order, sim.cur_claim)
-    sim, a, b = scene1()
-    order2, _ = run_decide(sim, role={1: R}, rescue={1: b})            # R1 이 B 를 고름 -> A 는 비어 있음
-    assert order2[:2] == [1, 2] and sim.cur_claim[2] == a and sim.agents[1].assigned_target == b, (order2, sim.cur_claim)
-    print(f"[6] learned path: front R1 picks EXPLORE -> A's next nearest R2 is next {order[:2]}; R1 rescues B instead -> "
-          f"R2 next for A {order2[:2]}")
-
-
-def check_greedy_assign():
-    sim, a, b = scene1()
-    run_decide(sim)
-    modes = [x.mode for x in sim.agents]
-    assert modes[1] is Mode.RESCUE and sim.agents[1].assigned_target == a
-    assert modes[4] is Mode.RESCUE and sim.agents[4].assigned_target == b
-    assert all(modes[i] is Mode.EXPLORE for i in (0, 2, 3)), modes
-    st = sim.ev_stats
-    assert st["ev1_rescue"] == 2 and st["ev1_rescue_by_claim"] == 2 and st["claim_not_rescue"] == 0
-    sim = fresh(5)                                                    # GUI 장면: R0 멀리 (번호 작음), R4 바로 옆
-    sim.time = 0
-    place(sim, [(5, 5), (28, 2), (28, 4), (28, 6), (20, 30)])
-    set_front(sim, line(10, 10, 30))
-    v = add_victim(sim, (20, 31), deadline=150)
-    tick(sim)
-    order, _ = run_decide(sim)
-    assert sim.agents[4].mode is Mode.RESCUE and sim.agents[4].assigned_target == v and sim.agents[0].mode is Mode.EXPLORE
-    print(f"[7] greedy: R1 -> A, R4 -> B RESCUE, R0 / R2 / R3 EXPLORE (claim match 2/2); GUI scene: R4 (adjacent) RESCUE, "
-          f"far R0 EXPLORE (order {order})")
+    assert order == [0, 1, 2, 3, 4], order                            # 그룹 {0, 2, 4} · {1, 3} 각각 번호 순, 그룹끼리 한 대씩
+    for g in ([0, 2, 4], [1, 3]):
+        assert [j for j in order if j in g] == g
+    print(f"[1] role stage: groups {{0, 2, 4}} / {{1, 3}} -> order {order} (ascending UAV id within each group)")
 
 
 ALPHA = 1.0
@@ -224,33 +110,31 @@ def blob_of(sim, i, starts):
     return next(k for k, st in enumerate(starts) if st in cells)
 
 
-def expected_turns(sim, uavs, forced=None):
-    """점수 규칙을 따로 계산: 남은 UAV x 닿는 덩어리 쌍 중 (N / (n + 1)) / (d + 1)^α 최대 (동률 큰 덩어리 -> 슬롯 -> 거리 -> 번호),
-    고른 덩어리 n += 1 (n 초기값 = 재결정하지 않는 기존 배정자). forced = {차례 번호: 슬롯} (학습 경로처럼 다른 덩어리를 고름).
-    반환 [(UAV, 슬롯)]."""
+def expected_turns(sim, uavs, forced=None, update=True):
+    """점수 규칙을 따로 계산: UAV 번호 순으로 닿는 덩어리 중 (N / (n + 1)) / (d + 1)^α 최대 (동률 큰 덩어리 -> 슬롯 -> 거리), 고른 덩어리
+    n += 1 (update False 면 갱신 안 함 — 비교용, n 초기값 = 재결정하지 않는 기존 배정자). forced = {차례 번호: 슬롯} (학습 경로처럼
+    다른 덩어리를 고름). 반환 [(UAV, 슬롯)]."""
     g = sim.comp[uavs[0]]
     slots = sim.group_clusters[g]
     n = {b.id: sum(1 for j in sim.groups[g] if j not in uavs and sim.agents[j].mode is Mode.EXPLORE and sim.agents[j].blob == b.id)
          for b in slots}
-    rem, out = list(uavs), []
-    while rem:
+    out = []
+    for j in sorted(uavs):
+        m = sim.explore_mask(j)
         best = None
-        for j in rem:
-            m = sim.explore_mask(j)
-            for k, b in enumerate(slots):
-                if not m[k]:
-                    continue
-                d = sim.blob_dist(j, b)
-                size = len(b.cell_set())
-                score = (size / (n[b.id] + 1)) / (d + 1) ** ALPHA
-                key = (-score, -size, k, d, j)
-                if best is None or key < best[0]:
-                    best = (key, j, k)
-        _, j, k = best
-        k = (forced or {}).get(len(out), k)
+        for k, b in enumerate(slots):
+            if not m[k]:
+                continue
+            d = sim.blob_dist(j, b)
+            size = len(b.cell_set())
+            score = (size / (n[b.id] + 1)) / (d + 1) ** ALPHA
+            key = (-score, -size, k, d)
+            if best is None or key < best[0]:
+                best = (key, k)
+        k = (forced or {}).get(len(out), best[1])
         out.append((j, k))
-        n[slots[k].id] += 1
-        rem.remove(j)
+        if update:
+            n[slots[k].id] += 1
     return out
 
 
@@ -269,9 +153,13 @@ def check_explore_order():
         run_decide(sim, role={i: E for i in range(n_uav)}, ev="periodic")
         got = actual_turns(sim)
         assert got == want, (sizes, got, want)
+        assert [j for j, _ in got] == sorted(range(n_uav)), got                 # 번호 순
         out.append((sizes, np.bincount([k for _, k in got], minlength=len(sizes)).tolist()))
-    print(f"[8] stage-1 turns follow the score rule (N/(n+1))/(d+1)^α (α {ALPHA}, n updated per turn) — UAVs per blob: "
-          + "; ".join(f"{sz} -> {c}" for sz, c in out))
+        if sizes == [10, 9, 8]:
+            stale = expected_turns(sim, list(range(n_uav)), update=False)       # n 을 갱신하지 않으면 선택이 달라지는 장면
+            assert stale != got, (stale, got)
+    print(f"[8] stage-1 in UAV id order, score rule (N/(n+1))/(d+1)^α (α {ALPHA}, n updated per pick — without the update the "
+          f"picks differ) — UAVs per blob: " + "; ".join(f"{sz} -> {c}" for sz, c in out))
 
 
 def check_existing_assignee():
@@ -294,7 +182,7 @@ def check_explore_learned():
     pos5 = [(5, 20), (11, 20), (17, 20), (23, 20), (13, 30)]
     sim, st = blob_scene([10, 9, 8], 5, pos5)
     first_free = expected_turns(sim, list(range(5)))
-    alt = next(k for k in range(3) if k != first_free[0][1])            # 첫 차례 UAV 는 담당 후보 대신 다른 덩어리
+    alt = next(k for k in range(3) if k != first_free[0][1])            # 첫 차례 UAV 는 점수 최대 대신 다른 덩어리
     want = expected_turns(sim, list(range(5)), forced={0: alt})
     first = None
 
@@ -313,8 +201,8 @@ def check_explore_learned():
                 lambda i, m: g.explore_sub(sim, i, m))
     got = actual_turns(sim)
     assert got == want and got[1:] != first_free[1:], (got, want, first_free)
-    print(f"[10] learned path: first UAV picks slot {alt} instead of claimed {first_free[0][1]} -> n updated by the real choice, "
-          f"later turns change: {got} (greedy would be {first_free})")
+    print(f"[10] learned path: first UAV picks slot {alt} instead of best-score {first_free[0][1]} -> n updated by the real choice, "
+          f"later turns change: {got} (utility would be {first_free})")
 
 
 def retain_scene():
@@ -337,7 +225,7 @@ def check_retain():
     v = add_victim(sim, (14, 2), deadline=200)
     tick(sim)
     order, s1 = run_decide(sim, parties=[1, 2, 3])                     # 이벤트 "1" (재결정 대상 R1~R3)
-    assert sim.agents[1].mode is Mode.RESCUE and sim.agents[1].assigned_target == v, order
+    assert sim.agents[1].mode is Mode.RESCUE and sim.agents[1].assigned_target == v, order   # |A_g| 1: R2 / R3 RESCUE 마스크
     sv = sim._last_sv
     assert sorted(s1) == [2, 3] and all(sim.agents[i].blob == bid for i in (2, 3)), (s1, [sim.agents[i].blob for i in (2, 3)])
     assert [sv["explore_s1"][i] for i in (2, 3)] == [False, False] and [sv["explore_s1_all"][i] for i in (2, 3)] == [True, True]
@@ -390,44 +278,63 @@ def check_retained_join():
           f"(order {s2}); only R0 is a new explore sample (R1~R3 same blob -> option continues)")
 
 
-def check_model_order(steps=150, seeds=(0, 1, 2)):
-    """학습 모델 rollout (무작위 초기화): 모델이 디코딩한 차례 (stage rank) == env 의 decision_seq (그룹별 상대 순서), 마스크 위반 0 —
-    조합마다 (learn_learn_learn id · id, learn_learn_learn_rf role_front · id, learn_cbba_greedy id, learn_greedy_greedy role_front —
-    모델이 env rule_rescue 와 같은 생존자를 관측으로 계산해 다음 차례 · 마스크에 반영)."""
-    from tests.role.smoke_role_policy import base_config, make
+def check_model_order(steps=150, seeds=(0, 1)):
+    """9 조합 + llf_learn · cbba_learn 정책 rollout (무작위 초기화): 모델이 디코딩한 차례 · 할당 == env 의 차례 · 할당, 마스크 위반 0."""
+    from eval_common.model_loader import combo_name
+    from tests.role.smoke_role_policy import COMBOS, base_config, make
     from training.catalog import register_all
     register_all()
-    for mode in (("learn", "learn", "learn", "auto"), ("learn", "learn", "learn", "role_front"), ("learn", "cbba", "greedy", "auto"),
-                 ("learn", "greedy", "greedy", "auto")):
+    for mode in COMBOS:
         torch_seed(0)
         env, prep, policy = make(base_config(mode=mode))
-        N = env.n_agents
-        n_cmp = n_step = 0
+        N, S = env.n_agents, env.s_max
+        cnt = {"steps": 0, "order": 0, "assign": 0, "fallback": 0, "mismatch": 0}
         for seed in seeds:
             env.seed(seed)
             obs = env.reset()
             for t in range(steps):
                 ob = prep.transform(obs)
+                ids = np.stack([np.asarray(a["s_ids"]) for a in obs["agents"]])
+                needed = [obs["agents"][i]["role_needed"][0] > 0.5 for i in range(N)]
+                obs_cap = [int(round(float(c))) for c in np.asarray(obs["team_capn"])]
                 actions, _, _ = policy.compute_actions(ob[None], explore=True)
                 rank = {k: v[0].cpu().numpy() for k, v in policy.model.last_out["stage"]["rank"].items()}
                 act = {k: [int(np.asarray(a)[0]) for a in v] for k, v in actions.items()}
                 obs, _, done, info = env.step(act)
                 sim = env.sim
                 assert info["mask_violations"] == 0, (mode, seed, t, info["mask_violations"])
-                for stage in ("role", "s1") if mode[2] == "learn" else ("role",):   # 2 단계 (와 explore greedy 의 1 단계) 는 env
+                for stage in ("role", "s1") if mode[2] == "learn" else ("role",):   # 2 단계 (와 learn 이 아닌 1 단계) 는 env
                     seq = [j for s_, j in sim.last_decision_seq if s_ == stage]
                     model = [j for j in range(N) if rank[stage][j] > 0]
-                    assert sorted(seq) == sorted(model), (mode, seed, t, stage, seq, rank[stage])
-                    # env 는 iteration 마다 (그룹별 차례 하나씩) 처리 -> env 순서의 rank 가 감소하면 안 됨
-                    assert [rank[stage][j] for j in seq] == sorted(rank[stage][j] for j in seq), (mode, seed, t, stage, seq)
-                    n_cmp += len(seq)
-                n_step += 1
+                    ok = sorted(seq) == sorted(model) and [rank[stage][j] for j in seq] == sorted(rank[stage][j] for j in seq)
+                    cnt["mismatch"] += int(not ok)
+                    cnt["order"] += len(seq)
+                ctx = sim.last_ctx                                     # 결정 직후 (이동 전) 역할 · 목표
+                if mode[0] != "learn":                                 # 규칙 role: 용량 0 = RETURN, 나머지 RESCUE 후보 (= env 할당 참여)
+                    for i in range(N):
+                        if needed[i]:
+                            want = R if obs_cap[i] > 0 else D
+                            cnt["mismatch"] += int(act["role"][i] != want)
+                            cnt["mismatch"] += int(want == D and ctx.chosen_mode[i] is not Mode.RETURN)
+                check_assign = mode[1] == "learn" or mode[2] == "learn"   # 모델이 할당을 정하거나 재현하는 조합
+                for i in range(N):
+                    if not (needed[i] and act["role"][i] == R and check_assign):
+                        continue
+                    a = act["task"][i]
+                    if a < S:                                          # 모델: 생존자 슬롯 a
+                        cnt["assign"] += 1
+                        cnt["mismatch"] += int(not (ctx.chosen_mode[i] is Mode.RESCUE and ctx.chosen_target[i] == int(ids[i, a])))
+                    else:                                              # 모델: fallback (EXPLORE 면 고른 덩어리, RETURN 이면 S)
+                        cnt["fallback"] += 1
+                        cnt["mismatch"] += int(ctx.chosen_mode[i] is Mode.RESCUE)
+                if mode[2] == "learn":                                 # 1 단계는 모델 행동 그대로 (대체 규칙 없음)
+                    cnt["mismatch"] += int(bool(sim._ruled["explore"] | sim._replaced["explore"]))
+                cnt["steps"] += 1
                 if done:
                     break
-        assert n_cmp > 0
-        name = "_".join(mode[:3]) + ("" if mode[3] == "auto" else f" (order.role {mode[3]})")
-        print(f"[11] {name} (order {sim.order}): model decoding order == env decision order at every step "
-              f"({n_step} steps, {n_cmp} decisions compared, mask violations 0)")
+        assert cnt["mismatch"] == 0 and cnt["order"] > 0 and cnt["steps"] >= 100, (mode, cnt)
+        print(f"[11] {combo_name(dict(zip(('role', 'rescue', 'explore'), mode)))}: {cnt['steps']} steps, {cnt['order']} ordered decisions, assignments {cnt['assign']} "
+              f"(fallback {cnt['fallback']}) — model == env, mismatches 0, mask violations 0")
 
 
 def torch_seed(s):
@@ -436,13 +343,7 @@ def torch_seed(s):
 
 
 if __name__ == "__main__":
-    check_role_basic()
-    check_shared_nearest()
-    check_ties_and_zero_cap()
-    check_more_victims()
-    check_fixed_sigma()
-    check_learned_path()
-    check_greedy_assign()
+    check_role_order()
     check_explore_order()
     check_existing_assignee()
     check_explore_learned()

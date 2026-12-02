@@ -21,7 +21,7 @@ UAV i 마다 따로 보상 / advantage / value target. rescue · explore 결정�
             (λ = model.custom_model_config.loss.lambda_<k>, c_e^k = <k>.entropy_coeff, clip_k = rescue / explore.clip_param,
             role 은 최상위 clip_param — training/config/role.yaml / task.yaml)
             policy / KL / entropy 마스크 = info <k>_train (결정을 실제로 했고 모델 출력 그대로 실행) & 구간 완료
-            value 마스크 = 결정 step & 구간 완료. 학습하지 않는 네트워크 (env_config.components 가 greedy / cbba) 의 표본은
+            value 마스크 = 결정 step & 구간 완료. 학습하지 않는 네트워크 (env_config.components 가 learn 이 아님) 의 표본은
             두 마스크 모두 0
     학습하지 않는 네트워크: components 가 learn 이 아닌 네트워크는 파라미터 requires_grad False
             (models/role/net.py) 이고 optimizer_fn 이 requires_grad 인 파라미터만 넘겨 optimizer 에서도 빠진다
@@ -131,7 +131,7 @@ def compute_role_gae(policy, batch, other_agent_batches=None, episode=None):
              "explore": float(policy.config["gamma"])}          # role γ_r / rescue · explore 최상위 gamma
     done = bool(batch[SampleBatch.DONES][-1])
     comp = env_cfg.get("components") or {}
-    trained = {k: comp.get(k, "learn") == "learn" for k in NETWORKS}    # 네트워크별 학습 여부 (greedy / cbba 는 표본 없음)
+    trained = {k: comp.get(k, "learn") == "learn" for k in NETWORKS}    # 네트워크별 학습 여부 (learn 이 아니면 표본 없음)
     role_now = np.round(inf["role"]).astype(int)                 # step 의 역할 (결정 후)
     for k in NETWORKS:
         vf = np.asarray(batch[VF[k]], np.float32).reshape(-1, n)

@@ -29,13 +29,21 @@ Role 재결정 원인 — 대상 UAV 만 역할부터 다시 하고 하위 할�
     "4" 목표 무효 -> 그 UAV 만. RESCUE: conflict (belief 병합으로 같은 생존자를 쫓는 더 가까운 그룹 UAV 를 알게 됨, 먼 쪽만) /
       다른 UAV 가 구조 / 만료 / 도달 불가.  EXPLORE: 내 덩어리에 frontier 없음 (소멸 포함) / 매 step rebalance 후 내 구간이 없는
       상태가 events.no_segment_steps step 연속 / exploration complete
-    같은 step 에 겹쳐도 UAV 마다 재결정 1 번 (원인은 모두 기록). 결정 순서는 조합이 정한다 (policies/decision_order.py
-    resolve_order, role.yaml order.role 로 role 순서만 덮어씀): role 단계 role_front (greedy role · learn role + greedy rescue) /
-    id (learn role + cbba · learn rescue) / CBBA 번들 (cbba role), 1 단계 explore_front (greedy explore) / id (learn explore),
-    2 단계 seg_front — 한 대가 결정할 때마다 남은 생존자 / 덩어리 / 구간 기준으로 다시 계산, 학습 모델과 같은 함수.
+    같은 step 에 겹쳐도 UAV 마다 재결정 1 번 (원인은 모두 기록). 한 이벤트의 결정 흐름 (모든 조합, _decide):
+      [역할 단계] 재결정 UAV 를 그룹 안 번호 오름차순 (policies/decision_order.py id_front) 으로 역할 결정.
+                  role learn: 역할 네트워크. rescue learn 이면 RESCUE 를 고른 UAV 는 바로 구조 네트워크로 생존자까지, llf / cbba 면
+                  역할만. role llf / cbba (규칙 role, _rule_role): 용량 0 이면 RETURN, 용량 > 0 이면 모두 RESCUE 후보 (역할 마스크 ·
+                  κ 단계 없음 — 용량이 남았는데 스스로 RETURN 하는 경우는 없다)
+      [구조 할당] (rescue llf / cbba) 이번에 RESCUE (후보) 인 UAV 끼리 (policies/rescue_assign.py — llf = LLF 매칭, cbba = CBBA),
+                  배정받지 못한 UAV 는 탐색 가능하면 EXPLORE, 아니면 RETURN (role learn = rescue_fallback, 규칙 role = rule_unassigned)
+      [탐색 1 단계] EXPLORE 인 UAV (fallback 포함) 를 번호 오름차순으로 덩어리 선택 (learn = 모델, utility = 점수
+                  (N_m / (n_m + 1)) / (d + 1)^α, minpos = MinPos — policies/role_rules.py), 고를 때마다 담당 수 n_m 갱신
+      [탐색 2 단계] 구간 분할 + seg_front 순서 · 거리 Hungarian
 구조 할당 CBBA (rescue cbba, policies/cbba.py): 번들은 UAV 별로 step 사이에 유지 (self.bundle, 첫 항목 = assigned_target).
-    재결정 때 그룹마다 참여 UAV (cbba_cbba_greedy = 재결정 UAV 중 용량 > 0, learn_cbba_greedy = RESCUE 를 고른 UAV,
-    ∪ 재결정하지 않는 RESCUE UAV — 첫 항목 유지) 로 합의 (env_config.cbba). 통신 그룹이 합쳐지면 그 그룹에서 다시 합의.
+    재결정 때 그룹마다 이번에 RESCUE 를 고른 UAV ∪ 재결정하지 않는 RESCUE UAV (첫 항목 유지) 로 합의 (env_config.cbba,
+    policies/rescue_assign.py cbba_assign — 이벤트 "2" 로 다시 RESCUE 를 고른 UAV 는 번들을 전부 내려놓고 다시 입찰). 번들 해제
+    (RESCUE 가 아닌 역할 · fallback · "2" 로 내려놓고 다시 못 딴 생존자) 로 풀린 생존자가 있으면 같은 step 에 그 그룹의 RESCUE UAV
+    전원 (첫 항목 유지) 으로 한 번 더 합의 (_cbba_release). 통신 그룹이 합쳐지면 그 그룹에서 다시 합의.
     목표 유효 (goal_valid): "2" / "3" / "4" 면 꺼짐, periodic · "1" 은 유지 (관측에 기존 목표가 그대로 보임).
     같은 목표 재선택: RESCUE 유지 + 같은 생존자 / EXPLORE 유지 + 같은 덩어리 면 새 표본이 아니다 (rescue / explore valid 0).
     다른 목표 / 다른 역할이면 새 표본.
@@ -77,11 +85,15 @@ Explore goal latch: 목표 셀은 관측되어 frontier 가 아니게 됨 / 도�
         V^res / V^exp bootstrap
 마스크  그룹 belief 발견 수 = N_T 면 EXPLORE 금지 (그 순간 그 그룹 EXPLORE UAV 에 이벤트 "4": exploration complete)
 
-구동    step(decider)         : decider.role / rescue / explore / explore_sub 를 env 가 결정 순서대로 호출 (규칙 · 랜덤, GUI)
+구동    step(decider)         : 모델 없는 실행 — learn 인 결정 (role learn 이면 role 도) 을 decider.role / rescue / explore / explore_sub 로
+                                (규칙 · 랜덤, 테스트 장면, GUI 의 모델 없는 실행), 나머지는 env 규칙 · 할당
         step_explicit(actions): 모델이 순차 디코딩한 dict(role, task) (N,) 를 받는다 (task = task (하위 할당): S 노드 생존자
-                                0 .. s_max - 1 / F 노드 덩어리 s_max ..). 마스크 위반 / components 의 greedy 구성요소 /
-                                2 단계 거리 Hungarian 은 그리디 규칙, cbba 구성요소는 CBBA. info <role|rescue|explore>_valid / _train
+                                0 .. s_max - 1 / F 노드 덩어리 s_max ..). 마스크 위반 대체 / utility · minpos 탐색 / 2 단계 거리
+                                Hungarian 은 규칙, llf · cbba 구조는 역할 단계 뒤 할당. info <role|rescue|explore>_valid / _train
                                 = 결정 · 학습 표본.
+결정 시간 self.tm (env/role/stage_timer.py, 항상 켜짐): reset · step 끝의 다음 결정 준비 -> tm_pre, 모델 act + _decide -> tm_dec
+        (단계 belief / dist / frontier / obs_gnn / infer / assign / explore). GNN 관측 (rl_observation) 은 모델이 부를 때만 만든다 —
+        env 결정은 할당 입력만 직접 계산 (assign_view, 관측과 같은 함수).
 메모리  memory.enabled: UAV 마다 다른 모든 UAV 의 마지막 기록 (위치, 용량, 역할, 목표 생존자 / 목표 지점, depot BFS, ω^g, t_last).
         reset 때 서로의 초기 상태, 매 step (그룹 갱신 뒤) 현재 그룹 멤버는 지금 상태로, 그룹 밖 UAV 는 멤버들의 기록 중 t_last 가
         가장 최근인 것을 그룹 전원이 공유 (중계). 관측의 메모리 노드 (mem_*, us_d / us_sigma / uk_d 의 그 행) 로만 쓰고 — GNN 입력
@@ -105,13 +117,13 @@ from env.core.targets import deadline as _deadline
 from env.core.step_context import StepContext
 from env.core.agent import Robot
 from env.role.explore import ExploreMixin, EXPLORE_DEFAULTS
-from policies.role_rules import RuleDecider, rule_explore, rule_explore_sub, rule_rescue, rule_role
+from env.role.stage_timer import StageTimer, timed
+from policies.role_rules import RuleDecider, rule_explore, rule_explore_sub, rule_minpos, rule_rescue, rule_role
 
 ROLES = (Mode.EXPLORE, Mode.RESCUE, Mode.RETURN)      # role 행동 인덱스 = Mode.value
 N_ROLES = 3
 EVENTS = ("periodic", "1", "2", "3", "4")             # Role 재결정 원인 (periodic = t % period == 0, 1 생존자 증가, 2 구조 완료,
-                                                      #   3 Return 완료, 4 목표 무효). periodic / 1 = 여러 대 (규칙: 그룹 그리디),
-                                                      #   2 / 3 / 4 = 한 대 (여유 시간 최소)
+                                                      #   3 Return 완료, 4 목표 무효). periodic / 1 = 그룹 전원, 2 / 3 / 4 = 한 대
 EXPLORE_EVENTS = ("split", "merge")                   # 덩어리 쪼개짐 / 합쳐짐 (재결정 없음, 기록용)
 INVALIDATING = {"2", "3", "4"}                        # 당사자 목표 무효 (Context goal_valid) — periodic · "1" 은 목표 유지
 NEIGHBOR_BINS = (0.25, 0.5, 0.75, 1.0)                # 1-hop 이웃 거리 / R_c 구간 (마지막 = 1 초과, hysteresis)
@@ -137,19 +149,28 @@ EVENTS_DEFAULTS = {
     "period": 10,              # 주기 재결정: t % period == 0 (t = 0 포함) 이면 alive UAV 전원 (>= 1)
 }
 HEADS = ("role", "rescue", "explore")                 # env 내부 결정 종류 (task 헤드 = rescue + explore 1 단계)
-# env_config["components"]: 구성요소별 모드 {role, rescue: greedy | cbba | learn, explore: greedy | learn}
-# (eval_common/model_loader.py check_modes). greedy = 그리디 규칙, cbba = CBBA 번들 (env 가 결정), learn = 모델 (step_explicit 의 행동).
-# env_config 에 components 가 없으면 (env 단독 실행 · 그리디 기준선 run_mc · 테스트 장면) greedy_greedy_greedy — 학습 (train.py) ·
-# 평가 (main_mc, LightPolicy) · GUI 는 항상 지정한다
-COMPONENTS_DEFAULT = {"role": "greedy", "rescue": "greedy", "explore": "greedy"}
+# env_config["components"]: 구성요소별 모드 {role: learn | llf | cbba, rescue: llf | cbba | learn (role 이 llf / cbba 면 role 과 같음),
+# explore: utility | minpos | learn} (eval_common/model_loader.py check_modes). role llf / cbba = 규칙 role (할당기가 역할까지),
+# utility / minpos = 규칙, cbba = CBBA 번들 (env 가 결정), learn = 모델 (step_explicit 의
+# 행동, step(decider) 면 decider). env_config 에 components 가 없으면 (env 단독 실행 · 테스트 장면) learn_llf_utility — 학습
+# (train.py) · 평가 (main_mc, LightPolicy) · GUI 는 항상 지정한다
+def _clip(v, lo, hi):
+    """스칼라 clip — float(np.clip(v, lo, hi)) 와 같은 값 (NaN 은 그대로, 경계 · ±0 은 lo / hi) 이고 numpy 호출 비용이 없다
+    (관측 생성에서 스칼라마다 부른다)."""
+    return float(lo) if v <= lo else (float(hi) if v >= hi else v)
+
+
+COMPONENTS_DEFAULT = {"role": "learn", "rescue": "llf", "explore": "utility"}
+EXPLORE_RULES = {"utility": rule_explore, "minpos": rule_minpos}   # 탐색 1 단계 규칙 (explore 모드 -> 규칙)
 CBBA_DEFAULTS = {            # env_config.cbba (policies/cbba.py, rescue cbba 조합)
     "lambda": 0.99,            # 시간 할인 λ: 경로 점수 Σ λ^(τ_ij - t)
-    "n_reset": "all_but_first",   # 재계획 때 번들 앞쪽 len(b) - n_reset 개 유지 (정수 또는 all_but_first = 첫 항목만)
+    "n_reset": "all_but_first",   # 재계획 때 번들 앞쪽 len(b) - n_reset 개 유지 (정수 또는 all_but_first = 첫 항목만) — 주기 · 이벤트
+                                  #   "1" · "3" · "4" 에만 (이벤트 "2" 로 다시 RESCUE 를 고르면 번들을 전부 내려놓는다)
     "max_rounds_factor": 1.0,  # 합의 라운드 상한 = 계수 x N_t (입찰 대상 수) x D (그룹 통신 그래프 지름)
 }
 MEMORY_DEFAULTS = {
     "enabled": True,           # 그룹 밖 UAV 의 마지막 기록을 메모리 노드로 (false = 현재 그룹만)
-    "T_age": 50,               # 메모리 노드 age = min(1, (t - t_last) / T_age)
+    "T_age": 400,              # 메모리 노드 age = min(1, (t - t_last) / T_age)
 }
 CLUSTER_DEFAULTS = {
     "eps": 1.5,                # DBSCAN 이웃 반경 (1.5 = 8-연결)
@@ -219,30 +240,29 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         nr = self.cbba_cfg["n_reset"]
         if nr != "all_but_first" and not (isinstance(nr, int) and nr >= 0):
             raise ValueError(f"cbba.n_reset={nr!r} — 0 이상의 정수 또는 all_but_first")
-        self.set_components(options.get("components") or COMPONENTS_DEFAULT, (options.get("order") or {}).get("role", "auto"))
+        self.set_components(options.get("components") or COMPONENTS_DEFAULT)
         options["components"] = self.components
-        options["order"] = {"role": self.order_role}
         self.memory_cfg = _merge(MEMORY_DEFAULTS, options.get("memory"))
         self._ruled = {h: set() for h in HEADS + ("explore_sub",)}
         self._replaced = {h: set() for h in HEADS + ("explore_sub",)}
-        self.episode_tag = None                # 로그 파일 이름 꼬리 (run_mc 가 seed 로 지정)
+        self.episode_tag = None                # 로그 파일 이름 꼬리 (호출자가 seed 등으로 지정)
+        self.tm = StageTimer()                 # 결정 시간 단계별 측정 (env/role/stage_timer.py, 항상 켜짐)
+        self.tm_pre = self.tm_dec = None       # 다음 결정 준비 (직전 step 끝 / reset) · 이번 step 결정 (act + _decide) 의 단계 시간
         super().__init__(options)
 
-    def set_components(self, components, order_role="auto"):
-        """구성요소 모드 설정 (env_config["components"] = {role, rescue: greedy | cbba | learn, explore: greedy | learn},
-        eval_common/model_loader.py check_modes) + 결정 순서 (order.role, policies/decision_order.py resolve_order).
-        self.head_mode = 결정 종류별 모드 (learn 이면 step_explicit 의 모델 행동을 쓴다), self.order = {role, explore} 순서."""
+    def set_components(self, components):
+        """구성요소 모드 설정 (env_config["components"] = {role: learn | llf | cbba, rescue: llf | cbba | learn, explore: utility |
+        minpos | learn}, eval_common/model_loader.py check_modes). self.head_mode = 결정 종류별 모드 (learn 이면 step_explicit 의 모델
+        행동). self.rule_role = role 이 llf / cbba (할당기가 역할까지 — _rule_role)."""
         from eval_common.model_loader import check_modes
-        from policies.decision_order import resolve_order
         c = check_modes(_merge(COMPONENTS_DEFAULT, components))
-        self.order = resolve_order(c, order_role)
-        self.order_role = order_role or "auto"
         if hasattr(self, "cfg"):
             self.cfg["components"] = c
-            self.cfg["order"] = dict(self.cfg.get("order") or {}, role=self.order_role)
         self.components = c
         self.head_mode = dict(c)
-        self._cbba_mask = c["role"] == "learn" and c["rescue"] == "cbba"   # learn_cbba_greedy RESCUE 추가 조건 (role_mask)
+        self._assign_after = c["rescue"] in ("llf", "cbba")     # 구조 할당을 역할 단계 뒤에 (RESCUE 마스크 |A_g| > n^res_<i)
+        self.rule_role = c["role"] != "learn"                    # 규칙 role (rescue = role, 역할 네트워크 없음)
+        self.uses_gnn = "learn" in c.values()                    # GNN 관측을 쓰는 조합 (아니면 rl_observation 을 만들지 않는다)
 
     @property
     def d_max(self):
@@ -254,7 +274,21 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         return size_feat(n, float(self.explore_cfg["size_ref"]))
 
     def _nd(self, d):
-        return 1.0 if d is None or d < 0 or d >= 10 ** 9 or not np.isfinite(d) else min(1.0, d / self.d_max)
+        if d is None or d < 0 or d >= 10 ** 9 or not np.isfinite(d):
+            return 1.0
+        self._count_clip(d)
+        return min(1.0, d / self.d_max)
+
+    def _count_clip(self, d):
+        """거리 특징 d / d_max 가 1 을 넘어 1 로 잘린 수 (도달 가능한 거리만, 평가 지표 dist_clip_frac — 값에는 영향 없음).
+        d = 수 하나 또는 배열 (inf = 도달 불가 제외). GNN 관측 (rl_observation) 을 만드는 동안만 센다 (env 결정의 정규화 거리 — 2 단계
+        차례 등 — 는 세지 않음)."""
+        if not self._obs_on:
+            return
+        d = np.asarray(d, float)
+        ok = np.isfinite(d)
+        self.dclip[0] += int(np.count_nonzero(d[ok] > self.d_max))
+        self.dclip[1] += int(np.count_nonzero(ok))
 
     # ================================================================ reset / 준비
 
@@ -277,6 +311,8 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         self.redecide_total = 0
         self.mask_violation_total = 0
         self._fpos_last = {}                                  # 마지막 관측의 F 노드 위치 통계 (rl_observation)
+        self.dclip = [0, 0]                                   # 거리 특징 [d / d_max > 1 로 잘린 수, 전체 수] (dist_clip_frac)
+        self._obs_on = False                                  # rl_observation 실행 중 (_count_clip)
         first = "periodic"                                    # t = 0 = 주기 재결정
         self.last_event = [(0, [first]) for _ in self.agents]   # UAV 별 마지막으로 재결정을 부른 이벤트 (시각, 종류)
         self.last_events = [set() for _ in self.agents]
@@ -287,11 +323,21 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         self._known = [set() for _ in self.agents]
         self._log_reset()
         self._reward_reset()
-        self._prepare_role()
-        self._explore_after_update([(a.mode, None, None) for a in self.agents], [None] * self.n_agents)
-        self._known = [self._known_victims(i) for i in range(self.n_agents)]
-        self._set_decide_order()
-        self._memory_reset()
+        self.tm.cut()
+        with self.tm.window_("belief"):                       # 첫 결정 (t = 0) 준비 — 단계 시간 tm_pre
+            self._prepare_role()
+            self._explore_after_update([(a.mode, None, None) for a in self.agents], [None] * self.n_agents)
+            self._known = [self._known_victims(i) for i in range(self.n_agents)]
+            self._set_decide_order()
+            with self.tm.section("obs_gnn" if self.uses_gnn else "skip"):
+                self._memory_reset()
+        self.tm_pre, self.tm_dec = self.tm.cut(), None
+
+    def set_memory(self, enabled):
+        """메모리 노드 사용 여부 (env_config.memory.enabled). 다음 reset 부터 적용 (켜면 그때 기록 초기화)."""
+        self.memory_cfg["enabled"] = bool(enabled)
+        if hasattr(self, "cfg"):
+            self.cfg["memory"] = dict(self.cfg.get("memory") or {}, enabled=bool(enabled))
 
     def _prepare(self):
         """다음 결정 준비 (BaseSimulation 훅). reset 도중 (role 상태 초기화 전) 호출되면 건너뛴다."""
@@ -302,10 +348,11 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         """위치 · 지식 · 시간이 바뀐 직후: BFS 필드, 통신 그룹, 할당 가능 생존자 슬롯."""
         n = self.n_agents
         self.fields, self.parents = [], []
-        for i, a in enumerate(self.agents):
-            d, p = bfs_field(a.pos, self.knowledge.known_obstacle[i], self.rows, self.cols)
-            self.fields.append(d)
-            self.parents.append(p)
+        with self.tm.section("dist"):
+            for i, a in enumerate(self.agents):
+                d, p = bfs_field(a.pos, self.knowledge.known_obstacle[i], self.rows, self.cols)
+                self.fields.append(d)
+                self.parents.append(p)
         # 통신 그룹 = reach (n-hop) 연결 성분, 그룹 안 순서 = UAV 번호
         reach = self.knowledge.reach
         comp = [-1] * n
@@ -325,15 +372,18 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
             groups.append(sorted(members))
         self.comp, self.groups = comp, groups
         self.group_depot_field = []
-        for g in groups:
-            self.group_depot_field.append(bfs_field(self.depot, self.knowledge.known_obstacle[g[0]],
-                                                    self.rows, self.cols)[0])
+        with self.tm.section("dist"):
+            for g in groups:
+                self.group_depot_field.append(bfs_field(self.depot, self.knowledge.known_obstacle[g[0]],
+                                                        self.rows, self.cols)[0])
         if not hasattr(self, "group_clusters") or len(getattr(self, "group_clusters", [])) != len(groups):
             self.group_clusters = [[] for _ in groups]       # _explore_after_update 가 채운다
         self._build_victim_slots()
 
+    @timed("dist")
     def _build_victim_slots(self, deciding=()):
-        """UAV 별 생존자 슬롯 = 그룹의 다른 UAV 가 맡지 않은 할당 가능 생존자 (그룹 지식, BFS 거리 -> 마감 -> id 순 상위 s_max).
+        """UAV 별 생존자 슬롯 = 그룹의 다른 UAV 가 맡지 않은 할당 가능 생존자 (그룹 지식) 를 여유 시간 τ - t - d (급한 순) -> BFS
+        거리 d -> id 순으로 상위 s_max.
         deciding = 이번 step 재결정하는 UAV — 그들이 지금 맡은 생존자는 막지 않는다 (재결정하지 않는 UAV 가 맡은 것만 막음).
         할당 정책 입력 (S 노드 앞쪽 후보) / 결정 순서가 모두 이 기준."""
         self.victim_slots, self.n_assignable = [], []
@@ -342,7 +392,8 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
             held = self.held_by_others(i, exclude=deciding)
             ok = [ti for ti, t in enumerate(self.targets)
                   if t.discovered and self.knowledge.known_free[i][t.pos] and ti not in held and self._assignable(i, ti)]
-            ok.sort(key=lambda ti: (self._dist(i, self.targets[ti].pos), _deadline(self.targets[ti]), ti))
+            ok.sort(key=lambda ti: (_deadline(self.targets[ti]) - self.time - self._dist(i, self.targets[ti].pos),
+                                    self._dist(i, self.targets[ti].pos), ti))
             self.n_assignable.append(len(ok))
             self.victim_slots.append(ok[:self.s_max])
 
@@ -352,11 +403,14 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         self._seed_state = None                                 # rebalance 는 지금 배정자 · goal 로 warm start
         self._graph_cache, self._pair_cache, self._match_cache = {}, {}, {}
         self._split_of, self._merge_of = {}, {}
-        self._build_blobs()
-        self._update_ghosts(prev_state)
-        self._relink_and_anchor(prev_seg)
-        exhausted = self._rebalance_segments(prev_seg, prev_med or [None] * self.n_agents)
-        self._build_slots()
+        with self.tm.section("frontier"):
+            self._build_blobs()
+            self._update_ghosts(prev_state)
+            self._relink_and_anchor(prev_seg)
+        with self.tm.section("explore"):
+            exhausted = self._rebalance_segments(prev_seg, prev_med or [None] * self.n_agents)
+        with self.tm.section("frontier"):
+            self._build_slots()
         self._prev_blobs = [self.blobs[self.comp[i]] for i in range(self.n_agents)]
         return exhausted
 
@@ -407,14 +461,14 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
     def role_mask(self, i, banned=(), taken=(), n_res_before=None):
         """(3,) bool, 인덱스 = Mode.value (EXPLORE, RESCUE, RETURN). taken = 같은 그룹이 이번 step 이미 고른 생존자.
         그룹 belief 발견 수 = N_T (exploration complete) 면 EXPLORE 금지. 전부 막히면 RETURN 만 (fallback).
-        rescue cbba · role learn (learn_cbba_greedy) 면 RESCUE 추가 조건 |A_g| > n^res_<i (n_res_before = 이번 이벤트에서 i 보다
-        먼저 RESCUE 를 고른 같은 그룹 UAV 수, 관측 · 모델은 0 에서 시작해 같은 조건 — self.avail_g, _set_decide_order).
+        rescue llf / cbba 면 RESCUE 추가 조건 |A_g| > n^res_<i (n_res_before = 이번 이벤트에서 i 보다 먼저 RESCUE 를 고른 같은
+        그룹 UAV 수, 관측 · 모델은 0 에서 시작해 같은 조건 — self.avail_g, _set_decide_order). rescue learn 에는 없음.
         self._mask_flags = (EXPLORE 가 exploration complete 로 막힘, RETURN fallback) — 결정 시 로그용."""
         a = self.agents[i]
         m = np.zeros(N_ROLES, bool)
         if a.capacity > 0:
             m[Mode.RESCUE.value] = bool(self.rescue_mask(i, taken).any())
-            if self._cbba_mask and m[Mode.RESCUE.value]:
+            if self._assign_after and m[Mode.RESCUE.value]:
                 m[Mode.RESCUE.value] = self.avail_g.get(self.comp[i], 0) > (n_res_before or 0)
         if a.capacity == 0:
             m[Mode.RETURN.value] = True
@@ -476,44 +530,73 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         self.last_s2_blob = getattr(self, "s2_blob", {})
         self.decision_seq = []                                  # 실제 결정 순서 [(단계, UAV)] (role / s1 / s2)
         self.s2_blob = {}                                       # 2 단계 참여자 -> (그룹, 덩어리 id) (결정 시점)
-        self.cur_claim, self.cur_xclaim, self.cur_sclaim = {}, {}, {}   # 차례가 될 때의 담당 후보 (생존자 / 덩어리 슬롯 / 구간)
+        self.cur_sclaim = {}                                    # 2 단계 차례가 될 때의 담당 후보 구간 (seg_front)
         self.goal_valid = [a.goal is not None and not (self.events[i] & INVALIDATING) for i, a in enumerate(self.agents)]
         self._prev_assign = [(a.mode, a.blob, a.cluster_medoid, a.assigned_target) for a in self.agents]
         self._match_cache = {}                                  # 구간 표 / 현재 플래그는 kind 에 따라 달라진다
         self._seg_cache = {}                                    # 구간 분할 warm start (기존 배정자 goal) 도 kind 에 따라
         # 이번 이벤트의 구간 분할 warm start 기준 = 결정 전 배정자 · goal (1 단계로 새로 고른 UAV 는 seed 에 넣지 않는다)
         self._seed_state = [(a.mode, a.blob, None if a.goal is None else tuple(a.goal)) for a in self.agents]
-        self._obs_cache = None                                  # 결정 순서 계산용 관측 (rl_observation 이 채움)
 
     def _group_avail(self, g):
         """|A_g| — 그룹 g 가 아는 미구조 · 미만료 생존자 중 그룹 안 누군가가 마감 안에 닿는 (d_ju <= τ_u - t) 것, 재결정하지 않는
-        RESCUE UAV 가 이미 맡은 생존자 제외 (learn_cbba_greedy RESCUE 마스크, 관측 team_avail)."""
+        RESCUE UAV 가 이미 맡은 생존자 제외 (rescue llf / cbba RESCUE 마스크, 관측 team_avail)."""
         members = self.groups[g]
         held = {self.agents[j].assigned_target for j in members if j not in self._deciding
                 and self.agents[j].mode is Mode.RESCUE and self.agents[j].assigned_target is not None}
         return sum(1 for ti in self._group_known(g) if ti not in held and any(
             self._dist(j, self.targets[ti].pos) <= _deadline(self.targets[ti]) - self.time for j in members))
 
-    # ---------------------------------------------------------------- 결정 순서 입력 (관측 값 그대로)
+    # ---------------------------------------------------------------- 결정 입력 (관측과 같은 함수 · 같은 값)
 
-    def _order_obs(self):
-        if getattr(self, "_obs_cache", None) is None:
-            self.rl_observation()
-        return self._obs_cache
+    @timed("dist")
+    def _assign_inputs(self, i, s_list):
+        """UAV i 의 구조 할당 입력 (정수 원값, policies/rescue_assign.py) — rl_observation 과 assign_view 가 같이 쓴다.
+        s_list = S 노드 (s_nodes). 반환 (s_ids (S,) 생존자 번호 (-1 채움), asg_d (S,) i -> S BFS (도달 불가 -1), asg_tau (S,) τ - t,
+        asg_pair (S, S) S 끼리 그룹 지도 BFS 칸 수 (rescue cbba 이고 결정이 있는 그룹만, 아니면 -1))."""
+        S = self.s_max
+        s_ids = np.full(S, -1.0, np.float32)
+        asg_d = np.full(S, -1.0, np.float32)
+        asg_tau = np.zeros(S, np.float32)
+        asg_pair = np.full((S, S), -1.0, np.float32)
+        for s_, ti in enumerate(s_list):
+            t = self.targets[ti]
+            s_ids[s_] = ti
+            d_own = self._dist(i, t.pos)
+            asg_d[s_] = float(d_own) if d_own < 10 ** 9 else -1.0
+            asg_tau[s_] = float(_deadline(t) - self.time)
+        g = self.comp[i]
+        if s_list and self.components["rescue"] == "cbba" and self._group_active(g):   # CBBA 경로 거리 (S 노드끼리)
+            asg_pair[:len(s_list), :len(s_list)] = self._pair_steps(g, [self.targets[ti].pos for ti in s_list])
+        return s_ids, asg_d, asg_tau, asg_pair
 
-    def _order_inputs(self):
-        """policies/decision_order.py 입력 (torch, B = 1) — 모델이 받는 관측과 같은 값 (U–S / U–K 간선의 자기 행)."""
-        import torch
-        ob = self._order_obs()
-        A = ob["agents"]
-        st = lambda k: torch.as_tensor(np.stack([a[k] for a in A]))[None]
-        own = lambda x: torch.stack([x[0, i, i] for i in range(self.n_agents)])[None]   # UAV i 관측의 자기 행
-        ids = st("s_ids")
-        return {"group": torch.as_tensor(ob["group"] > 0.5)[None], "cap": torch.as_tensor(ob["team_cap"])[None], "ids": ids,
-                "valid": (ids >= 0) & (st("rescue_mask") > 0.5), "rd": own(st("us_d")), "slack": own(st("us_slack")),
-                "emask": st("explore_mask") > 0.5, "ed": own(st("uk_d")), "esize": st("explore_size"),
-                "en": torch.round(st("k_n") * self.n_agents), "ecur": st("explore_cur")[..., 0],
-                "dmax": torch.as_tensor(ob["geo"][2:3])}
+    def _assign_team(self):
+        """팀 단위 구조 할당 입력 (관측 team_target · team_kappa · team_capn · team_bundle · team_ev2 · group 과 같은 값)."""
+        n, S = self.n_agents, self.s_max
+        bundle = np.full((n, S), -1.0, np.float32)
+        for j, b in enumerate(self.bundle):
+            bundle[j, :min(len(b), S)] = b[:S]
+        return {"team_target": np.array([b.assigned_target if b.mode is Mode.RESCUE and b.assigned_target is not None else -1
+                                         for b in self.agents], np.float32),
+                "team_kappa": np.array([float(self.kind[j] is None) for j in range(n)], np.float32),   # κ 시작값 (재결정 안 함 = 1)
+                "team_capn": np.array([b.capacity for b in self.agents], np.float32),     # 남은 용량
+                "team_bundle": bundle,                                                    # CBBA 번들 (생존자 번호, -1 채움)
+                "team_ev2": np.array([float("2" in self.events[j]) for j in range(n)], np.float32),   # 재결정 원인에 구조 완료
+                "group": np.array([[float(self.comp[i] == self.comp[j]) for j in range(n)] for i in range(n)], np.float32)}
+
+    def assign_view(self):
+        """결정 시점 (_decide 시작, 역할 단계 전) 의 구조 할당 입력 · 통신 그룹 — policies/rescue_assign.py view 와 같은 키 · 값
+        (모델은 관측 rl_observation 의 같은 함수 값 _assign_inputs / _assign_team 으로 make_view). GNN 관측 (메모리 노드 · kNN
+        간선 · 노드 · 간선 특징 · 패딩) 은 만들지 않는다."""
+        rows = [self._assign_inputs(i, self.s_nodes(i)) for i in range(self.n_agents)]
+        team = self._assign_team()
+        return {"s_ids": np.stack([r[0] for r in rows]), "rescue_mask": np.stack([self.rescue_mask(i).astype(np.float32)
+                                                                                  for i in range(self.n_agents)]),
+                "asg_d": np.stack([r[1] for r in rows]), "asg_tau": np.stack([r[2] for r in rows]),
+                "asg_pair": np.stack([r[3] for r in rows]), "cap": team["team_capn"],
+                "role": np.array([a.mode.value for a in self.agents]), "target": team["team_target"],
+                "kappa": team["team_kappa"], "bundle": team["team_bundle"], "ev2": team["team_ev2"], "group": team["group"],
+                "adj": self.knowledge.adjacency.astype(np.float32)}
 
     def _collect_events(self, prev_pos, rescued_by, exhausted):
         """다음 step (self.time) 의 재결정 원인. 한 대: "2" 구조 완료 / "3" Return 완료 / "4" 목표 무효 (그 UAV 만).
@@ -589,23 +672,27 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
     # ================================================================ 결정
 
     def _decide(self, role_fn, rescue_fn, explore_fn, sub_fn):
-        """한 이벤트의 결정 (*_fn(i, mask) -> int). 순서는 조합이 정한다 (self.order, policies/decision_order.py resolve_order):
-        [1] role (+ rescue):
-            role_front  다음 UAV = role_front 차례 (한 대마다 재계산) -> 역할 -> RESCUE 면 바로 생존자 (rescue greedy = 담당 후보,
-                        learn = 모델) — 그룹 1:1 마스크, 재결정하는 UAV 자신의 현재 목표는 후보에 남음
-            id          다음 UAV = 그룹마다 남은 UAV 중 번호가 가장 작은 UAV -> 역할 -> RESCUE 면 바로 생존자 (rescue learn),
-                        rescue cbba 면 생존자는 역할이 모두 정해진 뒤 RESCUE 를 고른 UAV 끼리 CBBA (_assign_cbba — 번들이 빈 UAV 는
-                        EXPLORE 로, rescue_fallback)
-            cbba        역할도 CBBA 번들에서 (_decide_cbba_roles: 용량 0 RETURN, 번들 있음 RESCUE, 없음 EXPLORE)
-        [2] explore 1 단계: EXPLORE 인 재결정 UAV 전원을 explore_front (explore greedy) / id (explore learn) 차례로 덩어리 선택
-            (지금 덩어리도 후보, 실제 선택으로 n_k 갱신 — n_k = 재결정하지 않는 기존 배정자 + 이번 이벤트 앞 차례)
-        [3][4] 분할 + 2 단계 (_stage2_all)  [5] task 보상 재료: 할당 충돌 (새 RESCUE 표본) · 자발적 목표 전환 (_task_switches)
-        rescue cbba 면 결정이 없는 그룹이라도 통신 그룹이 합쳐졌으면 그 그룹의 RESCUE UAV 끼리 다시 합의한다 (_cbba_merged).
+        """한 이벤트의 결정 (*_fn(i, mask) -> int). 모든 조합이 같은 흐름 (그룹 안 번호 오름차순 — policies/decision_order.py id_front,
+        한 대가 결정할 때마다 다시 계산, 학습 모델과 같은 함수):
+        [1] 역할 단계: 재결정 UAV 마다 역할 (role_fn) -> rescue learn 이면 RESCUE 를 고른 UAV 는 바로 생존자 (rescue_fn, 그룹 1:1
+            마스크, 재결정하는 UAV 자신의 현재 목표도 후보), rescue llf / cbba 면 역할만 (RESCUE 마스크 |A_g| > n^res_<i).
+            규칙 role (role llf / cbba): role_fn 을 부르지 않고 _rule_role — 용량 0 은 RETURN, 나머지는 모두 RESCUE 후보
+        [2] 구조 할당 (rescue llf / cbba, _assign_pending): 이번에 RESCUE (후보) 인 UAV 끼리 LLF 매칭 / CBBA — 배정받지 못한 UAV 는
+            탐색 가능하면 EXPLORE -> [3] 에 참여, 아니면 RETURN (role learn = rescue_fallback, 규칙 role = rule_unassigned)
+        [3] 탐색 1 단계: EXPLORE 인 재결정 UAV 전원을 번호 순으로 덩어리 선택 (explore_fn — learn = 모델, utility / minpos = 규칙,
+            지금 덩어리도 후보). 고를 때마다 그 덩어리의 담당 수 n_m 갱신 (= 재결정하지 않는 기존 배정자 + 이번 이벤트 앞 차례)
+        [4][5] 분할 + 2 단계 (_stage2_all)  [6] task 보상 재료: 할당 충돌 (새 RESCUE 표본) · 자발적 목표 전환 (_task_switches)
+        rescue cbba 면 번들 해제로 풀린 생존자가 있는 그룹은 같은 step 에 한 번 더 합의 (_cbba_release), 결정이 없는 그룹이라도 통신
+        그룹이 합쳐졌으면 그 그룹의 RESCUE UAV 끼리 다시 합의 (_cbba_merged).
         같은 목표 재선택: RESCUE 유지 + 같은 생존자 / EXPLORE 유지 + 같은 덩어리 면 새 표본이 아니다 (rescue / explore valid 0).
         반환: (role_valid, sub_valid {rescue, explore_s1 (새 표본), explore_s1_all (1 단계를 한 UAV 전원), explore_s2,
         explore_reselect}, n_redecide, n_violation)."""
+        with self.tm.window_("assign" if self.rule_role else "infer"):      # 역할 단계 = 할당기 (규칙 role) / 모델 출력 적용
+            return self._decide_body(role_fn, rescue_fn, explore_fn, sub_fn)
+
+    def _decide_body(self, role_fn, rescue_fn, explore_fn, sub_fn):
         import torch
-        from policies.decision_order import explore_front, id_front, role_front, role_sigma
+        from policies.decision_order import id_front
         n = self.n_agents
         role_valid = [False] * n
         sub_valid = {"rescue": [False] * n, "explore_s1": [False] * n, "explore_s1_all": [False] * n,
@@ -613,62 +700,47 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         redecide = violations = 0
         s1, s1_new, taken = set(), set(), {}
         res_group = {}                                          # 그룹 -> 이번 step RESCUE 를 고른 UAV (유지 포함)
-        self._res_pending, self._pending_role = {}, {}          # rescue cbba: 그룹 -> RESCUE 를 고른 UAV, UAV -> (이전 역할, 허용)
+        self._res_pending, self._pending_role = {}, {}          # rescue llf / cbba: 그룹 -> RESCUE 를 고른 UAV, UAV -> (이전 역할, 허용)
         self._prev_goal = {i: (self.agents[i].mode, self.agents[i].assigned_target, self.agents[i].blob)
                            for i in range(n)}               # 결정 전 역할 / 생존자 / 덩어리 (같은 목표 판정)
         self._prev_goal_valid = {i: self._goal_valid(i) for i in range(n)}   # 결정 전 목표가 아직 유효한가 (목표 전환 판정)
+        self._bundle_before = [list(b) for b in self.bundle]   # 결정 전 번들 (번들 해제 판정, rescue cbba)
         D0 = [i for i in self.decide_order if self.agents[i].alive]
         if D0:
-            X = self._order_inputs()
-            d0 = torch.zeros(1, n, dtype=torch.bool)
-            d0[0, D0] = True
-            if self.order["role"] == "cbba":
-                explorers = self._decide_cbba_roles(D0, role_valid, sub_valid, taken, res_group)
-            else:
-                sig = role_sigma(X["ids"], X["slack"], X["valid"], X["group"], d0)
-                rem = d0.clone()
-                explorers = []
-                while bool(rem.any()):
-                    if self.order["role"] == "role_front":
-                        tk = torch.zeros_like(X["valid"])
-                        for i in range(n):
-                            tk[0, i] = torch.as_tensor([int(u) in taken.get(self.comp[i], ()) for u in X["ids"][0, i].tolist()])
-                        sel, claim = role_front(X["group"], rem, X["cap"], X["ids"], X["rd"], sig, X["valid"] & ~tk)
-                    else:
-                        sel, claim = id_front(X["group"], rem), None
-                    for i in np.flatnonzero(sel[0].numpy()):
-                        c = int(claim[0, i]) if claim is not None else -1
-                        self.cur_claim[i] = int(X["ids"][0, i, c]) if c >= 0 else None
-                        role = self._decide_role(i, role_fn, rescue_fn, taken, res_group, role_valid, sub_valid)
-                        violations += role[1]
-                        if role[0] is Mode.EXPLORE:
-                            explorers.append(i)
-                        rem[0, i] = False
-                        self.decision_seq.append(("role", int(i)))
-                if self.components["rescue"] == "cbba":
-                    explorers += self._assign_cbba(taken, res_group, sub_valid)
-            self._log_claim_targets()
+            self._view = self.assign_view()                    # 결정 시점 할당 입력 (역할 단계 전 상태)
+            group = torch.as_tensor(self._view["group"] > 0.5)[None]
+            # ---- [1] 역할 단계 ----
+            rem = torch.zeros(1, n, dtype=torch.bool)
+            rem[0, D0] = True
+            explorers = []
+            while bool(rem.any()):
+                sel = id_front(group, rem)
+                for i in np.flatnonzero(sel[0].numpy()):
+                    role = self._rule_role(i) if self.rule_role else \
+                        self._decide_role(i, role_fn, rescue_fn, taken, res_group, role_valid, sub_valid)
+                    violations += role[1]
+                    if role[0] is Mode.EXPLORE:
+                        explorers.append(i)
+                    rem[0, i] = False
+                    self.decision_seq.append(("role", int(i)))
+            # ---- [2] 구조 할당 (rescue llf / cbba) ----
+            if self._assign_after:
+                with self.tm.section("assign"):
+                    explorers += self._assign_pending(taken, res_group, sub_valid)
+            self._log_ev1_targets()
             self._res_group = res_group
-            # ---- [2] explore 1 단계: EXPLORE 를 고른 UAV 전원 (n_k = 재결정하지 않는 기존 배정자 (관측 k_n) + 앞 차례) ----
+            # ---- [3] 탐색 1 단계: EXPLORE 인 재결정 UAV 전원 (번호 순, 고를 때마다 n_m 갱신 — 규칙은 지금 배정으로 n_m 을 센다) ----
             rem = torch.zeros(1, n, dtype=torch.bool)
             rem[0, explorers] = True
-            n_now = X["en"].clone()
             st = self.ev_stats
             for g in {self.comp[i] for i in explorers}:
                 lead = next(i for i in explorers if self.comp[i] == g)
                 st["s1_events"] += 1
                 st["s1_participants"] += sum(1 for i in explorers if self.comp[i] == g)
-                st["s1_empty_blobs"] += int(sum(1 for k in range(len(self.clusters_of(lead))) if n_now[0, lead, k] == 0))
+                st["s1_empty_blobs"] += sum(1 for b in self.clusters_of(lead) if self.standing_on(g, b.id, exclude=lead) == 0)
             while bool(rem.any()):
-                if self.order["explore"] == "explore_front":
-                    sel, claim = explore_front(X["group"], rem, X["emask"], X["ed"], X["esize"], n_now,
-                                               float(self.explore_cfg["order_dist_alpha"]), X["dmax"])
-                else:
-                    sel, claim = id_front(X["group"], rem), None
-                todo = list(np.flatnonzero(sel[0].numpy())) or list(np.flatnonzero(rem[0].numpy()))[:1]
-                for i in todo:
-                    c = int(claim[0, i]) if claim is not None and bool(sel[0, i]) else -1
-                    self.cur_xclaim[i] = c if c >= 0 else None
+                sel = id_front(group, rem)
+                for i in np.flatnonzero(sel[0].numpy()):
                     k = self._stage1(i, explore_fn)
                     if k is None:                                    # 마스크상 불가 (안전장치): RETURN
                         redecide += 1
@@ -684,17 +756,15 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                                 s1_new.add(i)
                         else:
                             s1_new.add(i)
-                        st["s1_claim_total"] += 1
-                        st["s1_claim_kept"] += int(c >= 0 and k == c)
-                        for j in self.groups[self.comp[i]]:
-                            n_now[0, j, k] += 1
                     rem[0, i] = False
                     self.decision_seq.append(("s1", int(i)))
         if self.components["rescue"] == "cbba":
-            self._cbba_merged(D0)
             for i, a in enumerate(self.agents):                    # 번들은 RESCUE 인 UAV 만
                 if a.mode is not Mode.RESCUE:
                     self.bundle[i] = []
+            with self.tm.section("assign"):
+                self._cbba_release()
+                self._cbba_merged(D0)
         self._comp_at_decide = list(self.comp)
         for i in s1:
             sub_valid["explore_s1_all"][i] = True
@@ -705,11 +775,12 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         for i in s2:
             sub_valid["explore_s2"][i] = True
         sub_valid["explore_reselect"] = [i in reselect for i in range(n)]
-        # [5] task 보상 재료 — 이벤트의 모든 결정이 끝난 뒤: 새 RESCUE 표본의 할당 충돌 (결정당 1 회), 자발적 목표 전환
-        for i in range(n):
-            if sub_valid["rescue"][i]:
-                self._check_dup(i)
-        self._task_switches(role_valid)
+        # [6] task 보상 재료 — 이벤트의 모든 결정이 끝난 뒤: 새 RESCUE 표본의 할당 충돌 (결정당 1 회), 자발적 목표 전환
+        with self.tm.section("skip"):                           # 보상 재료 (메모리 노드 포함) — 결정 시간 밖
+            for i in range(n):
+                if sub_valid["rescue"][i]:
+                    self._check_dup(i)
+            self._task_switches(role_valid)
         self._res_group = {}
         self.stats["s1"] += len(s1)
         self.stats["s2"] += len(s2)
@@ -728,14 +799,14 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         a.last_dec_t = self.time
 
     def _decide_role(self, i, role_fn, rescue_fn, taken, res_group, role_valid, sub_valid):
-        """UAV i 의 역할 (+ RESCUE 면 생존자). rescue cbba 면 생존자는 정하지 않고 _res_pending 에 넣는다 (역할 전환 판정도
-        실제 실행 역할이 정해지는 _assign_cbba 에서). 반환 (역할, 마스크 위반 수)."""
+        """UAV i 의 역할 (+ rescue learn 이고 RESCUE 면 생존자). rescue llf / cbba 면 생존자는 정하지 않고 _res_pending 에 넣는다
+        (목표 없음 = 현재 위치, 역할 전환 판정도 실제 실행 역할이 정해지는 _assign_pending 에서). 반환 (역할, 마스크 위반 수)."""
         a = self.agents[i]
         g = self.comp[i]
         violations = 0
         self._decision_start(i)
-        cbba = self.components["rescue"] == "cbba"
-        mask = self.role_mask(i, (), taken.get(g, ()), n_res_before=len(self._res_pending.get(g, [])) if cbba else None)
+        mask = self.role_mask(i, (), taken.get(g, ()),
+                              n_res_before=len(self._res_pending.get(g, [])) if self._assign_after else None)
         self.ev_stats["explore_masked_decisions"] += int(self._mask_flags[0])
         self.ev_stats["forced_return_all_masked"] += int(self._mask_flags[1])
         prev = a.mode
@@ -748,18 +819,18 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         role_valid[i] = True
         self._log_role_choice(i, r)
         role = ROLES[r]
-        if role is Mode.RESCUE and cbba:
+        if role is Mode.RESCUE and self._assign_after:
             self._pending_role[i] = (prev, bool(mask[prev.value]))
             self._res_pending.setdefault(g, []).append(i)
             a.mode, a.assigned_target, a.goal, a.blob, a.cluster, a.cluster_medoid = Mode.RESCUE, None, None, None, None, None
             self._decided_now.add(i)
-            self._log_claim(i, role, ev1)
+            self._log_ev1(i, ev1)
             return role, violations
         self._role_transition(i, prev, role, prev_allowed=bool(mask[prev.value]))
         if role is Mode.EXPLORE:
             if a.capacity == 0:
                 self.ev_stats["cap0_explore_choice"] += 1
-            a.mode, a.assigned_target, a.blob, a.cluster, a.cluster_medoid = Mode.EXPLORE, None, None, None, None   # 덩어리는 [2]
+            a.mode, a.assigned_target, a.blob, a.cluster, a.cluster_medoid = Mode.EXPLORE, None, None, None, None   # 덩어리는 [3]
         prev_t = a.assigned_target if prev is Mode.RESCUE else None
         if role is Mode.RESCUE:
             rm = self.rescue_mask(i, taken.get(g, ()))
@@ -772,8 +843,31 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         elif role is Mode.RETURN:
             self._assign_return(i)
         self._decided_now.add(i)
-        self._log_claim(i, role, ev1)
+        self._log_ev1(i, ev1)
         return role, violations
+
+    def _rule_role(self, i):
+        """규칙 role (role llf / cbba): 용량 0 이면 RETURN, 아니면 RESCUE 후보로 _res_pending (생존자는 [2] 구조 할당 — 배정받으면
+        RESCUE, 못 받으면 EXPLORE / RETURN). 역할 마스크 · 역할 네트워크 없음 (role_valid 0 — 학습 표본 없음). 역할 전환은 모두 강제
+        전환으로 기록 (prev_allowed False — 자발적 전환 penalty 없음). 반환 (역할, 마스크 위반 0)."""
+        a = self.agents[i]
+        self._decision_start(i)
+        prev = a.mode
+        ev1 = "1" in self.events[i]
+        if a.capacity == 0:
+            self._log_role_choice(i, Mode.RETURN.value)
+            self._role_transition(i, prev, Mode.RETURN, prev_allowed=False)
+            self._assign_return(i)
+            self._decided_now.add(i)
+            self._log_ev1(i, ev1)
+            return Mode.RETURN, 0
+        self._log_role_choice(i, Mode.RESCUE.value)
+        self._pending_role[i] = (prev, False)
+        self._res_pending.setdefault(self.comp[i], []).append(i)
+        a.mode, a.assigned_target, a.goal, a.blob, a.cluster, a.cluster_medoid = Mode.RESCUE, None, None, None, None, None
+        self._decided_now.add(i)
+        self._log_ev1(i, ev1)
+        return Mode.RESCUE, 0
 
     def _set_rescue(self, i, ti, prev_t, taken, res_group, sub_valid):
         """UAV i 에 생존자 ti 배정 (+ 같은 생존자 재선택 통계, 평가 기록, 새 표본 여부, 그룹 1:1 마스크)."""
@@ -790,74 +884,71 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         sub_valid["rescue"][i] = not keep
         res_group.setdefault(g, []).append(i)
 
-    # ---------------------------------------------------------------- CBBA (rescue cbba)
+    # ---------------------------------------------------------------- 구조 할당 (rescue llf / cbba)
 
     def _explore_allowed(self, i):
         """역할 마스크의 EXPLORE 조건 (exploration complete 아님 · 닿는 덩어리 있음)."""
         return not self.exploration_complete(self.comp[i]) and bool(self.explore_mask(i).any())
 
-    def _decide_cbba_roles(self, D0, role_valid, sub_valid, taken, res_group):
-        """cbba_cbba_greedy 역할: 그룹마다 참여 = 재결정 UAV 중 용량 > 0 ∪ 재결정하지 않는 RESCUE UAV 로 CBBA. 재결정 UAV 는
-        용량 0 -> RETURN, 번들 있음 -> RESCUE (첫 항목), 없음 -> EXPLORE (마스크가 막히면 RETURN). 반환 EXPLORE 로 간 UAV."""
+    def _assign_pending(self, taken, res_group, sub_valid):
+        """rescue llf / cbba: 역할 단계가 끝난 뒤 이번에 RESCUE (후보) 인 UAV (전 그룹) 끼리 할당 — 결정 시점 할당 입력 (assign_view,
+        모델 관측과 같은 값)
+        으로 policies/rescue_assign.py llf / cbba_assign. 배정받지 못한 RESCUE UAV 는 탐색 가능 (역할 마스크의 EXPLORE 조건) 이면
+        EXPLORE (탐색 1 단계 참여), 아니면 RETURN — role learn 은 rescue_fallback (_explore / _return), 규칙 role 은
+        rule_unassigned (_explore / _return). PPO 역할 표본은 모델이 고른 RESCUE 그대로, 역할 전환 판정 (w_sw) 은 실제 실행 역할
+        기준. 반환 EXPLORE 로 간 UAV."""
+        from policies import rescue_assign as ra
+        R = sorted(i for P in self._res_pending.values() for i in P)
+        if not R:
+            self._res_pending = {}
+            return []
+        V = self._view
+        if self.components["rescue"] == "cbba":
+            assign, runs = ra.cbba_assign(V, R, self.cbba_cfg)
+            st = self.ev_stats
+            for agents, paths, info in runs:
+                st["cbba_calls"] += 1
+                st["cbba_rounds"].append(info["rounds"])
+                st["cbba_cap_hits"] += int(info["cap_hit"])
+                st["cbba_bundle_len"] += [len(paths[i]) for i in agents]
+                for i in agents:
+                    self.bundle[i] = list(paths[i])
+        else:
+            assign = ra.llf(V, R)
         explorers = []
-        for g in sorted({self.comp[i] for i in D0}):
-            dec = [i for i in D0 if self.comp[i] == g]
-            prev = {i: (self.agents[i].mode, self.agents[i].assigned_target) for i in dec}
-            allowed = {i: bool(self.role_mask(i)[self.agents[i].mode.value]) for i in dec}
-            for i in dec:
-                self._decision_start(i)
-            part = [i for i in dec if self.agents[i].capacity > 0]
-            paths = self._run_cbba(g, part, self._cbba_keepers(g))
-            for i in dec:
-                a = self.agents[i]
-                pm, pt = prev[i]
-                b = paths.get(i, [])
-                if a.capacity == 0:
-                    role = Mode.RETURN
-                elif b:
-                    role = Mode.RESCUE
-                else:
-                    role = Mode.EXPLORE if self._explore_allowed(i) else Mode.RETURN
-                role_valid[i] = True
-                self._log_role_choice(i, role.value)
-                self._role_transition(i, pm, role, prev_allowed=allowed[i])
-                if role is Mode.RESCUE:
-                    self._set_rescue(i, b[0], pt if pm is Mode.RESCUE else None, taken, res_group, sub_valid)
-                elif role is Mode.EXPLORE:
-                    a.mode, a.assigned_target, a.blob, a.cluster, a.cluster_medoid = Mode.EXPLORE, None, None, None, None
-                    explorers.append(i)
-                else:
-                    self._assign_return(i)
-                self._decided_now.add(i)
-                self.decision_seq.append(("role", int(i)))
-        return explorers
-
-    def _assign_cbba(self, taken, res_group, sub_valid):
-        """rescue cbba (role learn): 역할 단계가 끝난 뒤 그룹마다 RESCUE 를 고른 UAV ∪ 재결정하지 않는 RESCUE UAV 로 CBBA.
-        번들이 빈 RESCUE UAV 는 이번 step EXPLORE 로 (rescue_fallback, 탐색 1 · 2 단계 greedy 대상 — 막히면 RETURN). 역할 전환
-        판정 (w_sw) 은 실제 실행 역할 기준. 반환 EXPLORE 로 간 UAV."""
-        explorers = []
-        for g, pend in sorted(self._res_pending.items()):
-            paths = self._run_cbba(g, pend, self._cbba_keepers(g))
-            for i in pend:
-                a = self.agents[i]
-                pm, allowed = self._pending_role.pop(i)
-                pt = self._prev_goal[i][1] if pm is Mode.RESCUE else None
-                b = paths.get(i, [])
-                if b:
-                    self._role_transition(i, pm, Mode.RESCUE, prev_allowed=allowed)
-                    self._set_rescue(i, b[0], pt, taken, res_group, sub_valid)
-                    continue
-                self.ev_stats["rescue_fallback"] += 1
-                if self._explore_allowed(i):
-                    self._role_transition(i, pm, Mode.EXPLORE, prev_allowed=allowed)
-                    a.mode = Mode.EXPLORE
-                    explorers.append(i)
-                else:
-                    self._role_transition(i, pm, Mode.RETURN, prev_allowed=allowed)
-                    self._assign_return(i)
+        for i in R:
+            a = self.agents[i]
+            pm, allowed = self._pending_role.pop(i)
+            pt = self._prev_goal[i][1] if pm is Mode.RESCUE else None
+            if i in assign:
+                self._role_transition(i, pm, Mode.RESCUE, prev_allowed=allowed)
+                self._set_rescue(i, self.victim_slots[i][assign[i]], pt, taken, res_group, sub_valid)
+                continue
+            key = "rule_unassigned" if self.rule_role else "rescue_fallback"
+            self.ev_stats[key] += 1
+            if self._explore_allowed(i):
+                self.ev_stats[f"{key}_explore"] += 1
+                self._role_transition(i, pm, Mode.EXPLORE, prev_allowed=allowed)
+                a.mode = Mode.EXPLORE
+                explorers.append(i)
+            else:
+                self.ev_stats[f"{key}_return"] += 1
+                self._role_transition(i, pm, Mode.RETURN, prev_allowed=allowed)
+                self._assign_return(i)
         self._res_pending = {}
         return explorers
+
+    def _cbba_release(self):
+        """번들 해제로 풀린 생존자 (결정 전 번들에 있었는데 지금 어느 번들에도 없고, 그룹이 아는 미구조 · 미만료) 가 있는 그룹: 같은 step 에
+        그 그룹의 RESCUE UAV 전원 (실행 중인 첫 항목 유지, 나머지 다시 입찰 — _cbba_merged 와 같은 keepers 방식) 으로 한 번 합의."""
+        now = {ti for b in self.bundle for ti in b}
+        for g, members in enumerate(self.groups):
+            freed = {ti for j in members for ti in self._bundle_before[j] if ti not in now} & set(self._group_known(g))
+            keep = [j for j in members if self.agents[j].alive and self.agents[j].mode is Mode.RESCUE
+                    and self.agents[j].assigned_target is not None]
+            if freed and keep:
+                self.ev_stats["cbba_release"] += 1
+                self._run_cbba(g, keep)
 
     def _cbba_keepers(self, g):
         """그룹 g 의 재결정하지 않는 RESCUE UAV (번들 첫 항목 = 실행 중인 생존자를 유지하고 나머지만 다시 입찰)."""
@@ -875,58 +966,29 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                 continue
             keep = self._cbba_keepers(g)
             if len(keep) >= 2:
-                self._run_cbba(g, [], keep)
+                self._run_cbba(g, keep)
 
-    def _path_feasible(self, i, path, dpair):
-        """경로를 앞에서부터 따라가며 마감을 넘기는 생존자를 뺀 경로 (뺄 때마다 다시 계산)."""
-        path = list(path)
-        while True:
-            now, prev, bad = float(self.time), None, None
-            for j in path:
-                pos = self.targets[j].pos
-                d = self._dist(i, pos) if prev is None else dpair(prev, j)
-                now += float("inf") if d >= 10 ** 9 else d
-                if now > _deadline(self.targets[j]):
-                    bad = j
-                    break
-                prev = j
-            if bad is None:
-                return path
-            path.remove(bad)
-
-    def _run_cbba(self, g, part, keepers):
-        """그룹 g 에서 CBBA (policies/cbba.py) — 참여 = part (이번에 재결정) ∪ keepers (재결정 안 함, 첫 항목 유지).
-        후보 = 그룹이 아는 미구조 · 미만료 생존자 (_group_known) 중 참여하지 않는 그룹 UAV 가 맡지 않은 것. 직전 번들에서 구조 ·
-        만료 · 무효 · 마감 불가 · 후보 밖 항목을 빼고, part 는 앞쪽 len(b) - n_reset 개 (all_but_first = 1 개), keepers 는 실행 중인
-        첫 항목 (assigned_target — 후보 목록에 없어도) 만 유지 (입찰 대상 아님). 라운드 상한 = ceil(max_rounds_factor · N_t · D), N_t = 입찰 대상 수, D = 그룹 통신 그래프
-        지름 (최소 1). 결과 번들을 self.bundle 에 저장하고 반환 {UAV: 경로}."""
+    def _run_cbba(self, g, keepers):
+        """keepers 방식 합의 (번들 해제 _cbba_release · 그룹 합쳐짐 _cbba_merged — 같은 step 의 모델 결정과 무관): 그룹 g 의 RESCUE UAV
+        keepers 가 실행 중인 첫 항목 (assigned_target, 후보 목록에 없어도) 만 유지하고 나머지는 다시 입찰. 후보 = 그룹이 아는 미구조 ·
+        미만료 생존자 (_group_known) 중 참여하지 않는 재결정 안 한 RESCUE UAV 가 맡지 않은 것. 라운드 상한 =
+        ceil(max_rounds_factor · N_t · D), N_t = 입찰 대상 수, D = 그룹 통신 그래프 지름 (최소 1). 결과 번들을 self.bundle 에 저장."""
         import math
         from policies.cbba import cbba
-        agents = sorted(set(part) | set(keepers))
-        if not agents:
-            return {}
+        agents = sorted(keepers)
         members = self.groups[g]
         held = {self.agents[j].assigned_target for j in members if j not in agents and j not in self._deciding
                 and self.agents[j].mode is Mode.RESCUE and self.agents[j].assigned_target is not None}
         pool = [ti for ti in self._group_known(g) if ti not in held]
         # keepers 의 실행 중인 목표는 후보 목록과 무관하게 유지 (이미 구조됐는데 아직 모르는 경우 등 — belief 가 알면 이벤트 "4")
-        nodes = pool + [self.agents[i].assigned_target for i in keepers if self.agents[i].assigned_target not in pool]
+        nodes = pool + [self.agents[i].assigned_target for i in agents if self.agents[i].assigned_target not in pool]
         cells = {ti: tuple(self.targets[ti].pos) for ti in nodes}
         D = self.bfs_from(g, [cells[ti] for ti in nodes]) if nodes else None
         row = {ti: k for k, ti in enumerate(nodes)}
         dpair = lambda j, k: float(D[row[j], cells[k][0], cells[k][1]])
         d0 = lambda i, j: (lambda d: float("inf") if d >= 10 ** 9 else float(d))(self._dist(i, cells[j]))
         cfg = self.cbba_cfg
-        fixed = {}
-        live = set(pool)
-        for i in agents:
-            cap = int(self.agents[i].capacity)
-            if i in keepers:
-                fixed[i] = [self.agents[i].assigned_target][:cap]
-                continue
-            b = self._path_feasible(i, [ti for ti in self.bundle[i] if ti in live], dpair)
-            nr = len(b) - 1 if cfg["n_reset"] == "all_but_first" else int(cfg["n_reset"])
-            fixed[i] = b[:max(0, len(b) - nr)][:cap]
+        fixed = {i: [self.agents[i].assigned_target][:int(self.agents[i].capacity)] for i in agents}
         cand = [ti for ti in pool if not any(ti in f for f in fixed.values())]
         diam = self._group_diameter(g)
         max_rounds = max(1, int(math.ceil(float(cfg["max_rounds_factor"]) * len(cand) * max(1, diam))))
@@ -971,6 +1033,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         if holders:
             st["concurrent_same" if any(self.comp[j] == self.comp[i] for j in holders) else "concurrent_cross"] += 1
 
+    @timed("explore")
     def _stage1(self, i, explore_fn):
         """1 단계 덩어리 선택. 반환 고른 슬롯 (마스크가 비면 None)."""
         mask = self.explore_mask(i)
@@ -1005,6 +1068,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         if ds and dk is not None:
             self.ev_stats["blob_dist_ratio"].append((dk + 1) / (min(ds) + 1))
 
+    @timed("explore")
     def _stage2_all(self, s1, sub_fn):
         """[3] 분할 + [4] 2 단계. 이번 step 1 단계로 고른 덩어리마다 참여자 P = 이번에 고른 UAV + 그 덩어리의 기존 배정자,
         kk = min(|P|, kcap) 구간 (k-medoids 초기 medoid = 기존 배정자 goal 근처 셀). kk <= 1 이면 덩어리 전체.
@@ -1122,10 +1186,8 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                          "role_by_cap": {c: [0, 0, 0] for c in CAP_STATES},
                          "res_redecide": {e: 0 for e in EVENTS}, "blob_dist_ratio": [],
                          "join_events": 0, "reselect_uavs": 0, "reselect_kept_goal": 0, "reselect_goal_change": 0,
-                         "claim_holders": 0, "claim_not_rescue": 0, "ev1_events": 0, "ev1_redecide": 0, "ev1_rescue": 0,
-                         "ev1_rescue_by_claim": 0, "known_to_rescue": [],
-                         "s1_events": 0, "s1_empty_blobs": 0, "s1_claim_total": 0, "s1_claim_kept": 0,
-                         "s1_participants": 0,
+                         "ev1_events": 0, "ev1_redecide": 0, "ev1_rescue": 0, "known_to_rescue": [],
+                         "s1_events": 0, "s1_empty_blobs": 0, "s1_participants": 0,
                          "n_groups": [], "ev1_rescue_nearest": 0, "survivor_truncated": 0, "fpos_nodes": 0, "fpos_fallback": 0,
                          "ev4_causes": {"no_segment": 0, "rescue_invalid": 0, "exploration_complete": 0},
                          "explore_masked_decisions": 0, "forced_return_all_masked": 0,
@@ -1133,8 +1195,12 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                          "rescue_redecide": 0, "rescue_keep": 0, "explore_redecide": 0, "explore_keep": 0,
                          "cap0_explore_choice": 0,
                          "rescue_new_decisions": 0, "concurrent_same": 0, "concurrent_cross": 0,   # _log_rescue_choice
-                         "cbba_calls": 0, "cbba_rounds": [], "cbba_cap_hits": 0, "cbba_bundle_len": [],   # _run_cbba
-                         "rescue_fallback": 0}                     # learn_cbba_greedy: 번들이 빈 RESCUE -> EXPLORE / RETURN
+                         "cbba_calls": 0, "cbba_rounds": [], "cbba_cap_hits": 0, "cbba_bundle_len": [],   # 합의 (CBBA)
+                         "cbba_release": 0,                        # 번들 해제로 같은 step 에 다시 합의한 수 (_cbba_release)
+                         "rescue_fallback": 0, "rescue_fallback_explore": 0, "rescue_fallback_return": 0,
+                                                                   # role learn + rescue llf / cbba: 배정 못 받은 RESCUE -> EXPLORE / RETURN
+                         "rule_unassigned": 0, "rule_unassigned_explore": 0, "rule_unassigned_return": 0}
+                                                                   # 규칙 role: 배정 못 받은 RESCUE 후보 -> EXPLORE / RETURN
         self._partial_pending = [False] * n                 # 부분 귀환 중 (도착하면 그 뒤 구조 수 세기 시작)
         self._after_partial = [None] * n                    # 부분 귀환 충전 후 다음 충전까지 구조 수
 
@@ -1144,17 +1210,13 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
             self.ev_log.append({"t": self.time, "event": e, "trigger": trigger, "group": group,
                                 "targets": [int(j) for j in targets]})
 
-    def _log_claim(self, i, role, ev1):
-        """담당 후보 통계: 담당 후보가 RESCUE 를 고르지 않음 / 이벤트 "1" 재결정 UAV 수 · RESCUE 수 (생존자 대상은 _log_claim_targets)."""
-        st = self.ev_stats
-        if ev1 and self.cur_claim.get(i) is not None:
-            st["claim_holders"] += 1
-            st["claim_not_rescue"] += int(role is not Mode.RESCUE)
+    def _log_ev1(self, i, ev1):
+        """이벤트 "1" 재결정 UAV 기록 (RESCUE 수 · 가장 가까운 UAV 비율은 _log_ev1_targets)."""
         if ev1:
             self._ev1_now = getattr(self, "_ev1_now", []) + [i]
 
-    def _log_claim_targets(self):
-        """이벤트 "1" 에서 RESCUE 를 고른 UAV 가 그 생존자의 담당 후보였나 (생존자가 정해진 뒤 — top_m 공동 할당 포함)."""
+    def _log_ev1_targets(self):
+        """이벤트 "1" 에서 RESCUE 로 생존자를 맡은 UAV 수, 그 생존자에 그룹에서 가장 가까운 UAV 였나 (생존자가 정해진 뒤)."""
         st = self.ev_stats
         ev1 = getattr(self, "_ev1_now", [])
         if ev1:
@@ -1162,7 +1224,6 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
             st["ev1_redecide"] += len(ev1)
             res = [i for i in ev1 if self.agents[i].mode is Mode.RESCUE and self.agents[i].assigned_target is not None]
             st["ev1_rescue"] += len(res)
-            st["ev1_rescue_by_claim"] += sum(1 for i in res if self.cur_claim.get(i) == self.agents[i].assigned_target)
             for i in res:                                          # 그 생존자에 그룹에서 가장 가까운 UAV 였나 (동률 포함)
                 pos = self.targets[self.agents[i].assigned_target].pos
                 st["ev1_rescue_nearest"] += int(self._dist(i, pos) <= min(self._dist(j, pos) for j in self.groups[self.comp[i]]))
@@ -1257,12 +1318,8 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                "join_events": st["join_events"], "reselect_uavs": st["reselect_uavs"],
                "reselect_kept_goal": st["reselect_kept_goal"] / st["reselect_uavs"] if st["reselect_uavs"] else float("nan"),
                "reselect_goal_change": st["reselect_goal_change"],
-               "ev1_rescue_by_claim": st["ev1_rescue_by_claim"] / st["ev1_rescue"] if st["ev1_rescue"] else float("nan"),
-               "ev1_rescue_other": 1 - st["ev1_rescue_by_claim"] / st["ev1_rescue"] if st["ev1_rescue"] else float("nan"),
-               "s1_claim_kept": st["s1_claim_kept"] / st["s1_claim_total"] if st["s1_claim_total"] else float("nan"),
                "s1_empty_blobs": st["s1_empty_blobs"] / st["s1_events"] if st["s1_events"] else float("nan"),
                "s1_participants": st["s1_participants"] / st["s1_events"] if st["s1_events"] else float("nan"),
-               "claim_not_rescue": st["claim_not_rescue"] / st["claim_holders"] if st["claim_holders"] else float("nan"),
                "ev1_redecide": st["ev1_redecide"] / st["ev1_events"] if st["ev1_events"] else float("nan"),
                "ev1_rescue": st["ev1_rescue"] / st["ev1_events"] if st["ev1_events"] else float("nan"),
                "known_to_rescue": float(np.mean(st["known_to_rescue"])) if st["known_to_rescue"] else float("nan"),
@@ -1270,7 +1327,10 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                "cbba_rounds_mean": float(np.mean(st["cbba_rounds"])) if st["cbba_rounds"] else float("nan"),
                "cbba_rounds_max": int(max(st["cbba_rounds"])) if st["cbba_rounds"] else 0,
                "cbba_bundle_len": float(np.mean(st["cbba_bundle_len"])) if st["cbba_bundle_len"] else float("nan"),
-               "rescue_fallback": st["rescue_fallback"]}
+               "cbba_release": st["cbba_release"], "rescue_fallback": st["rescue_fallback"],
+               "rescue_fallback_explore": st["rescue_fallback_explore"], "rescue_fallback_return": st["rescue_fallback_return"],
+               "rule_unassigned": st["rule_unassigned"], "rule_unassigned_explore": st["rule_unassigned_explore"],
+               "rule_unassigned_return": st["rule_unassigned_return"]}
         return out
 
     def _write_log(self, summary):
@@ -1285,21 +1345,26 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
     # ================================================================ step
 
     def step(self, decider=None):
-        """decider: role / rescue / explore (/ explore_sub) (sim, i, mask) 를 가진 객체 (없으면 그리디 규칙).
-        결정 순서는 _decide 가 정한다. components 가 cbba 인 구성요소는 decider 대신 CBBA."""
+        """모델 없는 실행: decider = role / rescue / explore (/ explore_sub) (sim, i, mask) 를 가진 객체 (없으면 RuleDecider).
+        decider 는 learn 인 구성요소에만 (role learn 이면 role 도 — 규칙 role 은 _rule_role) 쓰고, utility / minpos 탐색은 그 규칙 (EXPLORE_RULES), llf / cbba 구조는
+        역할 단계 뒤 할당 (_assign_pending). 결정 순서는 _decide 가 정한다."""
         decider = decider or RuleDecider()
         sub = getattr(decider, "explore_sub", None) or (lambda sim, i, m: rule_explore_sub(sim, i, m))
+        pm = self.head_mode
+        explore = (lambda i, m: decider.explore(self, i, m)) if pm["explore"] == "learn" else \
+            (lambda i, m: EXPLORE_RULES[pm["explore"]](self, i, m))
         return self._step_role(lambda i, m: decider.role(self, i, m),
                                lambda i, m: decider.rescue(self, i, m),
-                               lambda i, m: decider.explore(self, i, m),
+                               explore,
                                lambda i, m: sub(self, i, m))
 
     def step_explicit(self, actions):
         """actions = dict(role, task) 각 (N,) — task = task (하위 할당) 행동 (0 .. s_max - 1 = S 노드 생존자, s_max .. s_max + k_max - 1
         = F 노드 덩어리). 결정이 필요 없는 UAV 의 값은 무시. 모델이 순차 디코딩한 결과를 그대로 적용. RESCUE 인데 F 를 /
-        EXPLORE 인데 S 를 가리키면 마스크 위반 (그리디 규칙으로 대체). greedy 구성요소 (components) / 2 단계 (거리 Hungarian) 는
-        그리디 규칙, cbba 구성요소는 CBBA (_decide). info <role|rescue|explore>_train = 결정을 했고 모델 출력 그대로 실행 (같은 목표
-        재선택은 결정 아님 — learn_cbba_greedy 에서 번들이 비어 EXPLORE 로 바뀐 RESCUE 도 role 표본은 모델 출력 그대로)."""
+        EXPLORE 인데 S 를 가리키면 마스크 위반 (대체 규칙). utility / minpos 탐색 · 2 단계 (거리 Hungarian) 는 규칙, llf / cbba
+        구조는 역할 단계 뒤 할당 (_decide — 그때 RESCUE UAV 의 task 는 무시, fallback 으로 EXPLORE 가 된 UAV 는 task 의 덩어리).
+        info <role|rescue|explore>_train = 결정을 했고 모델 출력 그대로 실행 (같은 목표 재선택은 결정 아님 — fallback 으로 바뀐 RESCUE
+        도 role 표본은 모델 출력 그대로)."""
         n, S = self.n_agents, self.s_max
         role = np.asarray(actions.get("role", np.zeros(n))).reshape(-1)
         task = np.asarray(actions.get("task", np.zeros(n))).reshape(-1).astype(int)
@@ -1309,18 +1374,20 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         self._ruled = {h: set() for h in keys}
         self._replaced = {h: set() for h in keys}
 
-        def pick(kind, greedy, learned):
+        def pick(kind, fallback, learned):
+            """결정 종류 kind 의 선택 함수: learn 이고 그 UAV 의 첫 선택이면 모델 행동, 아니면 (learn 아님 · 마스크 위반으로 다시
+            묻는 경우) 대체 규칙 fallback (rule_role / rule_rescue / 탐색 규칙 / rule_explore_sub)."""
             def f(i, m):
                 if not learned or i in first[kind]:
                     self._ruled[kind].add(i)
-                    return greedy(self, i, m)
+                    return fallback(self, i, m)
                 first[kind].add(i)
                 return int(arr[kind][i])
             return f
         pm = self.head_mode
-        done, info = self._step_role(pick("role", rule_role, pm["role"] == "learn"),
+        done, info = self._step_role(pick("role", rule_role, True),
                                      pick("rescue", rule_rescue, pm["rescue"] == "learn"),
-                                     pick("explore", rule_explore, pm["explore"] == "learn"),
+                                     pick("explore", EXPLORE_RULES.get(pm["explore"], rule_explore), pm["explore"] == "learn"),
                                      pick("explore_sub", rule_explore_sub, False))
         # 학습 마스크: 결정을 실제로 했고 그 행동이 모델 출력 그대로 최종 실행된 경우만 1 (explore = 1 단계만)
         for h in HEADS:
@@ -1383,24 +1450,31 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         prev_seg = [a.cluster for a in self.agents]
         prev_med = [a.cluster_medoid for a in self.agents]
         self.time += 1
-        self.knowledge.update(self.active_target_positions())
-        self._update_discovery()
-        rescued = self._process_rescues()
-        self._process_refill(ctx)
-        expired = self._process_deadlines()
-        self.beliefs.update(self, self.knowledge.last_visible)
-        newly_found = [ti for ti, was in enumerate(was_discovered) if not was and self.targets[ti].discovered]
+        self.tm_dec = self.tm.cut()                           # 이번 step 결정 (act + _decide) 의 단계 시간
+        with self.tm.window_("belief"):                       # 다음 결정 준비 (센싱 · 병합 -> 거리 -> 덩어리 -> 이벤트) — tm_pre
+            self.knowledge.update(self.active_target_positions())
+            with self.tm.section("skip"):                     # 시뮬레이션 (발견 · 구조 · 재보충 · 만료)
+                self._update_discovery()
+                rescued = self._process_rescues()
+                self._process_refill(ctx)
+                expired = self._process_deadlines()
+            self.beliefs.update(self, self.knowledge.last_visible)
+            newly_found = [ti for ti, was in enumerate(was_discovered) if not was and self.targets[ti].discovered]
 
-        # ---- 다음 결정 준비: 덩어리 / 구간 / Role 이벤트 / Explore 이벤트 ----
-        self._prepare_role()
-        exhausted = self._explore_after_update(prev_state, prev_seg, prev_med)
-        rescued_by = {ev.agent for ev in rescued}
-        self.last_events = events_now
-        self.events = self._collect_events(prev_pos, rescued_by, exhausted)
-        self._log_after_move(rescued, self.events)
-        self._set_decide_order()
-        self._comm_stats()
-        self._memory_update()
+            # ---- 다음 결정 준비: 덩어리 / 구간 / Role 이벤트 / Explore 이벤트 ----
+            self._prepare_role()
+            exhausted = self._explore_after_update(prev_state, prev_seg, prev_med)
+            rescued_by = {ev.agent for ev in rescued}
+            self.last_events = events_now
+            self.events = self._collect_events(prev_pos, rescued_by, exhausted)
+            with self.tm.section("skip"):
+                self._log_after_move(rescued, self.events)
+            self._set_decide_order()
+            with self.tm.section("skip"):
+                self._comm_stats()
+            with self.tm.section("obs_gnn" if self.uses_gnn else "skip"):   # 메모리 기록 (GNN 메모리 노드 · 보상 충돌 판정)
+                self._memory_update()
+        self.tm_pre = self.tm.cut()
         self.step_log = [f"t{self.time - 1:>3} blob " + s for s in self.blob_events]
 
         # ---- 보상 ----
@@ -1443,7 +1517,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
             "idle_no_goal": idle_no_goal,
             "m_mean": float(np.mean(m_list)) if m_list else 0.0,
         })
-        if done:                                          # 에피소드 통계 (콜백 / run_mc) — 끝 step 에만 싣는다
+        if done:                                          # 에피소드 통계 (콜백 / 평가) — 끝 step 에만 싣는다
             info["explore_stats"] = dict(self.stats, seg_life=list(self.stats["seg_life"]))
             summary = self.event_summary()
             summary["rewards"] = self.reward_summary()
@@ -1723,14 +1797,20 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                 "omega": float(omega), "t": int(self.time)}
 
     def _memory_reset(self):
-        """에피소드 시작: 모든 UAV 가 서로의 초기 상태 기록을 가진다."""
+        """에피소드 시작: 모든 UAV 가 서로의 초기 상태 기록을 가진다. memory.enabled false 면 기록 없음 (self.memory = None)."""
+        if not self.memory_cfg["enabled"]:
+            self.memory = None
+            return
         om = self.group_connectivity()
         rec = [self._record(k, om[k]) for k in range(self.n_agents)]
         self.memory = [list(rec) for _ in range(self.n_agents)]
 
     def _memory_update(self):
         """매 step (그룹 · 상태 갱신 뒤): 현재 그룹 멤버의 기록은 지금 상태로, 그 밖의 UAV 기록은 그룹 멤버들의 기록 중
-        t_last 가 가장 최근인 것을 그룹 전원이 공유 (belief 병합과 같은 범위 — 정보 중계). 위치 추정 없음."""
+        t_last 가 가장 최근인 것을 그룹 전원이 공유 (belief 병합과 같은 범위 — 정보 중계). 위치 추정 없음.
+        memory.enabled false 면 건너뜀 (기록은 메모리 노드 · 할당 충돌 판정에만 쓰이므로 다른 계산에는 영향 없음)."""
+        if self.memory is None:
+            return
         om = self.group_connectivity()
         for members in self.groups:
             for k in range(self.n_agents):
@@ -1754,7 +1834,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
     def memory_nodes(self, i):
         """UAV i 그래프의 메모리 노드 = 기록이 있는 그룹 밖 UAV (memory.enabled false 면 없음). GNN 입력 전용 —
         마스크 · 결정 순서 · ω^g · 이벤트에는 쓰지 않는다 (보상은 task 할당 충돌 판정 _check_dup 에만)."""
-        if not self.memory_cfg["enabled"] or not hasattr(self, "memory"):
+        if not self.memory_cfg["enabled"] or getattr(self, "memory", None) is None:
             return []
         g = set(self.groups[self.comp[i]])
         return [k for k in range(self.n_agents) if k not in g]
@@ -1780,7 +1860,21 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
             if D is not None:
                 for a_, c in enumerate(cells):
                     v = D[:, c[0], c[1]]
+                    self._count_clip(v)
                     m[:, a_] = np.where(np.isfinite(v), np.minimum(1.0, v / self.d_max), 1.0)
+            self._pair_cache[key] = m
+        return self._pair_cache[key]
+
+    def _pair_steps(self, g, cells):
+        """그룹 g 지도에서 cells 사이 BFS 칸 수 행렬 (도달 불가 -1) — CBBA 경로 거리 (관측 asg_pair). step 내 캐시."""
+        key = ("steps", g, tuple(cells))
+        if key not in self._pair_cache:
+            D = self.bfs_from(g, cells)
+            m = np.full((len(cells), len(cells)), -1.0, np.float32)
+            if D is not None:
+                for a_, c in enumerate(cells):
+                    v = D[:, c[0], c[1]]
+                    m[:, a_] = np.where(np.isfinite(v), v, -1.0)
             self._pair_cache[key] = m
         return self._pair_cache[key]
 
@@ -1803,8 +1897,8 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         return tuple(a.pos), False
 
     def s_nodes(self, i):
-        """S 노드 (UAV i 그래프의 생존자) = i 의 할당 가능 후보 (victim_slots) 먼저, 그다음 그룹이 아는 나머지 미구조 · 미만료
-        생존자 (맡겨짐 / i 는 시간 안에 못 닿음) 를 BFS 순으로, 최대 s_max."""
+        """S 노드 (UAV i 그래프의 생존자) = i 의 할당 가능 후보 (victim_slots — 여유 시간 -> BFS 거리 -> 번호 순) 먼저, 그다음 그룹이
+        아는 나머지 미구조 · 미만료 생존자 (맡겨짐 / i 는 시간 안에 못 닿음) 를 BFS 거리 -> 번호 순으로, 합쳐서 최대 s_max."""
         cand = list(self.victim_slots[i])
         rest = [ti for ti in self._group_known(self.comp[i]) if ti not in cand]
         rest.sort(key=lambda ti: (self._dist(i, self.targets[ti].pos), ti))
@@ -1819,11 +1913,19 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         return self._pair_cache[key]
 
     def _memory_field(self, g, pos):
-        """그룹 g 지도에서 기록된 위치 pos 로부터의 BFS 장 (메모리 노드의 U–S / U–F 간선, step 내 캐시)."""
+        """그룹 g 지도에서 기록된 위치 pos 로부터의 BFS 장 (int32, 도달 불가 -1 — bfs_field 와 같은 값. 메모리 노드의 U–S / U–F
+        간선, step 내 캐시). 같은 지도 · 같은 이동 규칙의 격자 그래프 BFS (bfs_from, step 간 캐시) 로 구하고, pos 가 막힌 셀이면
+        (bfs_field 는 막힌 출발 셀에서도 퍼져 나감) bfs_field 를 그대로 쓴다."""
         key = ("mem_field", g, tuple(pos))
         if key not in self._pair_cache:
-            self._pair_cache[key] = bfs_field(tuple(pos), self.knowledge.known_obstacle[self.groups[g][0]],
-                                              self.rows, self.cols)[0]
+            bl = self.knowledge.known_obstacle[self.groups[g][0]]
+            if bl[pos[0], pos[1]]:
+                with self.tm.section("dist"):
+                    f = bfs_field(tuple(pos), bl, self.rows, self.cols)[0]
+            else:
+                d = self.bfs_from(g, [tuple(pos)])[0]
+                f = np.where(np.isfinite(d), d, -1).astype(np.int32)
+            self._pair_cache[key] = f
         return self._pair_cache[key]
 
     def _cells_dist(self, l, cells):
@@ -1854,23 +1956,34 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
     def uav_beliefs(self):
         """UAV 노드의 belief 요약 (UAV 마다 자기 n-hop 병합 지식):
         team_rho  ρ = (N_T - |D_l|) / N_T  미발견 생존자 비율 (|D_l| = 발견 · l 의 지도에 있거나 구조됨을 앎)
-        team_eta  η = (|C_free| - |E_l|) / |C_free|  미탐색 비율 (|E_l| = l 이 아는 free 셀)
+        team_eta  η = 1 - (|K_l^free| + |K_l^obs|) / (N_r · N_c)  미관측 비율 — l 의 그룹 지식이 아직 관측하지 않은 셀 (알려진 free 도
+                  장애물도 아닌 셀, env/core/knowledge.py unexplored 와 같은 기준) / 맵 전체 셀 수 (실제 free 셀 수를 쓰지 않음)
         team_nu   ν = |N_l^s| / N_T  발견했지만 아직 구조되지 않은 생존자 비율 (_known_victims)
         team_time t / T_max  에피소드 경과 비율 (관측 생성 시점 self.time, T_max = max_episode_len, [0, 1] clip — 모든 UAV 같은 값)."""
         n_t = max(1, len(self.targets))
-        n_free = float(self.n_free_cells())
+        n_cells = float(self.rows * self.cols)
         rho, eta, nu = (np.zeros(self.n_agents, np.float32) for _ in range(3))
         for l in range(self.n_agents):
             d_known = sum(1 for ti, t in enumerate(self.targets)
                           if t.discovered and (self.knowledge.known_free[l][t.pos] or ti in self.beliefs.rescued[l]))
-            rho[l] = np.clip((len(self.targets) - d_known) / n_t, 0, 1)
-            eta[l] = np.clip((n_free - float(self.knowledge.known_free[l].sum())) / n_free, 0, 1)
+            rho[l] = _clip((len(self.targets) - d_known) / n_t, 0, 1)
+            seen = np.count_nonzero(self.knowledge.known_free[l] | self.knowledge.known_obstacle[l])
+            eta[l] = _clip(1.0 - seen / n_cells, 0, 1)
             nu[l] = min(1.0, len(self._known_victims(l)) / n_t)
-        tau = float(np.clip(self.time / float(self.cfg["max_episode_len"]), 0.0, 1.0))
+        tau = float(_clip(self.time / float(self.cfg["max_episode_len"]), 0.0, 1.0))
         return {"team_rho": rho, "team_eta": eta, "team_nu": nu, "team_time": np.full(self.n_agents, tau, np.float32)}
 
+    @timed("obs_gnn")
     def rl_observation(self):
-        """고정 shape 관측 (학습용). 키 / shape 는 env/role/gym_env.py observation space 와 같다. 그래프 사양은 env/role/graph_obs.py."""
+        """고정 shape 관측 (학습용). 키 / shape 는 env/role/gym_env.py observation space 와 같다. 그래프 사양은 env/role/graph_obs.py.
+        구조 할당 입력 (asg_* · s_ids · team_target / kappa / capn / bundle / ev2 · group) 은 env 결정 (assign_view) 과 같은 함수."""
+        self._obs_on = True
+        try:
+            return self._rl_observation()
+        finally:
+            self._obs_on = False
+
+    def _rl_observation(self):
         n, S, K = self.n_agents, self.s_max, self.k_max
         t_max = float(self.cfg["max_episode_len"])
         n_t = max(1, len(self.targets))
@@ -1894,9 +2007,9 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                      for ti in self.victim_slots[i]]
             d_known = sum(1 for ti, t in enumerate(self.targets)
                           if t.discovered and (self.knowledge.known_free[i][t.pos] or ti in self.beliefs.rescued[i]))
-            min_slack = float(np.clip(min(slack), 0, 1)) if slack else 1.0
+            min_slack = float(_clip(min(slack), 0, 1)) if slack else 1.0
             explored = float(self.knowledge.known_free[i].sum()) / n_free
-            undisc = float(np.clip((len(self.targets) - d_known) / n_t, 0, 1))
+            undisc = float(_clip((len(self.targets) - d_known) / n_t, 0, 1))
             group_f = np.array([*frac, len(self.victim_slots[i]) / n_t, min_slack,
                                 len(self.clusters_of(i)) / K, explored, undisc, min(1.0, self.time / t_max),
                                 nd_t(mf["nearest_cluster_dist"]), self.size_feat(mf["largest_cluster_size"]),
@@ -1919,33 +2032,29 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
             # ---- S 노드 / U–S / S–S ----
             s_list = self.s_nodes(i)
             held = self.held_by_others(i)
-            s_ids = np.full(S, -1.0, np.float32)
+            s_ids, asg_d, asg_tau, asg_pair = self._assign_inputs(i, s_list)   # 구조 할당 입력 (정수 원값, policies/rescue_assign.py)
             s_pos = np.zeros((S, 2), np.float32)
             s_tau = np.zeros(S, np.float32)
             s_held = np.zeros(S, np.float32)
             s_elapsed = np.zeros(S, np.float32)
             us_d = np.ones((n, S), np.float32)
-            us_slack = np.full((n, S), -1.0, np.float32)
             us_sigma = np.full((n, S), -1.0, np.float32)
             ss_dist = np.ones((S, S), np.float32)
             dfield = self.group_depot_field[g]
             for s_, ti in enumerate(s_list):
                 t = self.targets[ti]
                 tau = _deadline(t)
-                s_ids[s_] = ti
                 s_pos[s_] = self.frame.normalized(t.pos)
-                s_tau[s_] = float(np.clip((tau - self.time) / t_max, -1, 1))
+                s_tau[s_] = float(_clip((tau - self.time) / t_max, -1, 1))
                 s_held[s_] = float(ti in held)
                 s_elapsed[s_] = float(min(1.0, self.time / tau)) if tau > 0 else 1.0
                 d_ds = int(dfield[t.pos])                               # depot -> s BFS (그룹 지도, 도달 불가 -1)
                 for l in members:
                     d = self._dist(l, t.pos)
                     us_d[l, s_] = self._nd(d)
-                    if d < 10 ** 9:
-                        us_slack[l, s_] = float(np.clip((tau - self.time - d) / t_max, -1, 1))
                     eta = self.eta(l, d, d_ds)
                     if eta is not None and tau > 0:
-                        us_sigma[l, s_] = float(np.clip((tau - self.time - eta) / tau, -1, 1))
+                        us_sigma[l, s_] = float(_clip((tau - self.time - eta) / tau, -1, 1))
                 for k, f in mem_field.items():                          # 메모리 노드: 기록된 위치 · 용량 기준
                     rec = self.memory[i][k]
                     d = int(f[t.pos])
@@ -1955,15 +2064,13 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                     eta = float(d) if rec["cap"] > 0 else (None if rec["depot_d"] is None or d_ds < 0
                                                            else float(rec["depot_d"] + d_ds))
                     if eta is not None and tau > 0:
-                        us_sigma[k, s_] = float(np.clip((tau - self.time - eta) / tau, -1, 1))
+                        us_sigma[k, s_] = float(_clip((tau - self.time - eta) / tau, -1, 1))
             if active[g] and len(s_list) > 1:
                 ss_dist[:len(s_list), :len(s_list)] = self._pair_dist(g, [self.targets[ti].pos for ti in s_list])
             r_mask = self.rescue_mask(i).astype(np.float32)                 # 후보 = S 앞쪽 (victim_slots)
             # ---- K 노드 (영역) / U–K / K–K, 세그먼트 표 ----
             k_pos = np.zeros((K, 2), np.float32)
             k_size = np.zeros(K, np.float32)
-            k_n = np.zeros(K, np.float32)
-            e_size = np.zeros(K, np.float32)
             e_kcap = np.zeros(K, np.float32)
             uk_d = np.ones((n, K), np.float32)
             kk_dist = np.ones((K, K), np.float32)
@@ -1973,8 +2080,6 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                 cells = b.cell_set()
                 k_pos[k] = self.frame.normalized(tuple(np.asarray(sorted(cells), float).mean(0)))   # fallback: 셀 평균
                 k_size[k] = self.size_feat(len(cells))
-                k_n[k] = self.standing_on(g, b.id, exclude=i) / n
-                e_size[k] = len(cells)
                 cap = self.kcap(g, b)
                 e_kcap[k] = cap
                 if not active[g]:
@@ -2002,6 +2107,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                 for k, b in enumerate(slots):
                     arr = np.asarray(sorted(b.cell_set()))
                     v = D[:, arr[:, 0], arr[:, 1]].min(1)
+                    self._count_clip(v)
                     sf_dist[:len(s_list), k] = np.where(np.isfinite(v), np.minimum(1.0, v / self.d_max), 1.0)
             agents_obs.append({
                 "local": a.local_window[..., self.local_ch_idx].astype(np.float32),
@@ -2009,11 +2115,12 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                 "role_mask": self.role_mask(i).astype(np.float32),
                 "role_needed": np.array([float(self.kind[i] == "role")], np.float32),
                 "s_ids": s_ids, "s_pos": s_pos, "s_tau": s_tau, "s_held": s_held, "s_elapsed": s_elapsed,
-                "rescue_mask": r_mask, "us_d": us_d, "us_slack": us_slack, "us_sigma": us_sigma, "ss_dist": ss_dist,
-                "k_pos": k_pos, "k_size": k_size, "k_n": k_n, "uk_d": uk_d, "kk_dist": kk_dist,
+                "rescue_mask": r_mask, "us_d": us_d, "us_sigma": us_sigma, "ss_dist": ss_dist,
+                "asg_d": asg_d, "asg_tau": asg_tau, "asg_pair": asg_pair,
+                "k_pos": k_pos, "k_size": k_size, "uk_d": uk_d, "kk_dist": kk_dist,
                 "explore_mask": self.explore_mask(i).astype(np.float32),
                 "explore_cur": np.array([float(self.slot_of(i))], np.float32),
-                "explore_kcap": e_kcap, "explore_size": e_size, "sf_dist": sf_dist,
+                "explore_kcap": e_kcap, "sf_dist": sf_dist,
                 "mem_valid": m_valid, "mem_age": m_age, "mem_pos": m_pos, "mem_cap": m_cap, "mem_role": m_role,
                 "mem_goal": m_goal, "mem_depot_d": m_depot, "mem_omega": m_omega, "mem_target": m_target,
             })
@@ -2028,33 +2135,32 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
             team[j, 6:8] = self.frame.normalized(b.pos)
             c, hg = self.goal_point(j)
             gpos[j], has_goal[j] = self.frame.normalized(c), float(hg)
-        group = np.array([[float(self.comp[i] == self.comp[j]) for j in range(n)] for i in range(n)], np.float32)
+        asg = self._assign_team()
         out = {
             "agents": tuple(agents_obs),
             "team_ctx": team,
             "team_cap": np.array([b.capacity / max(1, b.capacity_max) for b in self.agents], np.float32),
             "team_comm": np.array([b.comm_range for b in self.agents], np.float32),
-            "team_target": np.array([b.assigned_target if b.mode is Mode.RESCUE and b.assigned_target is not None else -1
-                                     for b in self.agents], np.float32),
+            "team_target": asg["team_target"],
             "team_slot": np.array([self.slot_of(j) for j in range(n)], np.float32),
             "team_gpos": gpos, "team_has_goal": has_goal,
             "team_depot_d": np.array([self._nd(self._dist(j, self.depot)) for j in range(n)], np.float32),
             "team_omega": np.array(self.group_connectivity(), np.float32),   # ω^g (U 노드 omega_group, 보상과 같은 값)
-            "team_kappa": np.array([float(self.kind[j] is None) for j in range(n)], np.float32),   # κ 시작값 (재결정 안 함 = 1)
-            "team_avail": np.array([self.avail_g.get(self.comp[j], 0) for j in range(n)], np.float32),   # |A_g| (learn_cbba 마스크)
-            "team_multi": np.array([float(bool(self.events[j]) and not (self.events[j] & INVALIDATING)) for j in range(n)],
-                                   np.float32),            # 그룹 모드 재결정 (원인이 periodic / "1" 뿐 — 모델의 greedy 구조 재현)
+            "team_kappa": asg["team_kappa"],                                          # κ 시작값 (재결정 안 함 = 1)
+            "team_avail": np.array([self.avail_g.get(self.comp[j], 0) for j in range(n)], np.float32),   # |A_g| (RESCUE 마스크)
+            "team_capn": asg["team_capn"],                                            # 남은 용량 (구조 할당 입력)
+            "team_bundle": asg["team_bundle"],                                        # CBBA 번들 (생존자 번호, -1 채움)
+            "team_ev2": asg["team_ev2"],                                              # 재결정 원인에 구조 완료
             **self.uav_beliefs(),
             "depot_pos": np.asarray(self.frame.normalized(self.depot), np.float32),
             "geo": np.array([self.cols, self.rows, self.d_max], np.float32),
             "adj": self.knowledge.adjacency.astype(np.float32),
-            "group": group,                                   # 같은 통신 그룹 (n-hop 연결 성분) — 순차 디코딩 마스크 범위
+            "group": asg["group"],                            # 같은 통신 그룹 (n-hop 연결 성분) — 순차 디코딩 마스크 범위
             "reach": self.knowledge.reach.astype(np.float32),
             "time": np.array([min(1.0, self.time / t_max)], np.float32),
             "state": self.centralized_state().astype(np.float32),
             **self.critic_observation(),
         }
-        self._obs_cache = out                                 # 같은 상태에서 _decide 가 결정 순서 계산에 쓴다
         nodes, fb = sum(v[0] for v in fpos_all.values()), sum(v[1] for v in fpos_all.values())
         st = getattr(self, "ev_stats", None)
         if st is not None and getattr(self, "_fpos_last", {}).get("time") != self.time:   # 같은 상태의 관측은 한 번만 센다

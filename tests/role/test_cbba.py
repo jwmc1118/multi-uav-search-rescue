@@ -1,4 +1,4 @@
-"""CBBA 구조 할당 점검 (policies/cbba.py, env/role/simulation.py _run_cbba) — ray 불필요.
+"""CBBA 구조 할당 점검 (policies/cbba.py, policies/rescue_assign.py cbba_assign) — ray 불필요.
 
     python -m tests.role.test_cbba
 
@@ -6,9 +6,9 @@
 [2] 마감 순서: A 에서 생존자 1 (τ 25), 2 (τ 100) 둘 다 거리 20, 1–2 사이 20, t = 0 -> 번들 [1, 2] (반대 순서는 1 이 마감을 넘김)
 [3] 충돌: A, B 가 같은 생존자 X 에 입찰 -> 점수 높은 A 가 갖고, 진 B 는 X 와 번들에서 그 뒤 항목 Y 까지 내려놓음 (첫 합의 직후),
     다음 라운드에 B 가 Y 를 다시 가져감 (수렴 결과)
-[4] env 재계획 (cbba_cbba_greedy): n_reset = all_but_first 면 재결정에서 실행 중인 첫 항목 v1 유지 (뒤에 v2 를 끼움),
+[4] env 재계획 (learn_cbba_utility, 주기 재결정에서 다시 RESCUE): n_reset = all_but_first 면 실행 중인 첫 항목 v1 유지 (뒤에 v2 를 끼움),
     앞을 모두 비우면 (n_reset 99) 더 나은 경로 [v2, v1] 로 바뀜. 통계 cbba_calls · cbba_bundle_len 기록
-[5] learn_cbba_greedy: RESCUE 마스크 |A_g| > n^res_<i (env role_mask = 모델 r_mask), 번들이 빈 RESCUE UAV 는 EXPLORE 로
+[5] learn_cbba_utility: RESCUE 마스크 |A_g| > n^res_<i (env role_mask = 모델 r_mask), 번들이 빈 RESCUE UAV 는 EXPLORE 로
     (rescue_fallback 1, role 학습 표본은 모델이 고른 RESCUE 그대로, 역할 전환 판정은 실제 실행 역할)
 """
 import copy
@@ -23,8 +23,7 @@ from tests.role.test_events_targeted import add_victim, fresh
 from tests.role.test_explore import connect, line, place, set_front, tick
 
 E, R, D = Mode.EXPLORE.value, Mode.RESCUE.value, Mode.RETURN.value
-CBBA = {"role": "cbba", "rescue": "cbba", "explore": "greedy"}
-LCG = {"role": "learn", "rescue": "cbba", "explore": "greedy"}
+CBBAU = {"role": "learn", "rescue": "cbba", "explore": "utility"}
 
 
 def check_capacity():
@@ -55,7 +54,7 @@ def check_conflict():
 
 
 def scene_reset(n_reset):
-    sim = fresh(1, components=CBBA, cbba={"n_reset": n_reset})
+    sim = fresh(1, components=CBBAU, cbba={"n_reset": n_reset})
     place(sim, [(15, 10)])
     set_front(sim, line(2, 2, 6))
     v1 = add_victim(sim, (15, 20), deadline=200)                      # d 10, 여유 큼
@@ -93,7 +92,8 @@ def _model(sim):
     mc = copy.deepcopy(MODEL_DEFAULTS)
     mc.update(copy.deepcopy(load_config()["model"]))
     cmc = mc["custom_model_config"]
-    cmc["components"], cmc["order_role"] = dict(sim.components), sim.order_role
+    cmc["components"] = dict(sim.components)
+    cmc["cbba"] = dict(sim.cbba_cfg)
     cmc["gnn"] = dict(cmc["gnn"], s_max=sim.s_max)
     torch.manual_seed(0)
     return RoleModel(prep.observation_space, env.action_space, 0, mc, "test")
@@ -110,7 +110,7 @@ def as_torch(x):
 
 def check_learn_cbba():
     from models.role.net import MASK_VALUE, stack_role_obs
-    sim = fresh(3, components=LCG)
+    sim = fresh(3, components=CBBAU)
     place(sim, [(15, 10), (15, 20), (15, 30)])                        # 한 그룹 (connect)
     connect(sim, [[0, 1, 2]])
     set_front(sim, line(2, 2, 30))
@@ -139,7 +139,7 @@ def check_learn_cbba():
     assert a1.mode is Mode.EXPLORE and sim.ev_stats["rescue_fallback"] == 1, (a1.mode, sim.ev_stats["rescue_fallback"])
     assert info["role_train"][1] == 1.0 and info["role_valid"][1] == 1.0               # role 표본 = 모델이 고른 RESCUE
     assert sim.rw["role_switch"][1] == 0.0 and info["role"][1] == E                    # 실행 역할 EXPLORE = 이전 역할 -> 전환 아님
-    print(f"[5] learn_cbba_greedy: |A_g| = 2 -> RESCUE masked for the 3rd UAV after 2 RESCUE picks (env role_mask = model "
+    print(f"[5] learn_cbba_utility: |A_g| = 2 -> RESCUE masked for the 3rd UAV after 2 RESCUE picks (env role_mask = model "
           f"logit {MASK_VALUE:.0e}); CBBA gives u1, u2 to UAV 0 (cap 2) -> UAV 1 empty bundle -> EXPLORE, rescue_fallback 1, "
           f"role sample kept (role_train 1), no switch penalty (executed EXPLORE)")
 

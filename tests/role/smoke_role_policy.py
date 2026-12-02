@@ -2,13 +2,14 @@
 
     python -m tests.role.smoke_role_policy
 
-1) 조합 5 개 + ablation (greedy_greedy_greedy, cbba_cbba_greedy, learn_greedy_greedy, learn_cbba_greedy, learn_learn_learn,
-   learn_learn_learn + order.role role_front — env_config.components / order, learn 구성요소는 무작위 초기화) x (rollout ->
-   네트워크별 SMDP GAE -> learn_on_batch 2 회): NaN 없음, 네트워크별 stats 키, learn 이 아닌 네트워크는 마스크 0 (learn 이 없는 조합은
-   업데이트 생략)
-2) 학습 재생: SampleBatch.ACTIONS 로 순차 디코딩을 재생한 logits = rollout logits (결정한 head / 에이전트에서) — 결정 순서 (role_front /
-   id) 가 관측과 행동만으로 재현된다
-   + 모델이 계산한 explore 1 단계 결정 (s1) · RESCUE 할당 = env 가 실제로 한 결정 (explore_valid_s1 / rescue 결정), 마스크 위반 0
+1) 9 조합 learn_<rescue>_<explore> (rescue learn | llf | cbba, explore learn | utility | minpos — env_config.components, learn
+   구성요소는 무작위 초기화) + 규칙 role 의 학습 조합 llf_learn · cbba_learn (explore 네트워크만) x (rollout -> 네트워크별 SMDP GAE ->
+   learn_on_batch 2 회): NaN 없음, 네트워크별 stats 키, learn 이 아닌 네트워크는 마스크 0 이고 파라미터 (actor · critic) 가 그대로,
+   learn 네트워크의 파라미터는 바뀜
+2) 학습 재생: SampleBatch.ACTIONS 로 순차 디코딩을 재생한 logits = rollout logits (결정한 head / 에이전트에서) — 순서 (id) 는 관측만으로,
+   rescue llf / cbba 의 할당 · fallback 은 행동 task 로 재현된다
+   + explore learn 조합: 모델이 계산한 explore 1 단계 참여 (s1, fallback 포함) = env 의 1 단계 (explore_valid_s1), rescue learn 조합:
+   모델의 RESCUE 할당 = env 의 RESCUE 결정, 마스크 위반 0
 3) 모델 파라미터가 N 과 무관 (N=4 / N=5 state_dict shape 동일), N=4 가중치를 N=5 모델에 실어 한 에피소드 실행
 4) 네트워크별 파라미터 수
 """
@@ -20,15 +21,16 @@ from ray.rllib.agents.ppo.ppo import DEFAULT_CONFIG
 from ray.rllib.models import ModelCatalog
 from ray.rllib.policy.sample_batch import SampleBatch
 
+from env.core.modes import Mode
 from env.role.gym_env import RoleEnv
 from training.catalog import register_all
 from training.role.ppo import RolePPOTorchPolicy
 from training.config_loader import load_config
+from eval_common.model_loader import PREFIXES, combo_name
 
 STEPS = 120
-COMBOS = [("greedy", "greedy", "greedy", "auto"), ("cbba", "cbba", "greedy", "auto"), ("learn", "greedy", "greedy", "auto"),
-          ("learn", "cbba", "greedy", "auto"), ("learn", "learn", "learn", "auto"),
-          ("learn", "learn", "learn", "role_front")]                                 # (role, rescue, explore, order.role)
+COMBOS = [("learn", r, e) for r in ("learn", "llf", "cbba") for e in ("learn", "utility", "minpos")] + \
+    [("llf", "llf", "learn"), ("cbba", "cbba", "learn")]                         # (role, rescue, explore) — 학습할 네트워크가 있는 조합
 KINDS = ("role", "rescue", "explore")                                             # 네트워크 (stats · 결정 수)
 HEAD_KEYS = [f"{s}_{k}" for k in KINDS
              for s in ("entropy", "n_decisions", "vf_explained_var", "vf_loss", "value_target_mean", "value_target_std",
@@ -37,7 +39,7 @@ ACT_ORDER = ("role", "task")
 
 
 def base_config(n_agents=None, mode=None):
-    """mode = (role, rescue, explore[, order.role]) — env_config.components / order 와 모델 custom_model_config 에 같이 넣는다."""
+    """mode = (role, rescue, explore) — env_config.components 와 모델 custom_model_config 에 같이 넣는다."""
     y = load_config()
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     for k, v in y.items():
@@ -49,12 +51,10 @@ def base_config(n_agents=None, mode=None):
     if n_agents:
         cfg["env_config"]["agents"] = [dict(cfg["env_config"]["agents"][0]) for _ in range(n_agents)]
     if mode:
-        comp = dict(zip(("role", "rescue", "explore"), mode[:3]))
-        order = mode[3] if len(mode) > 3 else "auto"
+        comp = dict(zip(("role", "rescue", "explore"), mode))
         cfg["env_config"]["components"] = comp
-        cfg["env_config"]["order"] = {"role": order}
         cmc = cfg["model"].setdefault("custom_model_config", {})
-        cmc["components"], cmc["order_role"] = comp, order
+        cmc["components"] = comp
     return cfg
 
 
@@ -79,14 +79,16 @@ def collect(env, prep, policy, seed=0):
         res_m = st["rescue"][0].cpu().numpy()
         nobs, r, done, info = env.step(act)
         mode = env.sim.head_mode
-        if mode["role"] == "learn" and mode["explore"] == "learn":   # 모델 = env 결정 경로가 같아야 하는 조합
-            mism["steps"] += 1
+        assert info["mask_violations"] == 0, (t, info["mask_violations"])
+        mism["steps"] += 1
+        if mode["explore"] == "learn":                               # 1 단계 참여 (fallback 포함) = env
             mism["s1"] += int(np.any(s1_m != (np.asarray(info["explore_valid_s1"]) > 0)))
             mism["s1_n"] += int(np.sum(info["explore_valid_s1"]))
-            env_res = (np.asarray(info["role_valid"]) > 0) & (np.asarray(info["role"]) == 1)   # env: 이번 step RESCUE 결정
+        if mode["rescue"] == "learn":                                # RESCUE 할당 (rescue 네트워크) = env 의 RESCUE 결정
+            ctx = env.sim.last_ctx
+            env_res = (np.asarray(info["role_valid"]) > 0) & np.array([m is Mode.RESCUE for m in ctx.chosen_mode])
             mism["res"] += int(np.any(res_m != env_res))
             mism["res_n"] += int(np.sum(env_res))
-            assert info["mask_violations"] == 0, (t, info["mask_violations"])
         rows["obs"].append(ob); rows["new_obs"].append(prep.transform(nobs))
         rows["actions"].append(np.concatenate([np.asarray(act[k], np.float32) for k in ACT_ORDER]))
         rows["rewards"].append(r); rows["dones"].append(done); rows["infos"].append(info)
@@ -135,29 +137,35 @@ def check_combos():
             for k in (f"advantages_{h}" if h != "role" else "advantages", f"{h}_train_mask"):
                 assert np.isfinite(batch[k]).all(), (mode, k)
         dec = {h: int(np.sum(batch[f"{h}_train_mask"])) for h in KINDS}
-        pm = dict(zip(KINDS, mode[:3]))
-        name = "_".join(mode[:3]) + ("" if mode[3] == "auto" else f" (order.role {mode[3]})")
+        pm = dict(zip(KINDS, mode))
+        before = {k: v.detach().clone() for k, v in policy.model.state_dict().items()}
+        name = combo_name(pm)
         for h in KINDS:
             if pm[h] != "learn":
                 assert dec[h] == 0 and np.sum(batch[f"{h}_value_mask"]) == 0, (mode, h)
         err = check_replay(policy, batch)
         st = env.sim.ev_stats
-        extra = f"  cbba calls {st['cbba_calls']} fallback {st['rescue_fallback']}" if pm["rescue"] == "cbba" else ""
-        if "learn" not in mode[:3]:                                    # 학습할 구성요소 없음 (학습 파라미터 없음)
-            print(f"[1] {name}: decisions {dec}  (no learn component — update skipped)  replay max|Δlogit| {err:.1e}{extra}")
-            continue
+        extra = (f"  cbba calls {st['cbba_calls']}" if pm["rescue"] == "cbba" else "") + \
+            (f"  fallback {st['rescue_fallback']} (explore {st['rescue_fallback_explore']} / return "
+             f"{st['rescue_fallback_return']})" if pm["rescue"] != "learn" and pm["role"] == "learn" else "") + \
+            (f"  rule_unassigned {st['rule_unassigned']} (explore {st['rule_unassigned_explore']} / return "
+             f"{st['rule_unassigned_return']})" if pm["role"] != "learn" else "")
         for _ in range(2):
             st = policy.learn_on_batch(batch)
+        after = policy.model.state_dict()
+        changed = {h: any(not torch.equal(before[k], after[k]) for k in before if k.startswith(PREFIXES[h]))
+                   for h in KINDS}
+        assert all(changed[h] == (pm[h] == "learn") for h in KINDS), (mode, changed)   # learn 네트워크만 갱신
         ls = st.get("learner_stats", st)
         missing = [k for k in HEAD_KEYS if k not in ls]
         assert not missing, missing
         bad = [k for k, v in ls.items() if np.size(v) == 1 and not np.isfinite(float(v))]
         assert not bad, (mode, bad)
         mm = collect.mismatch
-        if mm["steps"]:
-            assert mm["s1"] == 0 and mm["res"] == 0, f"모델 / env 결정 불일치 {mm}"
+        assert mm["s1"] == 0 and mm["res"] == 0, f"모델 / env 결정 불일치 {mm}"
         print(f"    model vs env decisions: steps {mm['steps']}, explore s1 {mm['s1_n']} / RESCUE {mm['res_n']} decisions, "
               f"mismatched steps s1 {mm['s1']} / rescue {mm['res']}")
+        print(f"    updated networks (actor + critic): {[h for h in KINDS if changed[h]]}")
         print(f"[1] {name}: decisions {dec}  total_loss {float(ls['total_loss']):.4f}{extra}  "
               f"ev role/rescue/explore " + "/".join(f"{float(ls[f'vf_explained_var_{k}']):+.2f}" for k in KINDS) + "  "
               f"replay max|Δlogit| {err:.1e}")

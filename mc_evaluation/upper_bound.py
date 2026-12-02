@@ -1,7 +1,7 @@
 """이론적 상한 / 실패 원인 분석 (학습 코드와 독립).
 
     python mc_evaluation/upper_bound.py --episodes 500
-    python mc_evaluation/upper_bound.py --episodes 200 --checkpoint marl_models/best_model/learn_greedy_greedy/model_v01
+    python mc_evaluation/upper_bound.py --episodes 200 --checkpoint marl_models/best_model/learn_llf_utility/model_v01
     python mc_evaluation/upper_bound.py --episodes 200 --checkpoint <ckpt> --n_agents 6   # 학습과 다른 UAV 수
 
 목적: 정책의 구조율(≈0.85)이 정책 문제인지, 원리적으로 못 구하는 조난자 때문인지 구분.
@@ -12,11 +12,11 @@
   UAV 는 depot 에서 t = 0 출발, tick 당 8방향 한 칸 (코너 컷팅 금지) -> 도착 시각 = ground truth 장애물 BFS 거리.
   d_j = depot -> 조난자 j BFS 거리,  feasible_j = d_j <= τ_j  (τ_j = env.core.targets.deadline: end_time, 없으면 golden_time)
   UB_loose  = Σ feasible_j / N_T — 위치 전부 앎, 용량 무제한, 조난자마다 UAV 하나씩 간다고 가정한 낙관적 상한
-  UB_greedy = 위치 전부 앎, UAV N 대 · 용량 c · depot 재보충 준수, 매 결정마다 "도착 시각 <= τ_j" 인 조난자 중
+  UB_edf    = 위치 전부 앎, UAV N 대 · 용량 c · depot 재보충 준수, 매 결정마다 "도착 시각 <= τ_j" 인 조난자 중
               마감이 가장 임박한 곳으로 이동 (용량 0 이면 depot 복귀, 이동시간 = BFS 거리, UAV 간 충돌 무시) 의 구조 비율.
-              greedy 휴리스틱이라 엄밀한 최적값은 아니다 (전지적 정보 + 단순 스케줄 기준선).
+              EDF (마감 최단 우선) 휴리스틱이라 엄밀한 최적값은 아니다 (전지적 정보 + 단순 스케줄 기준선).
 
-[실패 원인] --checkpoint 를 주면 같은 seed 로 evaluate 와 같은 방식 (세 헤드 greedy) 에피소드 실행,
+[실패 원인] --checkpoint 를 주면 같은 seed 로 evaluate 와 같은 방식 (모든 네트워크 argmax, mode greedy) 에피소드 실행,
   만료된 조난자를 (a) infeasible (d_j > τ_j) (b) feasible 인데 끝까지 미발견 (c) 발견했지만 아무도 할당 안 함
   (d) 할당됐지만 시간 안에 도착 못함 (중복 할당 여부 별도 카운트) 로 분류해 N_T 대비 비율로.
 
@@ -57,7 +57,7 @@ def episode_instance(sim, seed):
 
 
 def bounds(inst):
-    """UB_loose, UB_greedy 와 조난자별 (d_j, τ_j, feasible)."""
+    """UB_loose, UB_edf 와 조난자별 (d_j, τ_j, feasible)."""
     from env.core.pathfinding import bfs_field
     obst, depot, tg = inst["obstacles"], inst["depot"], inst["targets"]
     rows, cols = obst.shape
@@ -75,7 +75,7 @@ def bounds(inst):
     d = [dist("D", j) for j in range(n_t)]
     feasible = [d[j] <= limit(j) for j in range(n_t)]
 
-    # greedy 스케줄러
+    # EDF 스케줄러
     uavs = [{"pos": "D", "t": 0, "cap": inst["capacity"]} for _ in range(inst["n_agents"])]
     remaining, active, rescued = set(range(n_t)), list(range(len(uavs))), 0
     while active and remaining:
@@ -92,7 +92,7 @@ def bounds(inst):
         u["t"] += dist(u["pos"], j); u["pos"] = j; u["cap"] -= 1
         remaining.discard(j)
         rescued += 1
-    return {"ub_loose": sum(feasible) / max(1, n_t), "ub_greedy": rescued / max(1, n_t),
+    return {"ub_loose": sum(feasible) / max(1, n_t), "ub_edf": rescued / max(1, n_t),
             "d": d, "feasible": feasible}
 
 
@@ -103,7 +103,7 @@ def run_bounds(cfg, seeds):
     for s in seeds:
         inst = episode_instance(sim, s)
         b = bounds(inst)
-        eps.append({"seed": s, "n_targets": len(inst["targets"]), "ub_loose": b["ub_loose"], "ub_greedy": b["ub_greedy"],
+        eps.append({"seed": s, "n_targets": len(inst["targets"]), "ub_loose": b["ub_loose"], "ub_edf": b["ub_edf"],
                     "_inst": inst, "_b": b})
         for j, (pos, tau, golden) in enumerate(inst["targets"]):
             tgt_rows.append({"seed": s, "target": j, "r": pos[0], "c": pos[1], "deadline": tau, "golden_time": golden,
@@ -119,7 +119,7 @@ def _stat(v):
 def report_bounds(eps, tgt_rows):
     print(f"\n=== 상한 ({len(eps)} episodes) ===")
     print(f"  UB_loose  : {_stat([e['ub_loose'] for e in eps])}")
-    print(f"  UB_greedy : {_stat([e['ub_greedy'] for e in eps])}")
+    print(f"  UB_edf    : {_stat([e['ub_edf'] for e in eps])}")
     print("\n  N_T 별 infeasible 비율 (d_j > τ_j)")
     for n in sorted({e["n_targets"] for e in eps}):
         rows = [r for r in tgt_rows if sum(1 for e in eps if e["seed"] == r["seed"] and e["n_targets"] == n)]
@@ -141,7 +141,7 @@ def save_bounds(eps, tgt_rows, tag):
     _write(os.path.join(OUT_DIR, f"ub_episodes{tag}.csv"), [{k: v for k, v in e.items() if not k.startswith("_")} for e in eps])
     _write(os.path.join(OUT_DIR, f"ub_targets{tag}.csv"), tgt_rows)
     for key, title in (("ub_loose", "UB_loose (positions known, unlimited capacity)"),
-                       ("ub_greedy", "UB_greedy (positions known, N UAVs, capacity + refill)")):
+                       ("ub_edf", "UB_edf (positions known, N UAVs, capacity + refill)")):
         v = [e[key] for e in eps]
         fig, ax = plt.subplots(figsize=(5.5, 3.4))
         ax.hist(v, bins=np.linspace(0, 1, 26), color="#56B4E9", edgecolor="white")
@@ -194,7 +194,7 @@ def run_policy(ckpt, cfg, eps):
                 c["d_late_dup"] += int(max(owners[j].values()) > 1)
         n_t = max(1, len(sim.targets))
         out.append({"seed": e["seed"], "n_targets": len(sim.targets), "ub_loose": e["ub_loose"],
-                    "ub_greedy": e["ub_greedy"], "policy_rescue": c["rescued"] / n_t,
+                    "ub_edf": e["ub_edf"], "policy_rescue": c["rescued"] / n_t,
                     **{f"{key}_ratio": v / n_t for key, v in c.items() if key != "rescued"}, "episode_len": sim.time})
         print(f"\r  policy episodes {k + 1}/{len(eps)}", end="", flush=True)
     print()
@@ -205,7 +205,7 @@ def report_failures(rows, tag):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    keys = [("policy_rescue", "policy rescued"), ("ub_greedy", "UB_greedy"), ("ub_loose", "UB_loose"),
+    keys = [("policy_rescue", "policy rescued"), ("ub_edf", "UB_edf"), ("ub_loose", "UB_loose"),
             ("a_infeasible_ratio", "(a) infeasible (d_j > τ_j)"),
             ("b_undiscovered_ratio", "(b) feasible, never discovered"),
             ("c_unassigned_ratio", "(c) discovered, never assigned"),
@@ -223,9 +223,9 @@ def report_failures(rows, tag):
 
     m = {k: float(np.mean([r[k] for r in rows])) for k, _ in keys}
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10, 3.8), gridspec_kw={"width_ratios": [1, 1.4]})
-    ax1.bar(["policy", "UB_greedy", "UB_loose"], [m["policy_rescue"], m["ub_greedy"], m["ub_loose"]],
+    ax1.bar(["policy", "UB_edf", "UB_loose"], [m["policy_rescue"], m["ub_edf"], m["ub_loose"]],
             color=["#E69F00", "#56B4E9", "#009E73"])
-    for i, v in enumerate([m["policy_rescue"], m["ub_greedy"], m["ub_loose"]]):
+    for i, v in enumerate([m["policy_rescue"], m["ub_edf"], m["ub_loose"]]):
         ax1.text(i, v + 0.01, f"{v:.3f}", ha="center", fontsize=9)
     ax1.set_ylim(0, 1.08); ax1.set_ylabel("rescue ratio (/ N_T)"); ax1.set_title("Policy vs upper bounds", fontsize=10)
     parts = [("a_infeasible_ratio", "(a) infeasible", "#999999"), ("b_undiscovered_ratio", "(b) undiscovered", "#CC79A7"),

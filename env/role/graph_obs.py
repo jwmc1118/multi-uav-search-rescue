@@ -11,10 +11,10 @@ depot 은 노드가 아니다 (U 노드의 depot BFS 특징 · σ 의 depot 경�
     U (UAV)   x, y, c / c_max, 역할 one-hot (3), 목표 위치 (x_g, y_g) (goal_point, 없으면 현재 위치), depot 까지 BFS,
               그룹 연결도 ω^g = (|U_l| - 1) / (|U| - 1), linked ℓ (1 = 현재 그룹 / 0 = 메모리 노드),
               age a = min(1, (t - t_last) / T_age) (연결 노드 0),
-              확정 κ (UAV i 가 결정하는 그래프에서, 단계별 — 순서 방식과 무관):
+              확정 κ (UAV i 가 결정하는 그래프에서, 단계별 — 그룹 안 번호 순):
                 역할 단계 (role · rescue 그래프)  1 = 이번 이벤트에서 재결정하지 않음 (env 관측 team_kappa) 또는 i 보다 먼저 역할을
-                  정함 (rescue learn / greedy 는 생존자까지, rescue cbba 의 RESCUE 는 생존자 없이 — 목표 없음, EXPLORE 는 덩어리 없이)
-                탐색 1 단계 (explore 그래프)  1 = 이번 1 단계에 참여하지 않음 또는 i 보다 먼저 덩어리를 고름
+                  정함 (rescue learn 은 생존자까지, rescue llf / cbba 의 RESCUE 는 생존자 없이 — 목표 없음, EXPLORE 는 덩어리 없이)
+                탐색 1 단계 (explore 그래프)  1 = 이번 1 단계에 참여하지 않음 (구조 할당 fallback 은 참여) 또는 i 보다 먼저 덩어리를 고름
                 i 자신 · 메모리 노드는 0                                                                                 = 13
               U 노드 = 현재 그룹 (linked 1) + 기록이 있는 그룹 밖 UAV (linked 0, 메모리 노드), 상한 = 전체 UAV 수
     S (생존자, s_max)  x, y, 골든타임 경과 비율 min(t / τ, 1)                                                      = 3
@@ -23,7 +23,8 @@ depot 은 노드가 아니다 (U 노드의 depot BFS 특징 · σ 의 depot 경�
               같은 장 (i 의 BFS 장, 추정 담당 셀을 뺀 덩어리 셀). 동률이면 셀 인덱스가 작은 쪽. 도달 가능 셀이 없으면 셀 평균
               (fallback, info fpos_fallback). UAV 마다 자기 기준으로 계산하므로 같은 덩어리라도 UAV 마다 위치가 다르다
 그룹 context (노드 아님, 결정하는 UAV i 의 그룹 belief): c_i = [ρ_i, η_i, ν_i, t / T_max]                           = 4
-    ρ 미발견 비율 (N_T - |D_i|) / N_T, η 미탐색 비율 (|C_free| - |E_i|) / |C_free|, ν 발견 · 미구조 비율 |N_i^s| / N_T,
+    ρ 미발견 비율 (N_T - |D_i|) / N_T, η 미관측 비율 1 - (|K_i^free| + |K_i^obs|) / (N_r · N_c) (그룹 지식이 관측한 free · 장애물 셀
+    / 맵 전체 셀 수), ν 발견 · 미구조 비율 |N_i^s| / N_T,
     t / T_max 에피소드 경과 비율 (t = 결정 시점 step, T_max = max_episode_len, [0, 1] clip) — 같은 그룹이면 같은 값
     — 역할 / 할당 decoder 입력
 간선 (엣지 텐서 E[a, b] 는 a 행 · b 열, 상대 위치 = pos_b - pos_a — 받는 노드 기준 보내는 노드의 위치)
@@ -45,7 +46,7 @@ depot 은 노드가 아니다 (U 노드의 depot BFS 특징 · σ 의 depot 경�
 목표 지점 g_l: RESCUE = 목표 생존자, EXPLORE = 세그먼트 medoid (없으면 goal 셀), RETURN = depot, 없으면 현재 위치
 (순차 디코딩 중 이번 이벤트에 1 단계를 고른 UAV 는 고른 덩어리의 p^f = 그 UAV 에게 가장 가까운 셀, rescue cbba 에서 RESCUE 를
 고른 UAV 는 생존자가 아직 없으므로 "목표 없음" = 현재 위치 · 목표 생존자 -1).
-S 노드 순서 (UAV 마다): i 의 할당 가능 후보 (아직 아무도 맡지 않음 · 시간 안에 닿음, BFS 가까운 순) 먼저 -> 나머지 아는 생존자
+S 노드 순서 (UAV 마다): i 의 할당 가능 후보 (아직 아무도 맡지 않음 · 시간 안에 닿음, 여유 시간 τ - t - d 작은 순 -> BFS 거리 -> 번호) 먼저 -> 나머지 아는 생존자
 (그룹이 맡음 / i 는 못 닿음, BFS 순), 최대 s_max. 할당 행동 = S 인덱스 (0 .. s_max - 1) 또는 s_max + F 인덱스.
 """
 import math
@@ -67,7 +68,7 @@ U_FEATURES = ("x", "y", "cap", "role_explore", "role_rescue", "role_return", "go
               "omega_group", "linked", "age", "kappa")
 S_FEATURES = ("x", "y", "elapsed")
 F_FEATURES = ("x", "y", "size")
-CONTEXT_FEATURES = ("rho_undiscovered", "eta_unexplored", "nu_found_unrescued", "time_elapsed")
+CONTEXT_FEATURES = ("rho_undiscovered", "eta_unobserved", "nu_found_unrescued", "time_elapsed")
 EDGE_FEATURES = {"UU": ("dx", "dy", "dist_rc", "goal_overlap"), "US": ("bfs", "sigma", "is_target"),
                  "UF": ("bfs", "assigned"), "SS": ("dx", "dy", "bfs"), "FF": ("dx", "dy", "bfs"),
                  "SF": ("dx", "dy", "bfs")}

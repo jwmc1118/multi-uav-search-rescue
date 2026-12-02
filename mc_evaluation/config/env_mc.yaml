@@ -27,13 +27,13 @@ env_config:
                                 #   역할, 목표, depot 거리, ω^g, t_last). 매 step 현재 그룹 멤버는 지금 상태로, 그룹 밖 UAV 는 멤버들의
                                 #   기록 중 가장 최근 것을 공유 (중계). 그래프 U 노드 = 현재 그룹 + 그룹 밖 기록 (GNN 입력 전용 —
                                 #   마스크 · 결정 순서 · ω^g · 보상 · 이벤트에는 안 씀, 위치 추정 없음)
-    enabled: true               # false = 현재 그룹만 U 노드
-    T_age: 50                   # 메모리 노드 age = min(1, (t - t_last) / T_age)
+                                #   사용 여부 (memory.enabled) 는 여기 두지 않는다 — 모델 메타데이터 memory.enabled (main_mc 가 방법마다)
+    T_age: 400                  # 메모리 노드 age = min(1, (t - t_last) / T_age)
 
   # ---- UAV ----
   position_mode: depot          # 모든 UAV 가 depot 에서 출발
   depot: null                   # depot = 모든 UAV 출발 / 재보충 지점, 월드 좌표 (x, y). null = random 맵이면 매 에피소드 랜덤
-                                #   (학습은 null — main_gui.py 는 env_main.yaml 의 고정 depot 을 쓴다)
+                                #   (학습은 null — main_gui.py 는 env_gui.yaml 의 고정 depot 을 쓴다)
   capacity: 3                   # UAV 한 대의 구호품 수. depot 에서 재보충
   agents:                       # UAV 별 센서 범위와 통신 범위
     - {sensor_range: 5, comm_range: 10}

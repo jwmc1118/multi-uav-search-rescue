@@ -5,19 +5,18 @@
     BASELINES                                         # env.yaml eval.baselines 키 (조합 이름) -> (표시 이름, 색, 선 스타일) — [eval] 로그 · 그림 공용
 
 진행률 곡선 (10 % 구간 평균) 키: role_explore / role_rescue / role_return (UAV 역할 비율), found (누적 발견율 / N_T),
-rescued (누적 구조율 / N_T), omega (UAV 평균 그룹 연결도 ω^g). seed 설정은 mc_evaluation/run_mc.py 와 같다
+rescued (누적 구조율 / N_T), omega (UAV 평균 그룹 연결도 ω^g). seed 설정은 main_mc (eval_common/episode.py run_episode_detailed) 와 같다
 (sim.random_state = RandomState(seed), sim.reset()).
 """
 import numpy as np
 
+from eval_common.paper_style import COMBO_STYLE
+
 N_BINS = 10
 CURVE_KEYS = ("role_explore", "role_rescue", "role_return", "found", "rescued", "omega")
 EVAL_LATEST = "eval_latest.json"
-BASELINES = {"greedy_greedy_greedy": ("greedy_greedy_greedy", "#7F7F7F", "--"),   # 그리디 규칙 (색 = eval_common/paper_style.py COMBO_STYLE)
-             "cbba_cbba_greedy": ("cbba_cbba_greedy", "#D55E00", "--"),           # CBBA 역할 · 구조 + 그리디 탐색
-             "learn_greedy_greedy": ("learn_greedy_greedy", "#E69F00", "-."),     # 학습 role + 그리디 rescue / explore
-             "learn_cbba_greedy": ("learn_cbba_greedy", "#009E73", "-."),         # 학습 role + CBBA rescue + 그리디 explore
-             "learn_learn_learn": ("learn_learn_learn", "#0072B2", ":")}          # 세 네트워크 모두 학습
+# 9 조합 (색 = eval_common/paper_style.py COMBO_STYLE, 선 = 탐색 learn 이면 -., 아니면 --)
+BASELINES = {name: (name, color, "-." if name.endswith("_learn") else "--") for name, (color, _) in COMBO_STYLE.items()}
 
 
 def progress_bins(values, n_bins=N_BINS):

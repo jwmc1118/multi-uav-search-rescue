@@ -26,6 +26,10 @@ from scipy.optimize import linear_sum_assignment
 
 from env.core.modes import Mode
 from env.role.clusters import frontier_clusters, geodesic_matrix, partition, medoid
+from env.role.stage_timer import timed
+
+FIELD_STORE_MAPS = 16           # step 간 BFS 장 캐시에 남기는 지도 수 (그룹마다 지도 하나, 최근 사용 순)
+GRAPH_KEY = "graph"             # 지도별 표 안의 격자 그래프 항목 (나머지 키 = 출발 셀 flat index)
 
 EXPLORE_DEFAULTS = {
     "n_sub_max": 5,             # 2 단계 구간 슬롯 최대 수 (구간 수 상한, 기본 = UAV 수)
@@ -33,7 +37,7 @@ EXPLORE_DEFAULTS = {
     "match_dilate": 1,          # A-2 대응: 이전 덩어리 셀을 이만큼 (Chebyshev) 넓혀 겹침 판정 (frontier 1 칸 후퇴 흡수)
     "track_margin": 2,          # 소속 덩어리가 사라졌을 때 직전 구간에서 r_s + track_margin 안의 새 덩어리로 이어 붙임
     "kmedoids_iters": 10,       # k-medoids 반복 상한
-    "order_dist_alpha": 1.0,    # 1 단계 차례 점수 (N_m / (n_m + 1)) / (d_jm + 1)^α 의 α (policies/decision_order.py explore_front)
+    "order_dist_alpha": 1.0,    # explore utility 1 단계 점수 (N_m / (n_m + 1)) / (d_im + 1)^α 의 α (policies/role_rules.py rule_explore)
 }
 
 
@@ -421,13 +425,17 @@ class ExploreMixin:
             self._seg_cache[key] = segs
         return self._seg_cache[key]
 
-    # ---------------------------------------------------------------- 그룹 지도 BFS (scipy csgraph, step 내 캐시)
+    # ---------------------------------------------------------------- 그룹 지도 BFS (scipy csgraph, 지도 내용별 캐시)
 
     def _grid_graph(self, g):
         """그룹 g 공유 지도 (리드 UAV 지식의 알려진 장애물만 막음, 미탐색 통과 — bfs_field 와 같은 규칙) 의 8-연결 그래프.
-        대각선은 양옆 두 칸이 모두 막혔을 때만 금지 (코너 컷팅 규칙 동일)."""
+        대각선은 양옆 두 칸이 모두 막혔을 때만 금지 (코너 컷팅 규칙 동일). 같은 지도 (_field_store 키) 면 step 을 넘어 재사용."""
         if g in self._graph_cache:
             return self._graph_cache[g]
+        table = self._field_store(g)
+        if GRAPH_KEY in table:
+            self._graph_cache[g] = table[GRAPH_KEY]
+            return table[GRAPH_KEY]
         from scipy.sparse import csr_matrix
         R, C = self.rows, self.cols
         bl = self.knowledge.known_obstacle[self.groups[g][0]]
@@ -445,18 +453,46 @@ class ExploreMixin:
             cols += [b, a]
         rows, cols = np.concatenate(rows), np.concatenate(cols)
         G = csr_matrix((np.ones(len(rows)), (rows, cols)), shape=(R * C, R * C))
-        self._graph_cache[g] = G
+        self._graph_cache[g] = table[GRAPH_KEY] = G
         return G
 
+    @timed("dist")
     def bfs_from(self, g, cells, min_only=False):
         """그룹 g 지도에서 cells 각각 (또는 min_only: 가장 가까운 것) 으로부터의 BFS 거리. 도달 불가 = inf.
-        반환 (len(cells), rows, cols) / min_only (rows, cols)."""
+        반환 (len(cells), rows, cols) / min_only (rows, cols). cells 각각의 장은 출발 셀별로 step 을 넘어 캐시한다
+        (_field_store — 키 = 그룹 지도 내용, 지도가 바뀌면 다른 키라 다시 계산. dijkstra 의 출발점별 결과는 서로 독립이라
+        여러 출발점을 한 번에 계산한 것과 같다)."""
         from scipy.sparse.csgraph import dijkstra
         src = [r * self.cols + c for r, c in cells]
         if not src:
             return None
-        d = dijkstra(self._grid_graph(g), indices=src, unweighted=True, min_only=min_only)
-        return d.reshape((self.rows, self.cols) if min_only else (len(src), self.rows, self.cols))
+        if min_only:
+            return dijkstra(self._grid_graph(g), indices=src, unweighted=True, min_only=True).reshape(self.rows, self.cols)
+        store = self._field_store(g)
+        miss = [k for k in dict.fromkeys(src) if k not in store]
+        if miss:
+            d = dijkstra(self._grid_graph(g), indices=miss, unweighted=True)
+            for k, row in zip(miss, d):
+                store[k] = row.reshape(self.rows, self.cols)
+        return np.stack([store[k] for k in src])
+
+    def _field_store(self, g):
+        """그룹 g 지도 (리드 UAV 의 알려진 장애물 — _grid_graph 와 같은 지도) 의 출발 셀별 BFS 장 {flat 셀: (rows, cols)}
+        (+ GRAPH_KEY: 그 지도의 격자 그래프).
+        키 = 지도 shape + 내용 바이트 (step 내 계산 1 회) 라 지도가 바뀌면 자동으로 새 표. 최근에 쓴 지도 FIELD_STORE_MAPS 개만 남긴다."""
+        key = ("map", g)
+        if key not in self._graph_cache:
+            bl = self.knowledge.known_obstacle[self.groups[g][0]]
+            self._graph_cache[key] = (bl.shape, bl.tobytes())
+        mk = self._graph_cache[key]
+        st = self.__dict__.setdefault("_fields_by_map", {})
+        table = st.pop(mk, None)
+        if table is None:
+            table = {}
+            while len(st) >= FIELD_STORE_MAPS:
+                st.pop(next(iter(st)))
+        st[mk] = table                                         # 최근 사용 순 (dict 끝 = 가장 최근)
+        return table
 
     # ================================================================ 2 단계: 유지 UAV 매칭 / 현재 플래그
 
@@ -527,6 +563,7 @@ class ExploreMixin:
                         continue
                     arr = np.asarray(sorted(bb.cell_set()))
                     d = float(np.min(fa[arr[:, 0], arr[:, 1]]))
+                    self._count_clip(d)
                     out[a_, b_] = min(1.0, d / self.d_max) if np.isfinite(d) else 1.0
             self._match_cache[key] = out
         return self._match_cache[key]

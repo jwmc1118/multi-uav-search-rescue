@@ -2,12 +2,12 @@
 
     python -m tests.eval.test_parallel_equiv [--checkpoint <모델 폴더 · checkpoint_XXXXXX 폴더 또는 파일>] [--workers 4]
 
-[1] main_mc 경로 (mc_evaluation.compare.run_parallel, 모델 없는 조합 greedy_greedy_greedy · cbba_cbba_greedy (+ 모델),
-    (정책 × seed) 작업), seed 0-9: workers = 1 과 workers = W 의 per_episode / timeseries 행이 완전히 같다 (추론 · 결정 시간
-    infer_ms_per_decision · decision_ms 제외), 행 순서 = 정책 · seed 순
+[1] main_mc 경로 (mc_evaluation.compare.run_parallel, marl_models/best_model 에서 로드되는 모델 — 구조 할당 learn / llf / cbba
+    조합을 하나씩 (있으면), (정책 × seed) 작업), seed 0-9: workers = 1 과 workers = W 의 per_episode / timeseries 행이 완전히 같다
+    (결정 시간 열 — infer_ms_per_uav · decision_ms · t_<단계>_ms 제외), 행 순서 = 정책 · seed 순
 [2] 경량 정책 (LightPolicy) = ray CheckpointPolicy: seed 0-1 greedy 에서 지표 · 시계열 · 초기 상태 지문이 같다 (--skip-ray 로 생략)
---checkpoint 를 안 주면 marl_models/best_model 에서 지금 코드로 로드되는 가장 최근 모델을 찾고, 없으면 모델 부분 ([1] 의 모델 정책,
-[2]) 은 건너뛴다 (κ 추가 전 모델은 로드되지 않음).
+--checkpoint 를 안 주면 [2] 는 marl_models/best_model 에서 지금 코드로 로드되는 가장 최근 모델. 로드되는 모델이 없으면 건너뛴다
+(κ 추가 전 모델은 로드되지 않음).
 """
 import argparse
 import glob
@@ -15,11 +15,13 @@ import os
 
 os.environ["CUDA_VISIBLE_DEVICES"] = ""
 
-SKIP = ("infer_ms_per_decision", "decision_ms")
+def _timing(k):
+    """결정 시간 열 (벽시계 — 실행마다 다름)."""
+    return k in ("infer_ms_per_uav", "decision_ms") or (k.startswith("t_") and k.endswith("_ms"))
 
 
 def _strip(rows):
-    return [{k: v for k, v in r.items() if k not in SKIP} for r in rows]
+    return [{k: v for k, v in r.items() if not _timing(k)} for r in rows]
 
 
 def _same(a, b):
@@ -38,16 +40,17 @@ def _same(a, b):
     return True
 
 
-def _loadable_model():
-    """marl_models/best_model 에서 지금 코드로 로드되는 가장 최근 model_vXX (없으면 None)."""
-    from eval_common.model_loader import load_model
+def _loadable_models():
+    """marl_models/best_model 에서 지금 코드로 로드되는 model_vXX (메타데이터에 memory.enabled 가 있는 것, 최근 순)."""
+    from eval_common.model_loader import load_model, require_memory
+    out = []
     for p in sorted(glob.glob("marl_models/best_model/*/model_v*"), key=os.path.getmtime, reverse=True):
         try:
-            load_model(p)
-            return os.path.abspath(p)
+            require_memory(load_model(p))
+            out.append(os.path.abspath(p))
         except Exception:
             continue
-    return None
+    return out
 
 
 def main():
@@ -56,14 +59,24 @@ def main():
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--skip-ray", action="store_true")
     args = ap.parse_args()
-    ckpt = os.path.abspath(args.checkpoint) if args.checkpoint else _loadable_model()
+    found = _loadable_models()
+    ckpt = os.path.abspath(args.checkpoint) if args.checkpoint else (found[0] if found else None)
+    from eval_common.model_loader import inspect_model
     from mc_evaluation import compare as rc
 
     seeds = list(range(10))
-    items = [{"name": c} for c in ("greedy_greedy_greedy", "cbba_cbba_greedy")]
-    if ckpt:
-        from eval_common.model_loader import inspect_model
-        items.append({"name": inspect_model(ckpt).combo, "models": [ckpt]})
+    by_rescue = {}                                                    # 구조 할당 learn / llf / cbba 하나씩 (explore learn 우선)
+    for p in found:
+        spec = inspect_model(p)
+        cur = by_rescue.get(spec.modes["rescue"])
+        if cur is None or (spec.modes["explore"] == "learn" and inspect_model(cur).modes["explore"] != "learn"):
+            by_rescue[spec.modes["rescue"]] = p
+    if not by_rescue:
+        print("[1] skipped (no loadable model)")
+        print("[2] skipped (no loadable model)")
+        print("test_parallel_equiv: all ok")
+        return
+    items = [{"name": inspect_model(p).combo, "models": [p]} for p in by_rescue.values()]
     _, pols, warn = rc.resolve_methods(items)
     assert not warn, warn
     labels = [p["label"] for p in pols]
@@ -72,8 +85,7 @@ def main():
     assert _same(_strip(a[0]), _strip(b[0])) and a[2] == b[2], "per_episode 가 workers 수에 따라 다름"
     assert _same(a[1], b[1]), "timeseries 가 workers 수에 따라 다름"
     assert [(r["policy"], r["seed"]) for r in a[0]] == [(p, s) for p in labels for s in seeds]
-    print(f"[1] main_mc path: workers 1 == {args.workers} ({', '.join(labels)}; {len(a[0])} episodes, {len(a[1])} timeseries rows)"
-          + ("" if ckpt else " — no loadable model in best_model, model policy skipped"))
+    print(f"[1] main_mc path: workers 1 == {args.workers} ({', '.join(labels)}; {len(a[0])} episodes, {len(a[1])} timeseries rows)")
 
     base = rc.eval_env_config()
 

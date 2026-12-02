@@ -27,7 +27,7 @@ def rollout_traces(steps=40, seed=1):
         m.net.debug_trace = trace
         with torch.no_grad():
             m({"obs": obs_t(prep, obs)}, [], None)
-        out.append((trace, env.sim._obs_cache, m.net.knn_k, env.sim.s_max))
+        out.append((trace, obs, m.net.knn_k, env.sim.s_max))
         obs, _, done, _ = env.step({k: [int(x) for x in m.last_out["actions"][k][0]] for k in ("role", "task")})
         if done:
             break
@@ -39,7 +39,7 @@ def check_features(traces):
     from models.role.net import knn_adj
     assert U_FEATURES == ("x", "y", "cap", "role_explore", "role_rescue", "role_return", "goal_x", "goal_y", "depot_bfs",
                           "omega_group", "linked", "age", "kappa") and FU == 13
-    assert CONTEXT_FEATURES == ("rho_undiscovered", "eta_unexplored", "nu_found_unrescued", "time_elapsed") and FC == 4
+    assert CONTEXT_FEATURES == ("rho_undiscovered", "eta_unobserved", "nu_found_unrescued", "time_elapsed") and FC == 4
     assert EDGE_FEATURES["SF"] == ("dx", "dy", "bfs")
     n_sf = 0
     for trace, ob, k, _ in traces:
@@ -78,7 +78,8 @@ def check_memory():
     at(10, [[0, 2], [1]], [(10, 5), (25, 30), (10, 11)])                  # 0 · 1 끊김 (2 는 0 쪽)
     ob = sim.rl_observation()["agents"]
     assert ob[0]["mem_valid"][1] == 1 and ob[1]["mem_valid"][0] == 1 and ob[0]["mem_valid"][2] == 0
-    assert abs(ob[0]["mem_age"][1] - 5 / 50) < 1e-6 and abs(ob[1]["mem_age"][0] - 5 / 50) < 1e-6
+    T = float(sim.memory_cfg["T_age"])                                    # 메모리 노드 age 분모 (env memory.T_age)
+    assert abs(ob[0]["mem_age"][1] - 5 / T) < 1e-6 and abs(ob[1]["mem_age"][0] - 5 / T) < 1e-6
     at(20, [[0], [1, 2]], [(10, 5), (25, 31), (24, 30)])                  # 2 가 1 쪽으로: 1 의 지금 기록 (t 20) 을 가짐
     assert sim.memory[2][1]["t"] == 20 and sim.memory[0][1]["t"] == 5
     age_before = sim.rl_observation()["agents"][0]["mem_age"][1]
@@ -86,7 +87,7 @@ def check_memory():
     rec = sim.memory[0][1]
     assert rec["t"] == 20 and rec["pos"] == (25, 31), rec
     age_after = sim.rl_observation()["agents"][0]["mem_age"][1]
-    assert abs(age_before - 15 / 50) < 1e-6 and abs(age_after - 10 / 50) < 1e-6
+    assert abs(age_before - 15 / T) < 1e-6 and abs(age_after - 10 / T) < 1e-6
     # 마스크 · ω^g 는 메모리 노드와 무관
     masks = lambda: ([sim.role_mask(i).tolist() for i in range(3)], [sim.rescue_mask(i).tolist() for i in range(3)],
                      [sim.explore_mask(i).tolist() for i in range(3)], sim.group_connectivity())
@@ -95,7 +96,7 @@ def check_memory():
     off = masks()
     assert on == off and sim.rl_observation()["agents"][0]["mem_valid"].sum() == 0
     sim.memory_cfg["enabled"] = True
-    print(f"[2] memory: 0 · 1 split -> linked 0 for each other, age (t - t_last) / 50 = 0.1; record of 1 relayed to 0 via 2 "
+    print(f"[2] memory: 0 · 1 split -> linked 0 for each other, age (t - t_last) / T_age {T:g} = {5 / T:.4f}; record of 1 relayed to 0 via 2 "
           f"(t_last 5 -> 20, age {age_before:.2f} -> {age_after:.2f}); role / rescue / explore masks and ω^g identical with "
           f"memory off")
 

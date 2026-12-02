@@ -38,14 +38,15 @@ def write_csv(path, rows, fields=None):
     return path
 
 
-def write_table(path_no_ext, header, rows):
-    """같은 표를 CSV (path.csv) 와 Markdown (path.md) 으로. rows = [[셀 문자열]]. 반환 [csv, md]."""
+def write_table(path_no_ext, header, rows, notes=()):
+    """같은 표를 CSV (path.csv) 와 Markdown (path.md) 으로. rows = [[셀 문자열]], notes = 표 아래 각주 (Markdown 만). 반환 [csv, md]."""
     with open(path_no_ext + ".csv", "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(header)
         w.writerows(rows)
     lines = ["| " + " | ".join(header) + " |", "|" + "|".join("---" for _ in header) + "|"]
     lines += ["| " + " | ".join(str(c) for c in r) + " |" for r in rows]
+    lines += [""] + [f"{n}" for n in notes] if notes else []
     with open(path_no_ext + ".md", "w") as f:
         f.write("\n".join(lines) + "\n")
     return [path_no_ext + ".csv", path_no_ext + ".md"]
@@ -69,22 +70,37 @@ def write_json(path, obj):
     return path
 
 
-def latex_table(path, header, rows, col_align=None, caption=None, label=None):
+def latex_table(path, header, rows, col_align=None, caption=None, label=None, notes=()):
     """booktabs 표 하나를 path 에 쓴다 (latex_block)."""
     with open(path, "w") as f:
-        f.write(latex_block(header, rows, col_align, caption, label))
+        f.write(latex_block(header, rows, col_align, caption, label, notes))
     return path
 
 
-def latex_block(header, rows, col_align=None, caption=None, label=None):
-    """booktabs 표 (table 환경) 문자열. header = [열 이름], rows = [[셀 문자열]] (굵게는 호출부가 \\textbf{...})."""
+def latex_escape(text):
+    """LaTeX 특수 문자 (& % # _) 이스케이프 + 유니코드 기호 (— − → ± ≥) 를 LaTeX 로 — 수식 ($...$) 이 든 문자열은 그대로."""
+    t = str(text)
+    if "$" in t:
+        return t
+    for a, b in (("&", r"\&"), ("%", r"\%"), ("#", r"\#"), ("_", r"\_"), ("—", "--"), ("−", "$-$"), ("→", r"$\rightarrow$"),
+                 ("±", r"$\pm$"), ("≥", r"$\geq$")):
+        t = t.replace(a, b)
+    return t
+
+
+def latex_block(header, rows, col_align=None, caption=None, label=None, notes=()):
+    """booktabs 표 (table 환경) 문자열. header = [열 이름], rows = [[셀 문자열]] (굵게는 호출부가 \\textbf{...}), notes = 표 아래
+    각주 (footnotesize)."""
     col_align = col_align or ("l" + "r" * (len(header) - 1))
-    lines = ["\\begin{table}[t]", "\\centering"]
+    env = "table*" if len(header) > 8 else "table"            # 열이 많으면 2 단 폭 (IEEE table*)
+    lines = [f"\\begin{{{env}}}[t]", "\\centering"]
     if caption:
         lines.append(f"\\caption{{{caption}}}")
     if label:
         lines.append(f"\\label{{{label}}}")
     lines += [f"\\begin{{tabular}}{{{col_align}}}", "\\toprule", " & ".join(header) + " \\\\", "\\midrule"]
     lines += [" & ".join(r) + " \\\\" for r in rows]
-    lines += ["\\bottomrule", "\\end{tabular}", "\\end{table}"]
+    lines += ["\\bottomrule", "\\end{tabular}"]
+    lines += ["\\par\\vspace{2pt}{\\footnotesize " + n + "}" for n in notes]
+    lines += [f"\\end{{{env}}}"]
     return "\n".join(lines) + "\n"

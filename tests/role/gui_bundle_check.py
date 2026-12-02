@@ -1,4 +1,4 @@
-"""GUI CBBA 번들 경로 점검 (헤드리스) — cbba_cbba_greedy 에피소드 하나를 끝까지, 매 step 메인 맵을 그려 확인.
+"""GUI CBBA 번들 경로 점검 (헤드리스) — learn_cbba_utility 를 모델 없이 (역할 = 대체 규칙) 한 에피소드 끝까지, 매 step 메인 맵을 그려 확인.
 
     python -m tests.role.gui_bundle_check [seed]        # results/gui_check/cbba_bundle.png
 
@@ -31,7 +31,7 @@ def main(seed=0):
     cfg = load_config(GUI_FILES)["env_config"]
     sim = RoleSimulation(cfg)
     gm = GridMap(sim, cell_size=14)
-    gm.set_free("cbba_cbba_greedy")
+    gm.set_free("learn_cbba_utility")
     assert gm.show_links, "rescue cbba 조합은 번들 경로가 켜진 상태로 시작"
     sim.keep_map = False                                              # seed 로 맵 · 생존자 새로 (GUI 는 기본으로 맵 유지)
     sim.random_state = np.random.RandomState(seed)
@@ -59,7 +59,7 @@ def main(seed=0):
             break
     assert n_multi > 0, "번들 길이 2 이상인 step 없음"
     path = os.path.abspath(os.path.join(OUT, "cbba_bundle.png"))
-    print(f"[1] cbba_cbba_greedy -> bundle paths on at start")
+    print(f"[1] learn_cbba_utility (no model) -> bundle paths on at start")
     print(f"[2] t={sim.time}: segments == bundle length for {n_check} RESCUE UAV-steps ({n_multi} with bundle length >= 2)")
     print(f"[3] longest bundle {best[0]} (t={best[1]}, R{best[2]}, {['T%d' % j for j in best[3]]}) -> {path}")
     pygame.quit()

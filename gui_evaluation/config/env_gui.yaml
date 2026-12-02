@@ -42,8 +42,8 @@ env_config:
                                 #   역할, 목표, depot 거리, ω^g, t_last). 매 step 현재 그룹 멤버는 지금 상태로, 그룹 밖 UAV 는 멤버들의
                                 #   기록 중 가장 최근 것을 공유 (중계). 그래프 U 노드 = 현재 그룹 + 그룹 밖 기록 (GNN 입력 전용 —
                                 #   마스크 · 결정 순서 · ω^g · 보상 · 이벤트에는 안 씀, 위치 추정 없음)
-    enabled: true               # false = 현재 그룹만 U 노드
-    T_age: 50                   # 메모리 노드 age = min(1, (t - t_last) / T_age)
+                                #   사용 여부 (memory.enabled) 는 여기 두지 않는다 — Model 창 Memory 선택 (모델을 고르면 그 모델의 메타데이터 값으로)
+    T_age: 400                  # 메모리 노드 age = min(1, (t - t_last) / T_age)
 
   # ---- UAV ----
   position_mode: depot          # 모든 UAV 가 depot 에서 출발
@@ -65,10 +65,11 @@ env_config:
 main:
   # 시작 조합 (main_gui.py CLI 가 우선) — Model 창의 Source -> 구성요소 모드 / Run 과 같은 선택
   source: saved                 # saved (marl_models/best_model) | training (marl_models/ 아래 run)
-  combo: greedy_greedy_greedy   # saved: 모델 없는 조합 (greedy_greedy_greedy | cbba_cbba_greedy) 또는 best_model 아래 폴더
-                                #   <role>_<rescue>_<explore>[_rf|_id] (예: learn_cbba_greedy)
+  combo: learn_learn_learn      # saved: 조합 learn_<rescue>_<explore>[_nomem] / <llf|cbba>_<explore>[_nomem] (best_model 아래 폴더,
+                                #   예: learn_cbba_minpos, cbba_learn) — 저장된 모델이 없으면 모델 없이 (role learn 이면 역할 = 대체 규칙
+                                #   rule_role, 구조 · 탐색 = 그 조합의 규칙 / 할당). learn 이 없는 조합 (cbba_utility 등) 은 항상 모델 없이
   model: null                   # saved 모델 버전 (예: model_v03). null = 그 폴더의 최신 버전
-  run: null                     # training: run 폴더 이름 (예: learn_cbba_greedy_20261111_220048)
+  run: null                     # training: run 폴더 이름 (예: learn_cbba_utility_20261111_220048)
   checkpoint: null              # training: best | checkpoint_000420. null = best (없으면 최신)
   model_mode: greedy            # 모델 행동 선택: greedy (argmax) | sample (학습 때와 같은 확률 정책). 이동은 항상 BFS
   figures_dir: results/gui_evaluation   # 임무 할당 분석 그래프 (Assign Plots 버튼 / G 키) 저장 폴더 (레포 기준 상대 경로)

@@ -2,32 +2,11 @@
 
     run_episode_detailed(sim, policy, seed)   seed 로 맵 / 조난자 / 골든타임 / 시작 위치를 고정 생성하고 정책 샘플링도 같은
                                      seed 로 고정 (정책끼리 같은 상황에서 비교). 에피소드 끝 지표 · 시계열 · 초기 상태 지문.
-    RulePolicy                       모델 없는 조합 (greedy_greedy_greedy · cbba_cbba_greedy) 을 CheckpointPolicy 와 같은
-                                     인터페이스 (step / seed / set_mode) 로 — cbba 구성요소는 sim.components 에 따라 env 가 CBBA
     parse_seeds('0-99' / '0,3,7')    seed 목록
 """
 import numpy as np
 
 from env.core.modes import Mode
-
-class RulePolicy:
-    """모델 없는 조합을 CheckpointPolicy 와 같은 인터페이스로 (step / seed / set_mode) — 비교 평가용. greedy 구성요소는 그리디
-    규칙 (RuleDecider), cbba 구성요소는 sim 의 CBBA (sim.set_components 로 정한 모드)."""
-
-    def __init__(self):
-        from policies.role_rules import RuleDecider
-        self.decider = RuleDecider()
-        self.name = "greedy"
-
-    def step(self, sim):
-        return sim.step(self.decider)
-
-    def seed(self, seed):
-        pass
-
-    def set_mode(self, *a, **k):
-        pass
-
 
 def parse_seeds(text):
     """'0-99' / '0,3,7' / '0-4,10' -> [int]."""
@@ -76,7 +55,8 @@ def slot_snapshot(sim):
         held = sim.held_by_others(i, exclude=getattr(sim, "slot_exclude", ()))   # env 와 같은 기준 (재결정 UAV 의 목표는 풀림)
         ok = [ti for ti, t in enumerate(sim.targets)
               if t.discovered and sim.knowledge.known_free[i][t.pos] and ti not in held and sim._assignable(i, ti)]
-        ok.sort(key=lambda ti: (sim._dist(i, sim.targets[ti].pos), deadline(sim.targets[ti]), ti))
+        ok.sort(key=lambda ti: (deadline(sim.targets[ti]) - sim.time - sim._dist(i, sim.targets[ti].pos),
+                                sim._dist(i, sim.targets[ti].pos), ti))          # env _build_victim_slots 와 같은 키
         assert len(ok) == sim.n_assignable[i] and ok[:sim.s_max] == list(sim.victim_slots[i]), "slot_snapshot != env victim_slots"
         kept, cut = ok[:sim.s_max], ok[sim.s_max:]
         slack = {ti: deadline(sim.targets[ti]) - sim.time - sim._dist(i, sim.targets[ti].pos) for ti in ok}
@@ -141,8 +121,8 @@ class ConflictTracker:
       헛걸음      UAV i 의 추격 (같은 생존자 k 를 RESCUE 목표로 둔 연속 step, 그 step 에 실제로 향한 목표 = sim.last_ctx.chosen_target)
                   이 끝났을 때 (목표 변경 · 역할 변경 · 에피소드 끝) k 가 다른 UAV 에게 구조되어 있으면 1 회,
                   낭비 step = 그 추격 동안 실제로 움직인 step 수 (k 가 구조된 뒤 모르고 계속 간 step 포함)
-      보상 기준   학습 보상 할당 충돌 항 (task_conflict) 과 같은 판정 _check_dup 의 횟수 (rw_stats dup_in + dup_out, 규칙 정책도 같은
-                  _decide 경로라 똑같이 판정됨)"""
+      보상 기준   학습 보상 할당 충돌 항 (task_conflict) 과 같은 판정 _check_dup 의 횟수 (rw_stats dup_in + dup_out, 구조 할당이
+                  llf / cbba 여도 같은 _decide 경로라 똑같이 판정됨)"""
 
     def __init__(self, sim):
         self.chase = [None] * sim.n_agents                       # UAV 별 (생존자, 움직인 step 수)
@@ -196,33 +176,45 @@ class ConflictTracker:
 
 def upper_bounds(sim):
     """reset 직후 sim 의 이론적 상한 (mc_evaluation/upper_bound.py bounds — 같은 계산): ub_loose (depot 에서 골든타임 안에
-    도달 가능한 조난자 비율), ub_greedy (전지적 EDF 스케줄 구조 비율)."""
+    도달 가능한 조난자 비율), ub_edf (전지적 EDF 스케줄 구조 비율)."""
     from env.core.targets import deadline as _deadline
     from mc_evaluation.upper_bound import bounds
     inst = {"obstacles": np.array(sim.obstacles, bool), "depot": tuple(sim.depot),
             "targets": [(tuple(t.pos), int(_deadline(t)), int(t.golden_time)) for t in sim.targets],
             "capacity": int(sim.cfg["capacity"]), "n_agents": sim.n_agents, "t_max": int(sim.cfg["max_episode_len"])}
     b = bounds(inst)
-    return {"ub_loose": b["ub_loose"], "ub_greedy": b["ub_greedy"]}
+    return {"ub_loose": b["ub_loose"], "ub_edf": b["ub_edf"]}
 
 
 def _assigned_now(sim):
     return {a.assigned_target for a in sim.agents if a.mode is Mode.RESCUE and a.assigned_target is not None}
 
 
-def run_episode_detailed(sim, policy, seed, timeseries=True, decision_log=None):
+def event_shape(sim):
+    """재결정 이벤트 (step 시작 전) 의 크기 — 결정 UAV 수, 그 UAV 들의 통신 그룹 중 가장 큰 크기, 그 그룹들이 아는 미구조 · 미만료
+    생존자 수, 그 그룹들의 덩어리 슬롯 수 합 (캐시를 채우지 않는 읽기 — 결정 시간에 영향 없음)."""
+    dec = [i for i in range(sim.n_agents) if sim.kind[i] is not None]
+    gs = sorted({sim.comp[i] for i in dec})
+    known = set()
+    for g in gs:
+        for j in sim.groups[g]:
+            known |= sim._known_victims(j)
+    return {"n_deciding": len(dec), "group_size": max((len(sim.groups[g]) for g in gs), default=0), "n_known": len(known),
+            "n_blobs": sum(len(sim.group_clusters[g]) for g in gs)}
+
+
+def run_episode_detailed(sim, policy, seed, timeseries=True, decision_log=None, event_log=None):
     """한 에피소드 (sim.random_state = RandomState(seed), sim.reset(), policy.seed(seed)). 반환 (지표 dict, 시계열 [dict] (step 마다), 초기 상태 지문).
     추가 지표: rescue_time_mean (구조 완료 시각 평균), discover_to_rescue_mean (구조된 조난자의 발견 -> 구조 step 평균),
     undiscovered (끝날 때 한 번도 발견되지 않은 조난자 수), golden_slack_mean ((마감 - 구조 시각) / 골든타임 평균, 구조된 조난자),
-    rescued_per_uav, decisions (결정 수 = role + rescue + explore 1 단계), infer_ms_per_decision (모델: 결정이 있던 step 의
-    추론 시간 합 / 결정 수, CPU 벽시계).
+    rescued_per_uav, decisions (결정 수 = role + rescue + explore 1 단계).
     슬롯 잘림 (slot_snapshot, 결정 시점 UAV 기준): S = 역할 결정, K = explore 1 단계 결정에서 센다.
       role_decisions, trunc_decisions_S, dropped_S, dropped_reachable_S, dropped_urgent_S, best_dropped_S,
       s1_decisions, trunc_decisions_K, dropped_K, dropped_K_cells + 결정당 평균 (*_per_dec) · 잘림 결정 비율 (trunc_frac_*).
       s_nodes_overflow = env ev_stats survivor_truncated (그룹이 아는 미구조 생존자 전체 > s_max 인 역할 결정 수 — 맡겨짐 /
       도달 불가 생존자까지 포함한 S 노드 넘침, 할당 후보 잘림이 아님), blob_overflow_group_steps (덩어리 > k_max 인 그룹 · step 수).
     decision_log (list) 를 주면 결정마다 slot_snapshot 행을 덧붙인다 (시간대 / 조난자 수별 분석용).
-    진단: ub_loose / ub_greedy (upper_bounds), rescue_over_ub = rescue_rate / ub_loose,
+    진단: ub_loose / ub_edf (upper_bounds), rescue_over_ub = rescue_rate / ub_loose,
       group_size_mean (step 마다 통신 그룹 평균 크기 = N / 그룹 수, 에피소드 평균), n_groups_mean, isolated_frac (혼자인 UAV 비율),
       만료 원인 (N_T 대비): expire_undiscovered_rate (미발견 상태로 만료), expire_unassigned_rate (발견했지만 아무도 맡지 않음),
       expire_assigned_rate (RESCUE UAV 가 맡고 있던 중 만료 — 만료 step 직전 배정 기준, env 가 만료 때 배정을 해제하므로),
@@ -230,16 +222,25 @@ def run_episode_detailed(sim, policy, seed, timeseries=True, decision_log=None):
     할당 충돌 (ConflictTracker): conflict_concurrent (_same_group / _cross_group), wasted_trips, wasted_steps, conflict_reward,
       rescue_decisions (새 구조 목표 결정 수) + 각 결정당 비율 *_per_dec.
     CBBA (rescue cbba 조합, 아니면 nan / 0): cbba_rounds (합의 1 회당 번들이 바뀐 라운드 수 평균), cbba_cap_hits (라운드 상한 도달
-      수), rescue_fallback (learn_cbba_greedy: 번들이 빈 RESCUE -> EXPLORE / RETURN 수).
-      cbba_rounds_max (에피소드 안 합의 1 회의 라운드 수 최댓값).
+      수), cbba_rounds_max (에피소드 안 합의 1 회의 라운드 수 최댓값).
+    rescue_fallback (role learn + rescue llf / cbba, 아니면 0): 구조 할당을 못 받은 RESCUE UAV 수 = rescue_fallback_explore
+      (EXPLORE 로) + rescue_fallback_return (탐색 불가라 RETURN 으로).
+    rule_unassigned (규칙 role llf / cbba, 아니면 0): 구조 할당에 참여했지만 배정받지 못한 UAV 수 = rule_unassigned_explore +
+      rule_unassigned_return.
     expired (만료 수), discover_time_mean (발견된 생존자의 첫 발견 step 평균, 에피소드 시작 = 0).
-    decision_ms / decision_events: 재결정 이벤트 step (결정 대상 UAV 가 있는 step) 마다 정책이 결정을 처리한 벽시계 시간 평균 (ms) —
-      모델의 act (관측 생성 + 네트워크 forward + 결정 순서 계산) + env 의 _decide (그리디 규칙 · CBBA 합의 · 모델 행동 적용 · 구간
-      배정). 모델 없는 조합은 _decide 만. 이벤트가 아닌 step 은 세지 않는다. CPU, 프로세스당 torch 스레드 1 (eval_common/parallel.py).
+    결정 시간 (env/role/stage_timer.py, 재결정 이벤트 step 마다 — 이벤트가 아닌 step 은 세지 않는다, CPU · 프로세스당 torch
+      스레드 1): 이벤트 1 회 = 그 결정을 준비한 직전 step 끝 (t = 0 은 reset) 의 준비 (belief 병합 · BFS 장 · 덩어리 · 구간
+      rebalance · 재결정 원인) + 모델 act (관측 · forward) + env _decide (역할 · 구조 할당 · 탐색 1 · 2 단계). 시뮬레이션 (구조 ·
+      만료 처리) · 보상 재료 (할당 충돌 · 목표 전환) · 통계는 뺀다. t_<단계>_ms (STAGES: belief, dist, frontier, obs_gnn, infer,
+      assign, explore) = 이벤트당 평균 ms, decision_ms = 단계 합의 이벤트당 평균, decision_events = 이벤트 수,
+      infer_ms_per_uav = t_infer 합 / 결정 UAV 수 합 (모델이 있는 정책만, 아니면 nan).
+    dist_clip_frac: 관측 거리 특징 (d / d_max — U–S · U–F · S–S · S–F · F–F · depot, 도달 가능한 거리만) 중 1 을 넘어 1 로 잘린
+      비율 (env/role/simulation.py _count_clip, 계산할 때 1 회씩 — 관측을 만들지 않는 모델 없는 조합은 nan).
+    event_log (list) 를 주면 이벤트마다 {event, t_<단계>_ms, decision_ms, wall_ms (창 시간 - skip, 단계 합 점검용), event_shape}.
     시계열: step, cum_rescue_rate, cum_discover_rate, explored, role_explore / role_rescue / role_return (UAV 비율),
       conflict_concurrent (그 step 의 동시 추격 수)."""
-    import time
     from env.core.targets import deadline
+    from env.role.stage_timer import STAGES, add
     sim.random_state = np.random.RandomState(seed)
     sim.reset()
     policy.seed(seed)
@@ -251,65 +252,50 @@ def run_episode_detailed(sim, policy, seed, timeseries=True, decision_log=None):
     ub = upper_bounds(sim)
     exp_cause = {"undiscovered": 0, "unassigned": 0, "assigned": 0}
     grp = {"size": 0.0, "n": 0.0, "iso": 0.0, "steps": 0}
-    infer_s = 0.0
-    dec_s, dec_events = 0.0, 0                                     # 재결정 이벤트 step 의 결정 처리 시간 (decision_ms)
-    decide_s = [0.0]
-    sim_decide = sim._decide
-
-    def timed_decide(*a, **k):                                     # env 결정 (그리디 규칙 · CBBA · 모델 행동 적용) 시간만 잰다
-        t0 = time.perf_counter()
-        try:
-            return sim_decide(*a, **k)
-        finally:
-            decide_s[0] += time.perf_counter() - t0
-    sim._decide = timed_decide                                     # 이 sim 인스턴스에만 (끝나면 제거 — 동작은 같음)
+    st_sum = dict.fromkeys(STAGES, 0.0)                            # 이벤트 단계 시간 합 (초)
+    dec_events = dec_uavs = 0
     tracker = ConflictTracker(sim)
     done, info, ts = False, {}, []
-    try:
-        while not done:
-            snap = slot_snapshot(sim)
-            tracker.before(sim)
-            held_before = _assigned_now(sim)
-            event = any(k is not None for k in sim.kind)           # 이번 step 재결정 이벤트 (결정 대상 UAV 있음)
-            decide_s[0] = 0.0
-            if hasattr(policy, "act"):                               # 학습 모델: 추론 시간 측정
-                t0 = time.perf_counter()
-                actions = policy.act(sim)
-                dt = time.perf_counter() - t0
-                done, info = sim.step_explicit(actions)
-            else:
-                dt = None
-                done, info = policy.step(sim)
-            if event:
-                dec_s += (dt or 0.0) + decide_s[0]
-                dec_events += 1
-            n_conc = tracker.after(sim)
-            n_dec = int(sum(info["role_valid"]) + sum(info["rescue_valid"]) + sum(info["explore_valid"]))
-            if dt is not None and n_dec > 0:
-                infer_s += dt
-                decisions += n_dec
-            elif dt is None:
-                decisions += n_dec
-            conflict += int(info["rescue_conflict_cross"])
-            esc += int(info["redecide"])
-            _slot_accumulate(acc, snap, info, sim, decision_log, seed, pname)
-            for ti, t in enumerate(sim.targets):
-                if t.expired_at == sim.time:
-                    exp_cause["undiscovered" if not t.discovered else ("assigned" if ti in held_before else "unassigned")] += 1
-            sizes = [len(g) for g in sim.groups]
-            grp["size"] += sim.n_agents / max(1, len(sizes))
-            grp["n"] += len(sizes)
-            grp["iso"] += sum(1 for z in sizes if z == 1) / max(1, sim.n_agents)
-            grp["steps"] += 1
-            blob_trunc += sum(1 for bl in getattr(sim, "blobs", []) if len(bl) > sim.k_max)
-            if timeseries:
-                roles = np.bincount(np.asarray(info["role"], int), minlength=3) / max(1, len(info["role"]))
-                ts.append({"step": int(info["time"]), "cum_rescue_rate": info["rescued_total"] / n_t,
-                           "cum_discover_rate": info["discovered_total"] / n_t, "explored": float(info["explored"]),
-                           "role_explore": float(roles[0]), "role_rescue": float(roles[1]), "role_return": float(roles[2]),
-                           "conflict_concurrent": n_conc})
-    finally:
-        del sim._decide                                            # 인스턴스 래퍼 제거 (클래스 메서드로 되돌림)
+    while not done:
+        event = any(k is not None for k in sim.kind)               # 이번 step 재결정 이벤트 (결정 대상 UAV 있음)
+        shape = event_shape(sim) if event else None
+        pre = sim.tm_pre                                           # 이 결정을 준비한 직전 step 끝 (reset) 의 단계 시간
+        snap = slot_snapshot(sim)
+        tracker.before(sim)
+        held_before = _assigned_now(sim)
+        done, info = policy.step(sim)
+        if event:
+            tt = add(pre, sim.tm_dec)                              # 준비 + 이번 step 결정 (act + _decide)
+            for k in STAGES:
+                st_sum[k] += tt[k]
+            dec_uavs += shape["n_deciding"]
+            if event_log is not None:
+                event_log.append({"event": dec_events, "step": int(info["time"]) - 1,
+                                  **{f"t_{k}_ms": 1000.0 * tt[k] for k in STAGES},
+                                  "decision_ms": 1000.0 * sum(tt[k] for k in STAGES),
+                                  "wall_ms": 1000.0 * (tt["_window"] - tt["_skip"]), **shape})
+            dec_events += 1
+        n_conc = tracker.after(sim)
+        n_dec = int(sum(info["role_valid"]) + sum(info["rescue_valid"]) + sum(info["explore_valid"]))
+        decisions += n_dec
+        conflict += int(info["rescue_conflict_cross"])
+        esc += int(info["redecide"])
+        _slot_accumulate(acc, snap, info, sim, decision_log, seed, pname)
+        for ti, t in enumerate(sim.targets):
+            if t.expired_at == sim.time:
+                exp_cause["undiscovered" if not t.discovered else ("assigned" if ti in held_before else "unassigned")] += 1
+        sizes = [len(g) for g in sim.groups]
+        grp["size"] += sim.n_agents / max(1, len(sizes))
+        grp["n"] += len(sizes)
+        grp["iso"] += sum(1 for z in sizes if z == 1) / max(1, sim.n_agents)
+        grp["steps"] += 1
+        blob_trunc += sum(1 for bl in getattr(sim, "blobs", []) if len(bl) > sim.k_max)
+        if timeseries:
+            roles = np.bincount(np.asarray(info["role"], int), minlength=3) / max(1, len(info["role"]))
+            ts.append({"step": int(info["time"]), "cum_rescue_rate": info["rescued_total"] / n_t,
+                       "cum_discover_rate": info["discovered_total"] / n_t, "explored": float(info["explored"]),
+                       "role_explore": float(roles[0]), "role_rescue": float(roles[1]), "role_return": float(roles[2]),
+                       "conflict_concurrent": n_conc})
     rescued = [t for t in sim.targets if t.rescued_at is not None]
     m = {"rescue_rate": info["rescued_total"] / n_t, "expire_rate": info["expired_total"] / n_t,
          "discover_rate": info["discovered_total"] / n_t, "explored": info["explored"],
@@ -321,7 +307,7 @@ def run_episode_detailed(sim, policy, seed, timeseries=True, decision_log=None):
          "golden_slack_mean": float(np.mean([(deadline(t) - t.rescued_at) / max(1, t.golden_time) for t in rescued]))
          if rescued else float("nan"),
          "rescued_per_uav": info["rescued_total"] / max(1, sim.n_agents), "decisions": decisions,
-         "infer_ms_per_decision": 1000.0 * infer_s / decisions if (hasattr(policy, "act") and decisions) else float("nan"),
+         "infer_ms_per_uav": 1000.0 * st_sum["infer"] / dec_uavs if (hasattr(policy, "act") and dec_uavs) else float("nan"),
          "s_nodes_overflow": int(sim.ev_stats["survivor_truncated"]), "blob_overflow_group_steps": int(blob_trunc),
          **_slot_metrics(acc), **ub,
          "rescue_over_ub": (info["rescued_total"] / n_t) / ub["ub_loose"] if ub["ub_loose"] > 0 else float("nan"),
@@ -332,9 +318,16 @@ def run_episode_detailed(sim, policy, seed, timeseries=True, decision_log=None):
          "unresolved_end_rate": sum(1 for t in sim.targets if t.active) / n_t, **tracker.metrics(sim),
          "cbba_rounds": float(np.mean(sim.ev_stats["cbba_rounds"])) if sim.ev_stats["cbba_rounds"] else float("nan"),
          "cbba_cap_hits": int(sim.ev_stats["cbba_cap_hits"]), "rescue_fallback": int(sim.ev_stats["rescue_fallback"]),
+         "rescue_fallback_explore": int(sim.ev_stats["rescue_fallback_explore"]),
+         "rescue_fallback_return": int(sim.ev_stats["rescue_fallback_return"]),
+         "rule_unassigned": int(sim.ev_stats["rule_unassigned"]),
+         "rule_unassigned_explore": int(sim.ev_stats["rule_unassigned_explore"]),
+         "rule_unassigned_return": int(sim.ev_stats["rule_unassigned_return"]),
          "cbba_rounds_max": int(max(sim.ev_stats["cbba_rounds"])) if sim.ev_stats["cbba_rounds"] else float("nan"),
          "expired": int(info["expired_total"]),
          "discover_time_mean": float(np.mean([t.discovered_at for t in sim.targets if t.discovered]))
          if any(t.discovered for t in sim.targets) else float("nan"),
-         "decision_ms": 1000.0 * dec_s / dec_events if dec_events else float("nan"), "decision_events": dec_events}
+         **{f"t_{k}_ms": 1000.0 * st_sum[k] / dec_events if dec_events else float("nan") for k in STAGES},
+         "decision_ms": 1000.0 * sum(st_sum.values()) / dec_events if dec_events else float("nan"), "decision_events": dec_events,
+         "dist_clip_frac": sim.dclip[0] / sim.dclip[1] if sim.dclip[1] else float("nan")}
     return m, ts, sig

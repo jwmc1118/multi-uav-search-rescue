@@ -1,4 +1,5 @@
-"""CBBA (Consensus-Based Bundle Algorithm) 구조 할당 — cbba_cbba_greedy · learn_cbba_greedy 가 같은 함수를 쓴다 (참여 집합만 다름).
+"""CBBA (Consensus-Based Bundle Algorithm) 구조 할당 — rescue cbba 조합 (policies/rescue_assign.py cbba_assign · env 의 번들 해제 /
+그룹 합쳐짐 합의) 이 같은 함수를 쓴다 (참여 집합 · 고정 앞부분만 다름).
 
 참고: Choi, Brunet, How (IEEE T-RO 2009) CBBA, Ponda et al. (ACC 2010) 시간 창 점수, Buckman et al. (CBBA-PR) 부분 재계획.
 

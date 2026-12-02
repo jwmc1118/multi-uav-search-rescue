@@ -20,7 +20,8 @@ def roles(m):
 
 
 def setup(**over):
-    sim = fresh(2, **over)
+    # 역할 마스크 표 자체 (rescue learn — rescue llf / cbba 의 추가 조건 |A_g| > n^res_<i 는 tests/role/test_rescue_assign.py)
+    sim = fresh(2, components={"role": "learn", "rescue": "learn", "explore": "learn"}, **over)
     place(sim, [(14, 3), (25, 30)])
     set_front(sim, line(15, 5, 34))
     add_victim(sim, (5, 5))

@@ -6,11 +6,11 @@
 
 - **세 네트워크** role / rescue / explore — 각자 이종 그래프 GNN (노드 U · S · F, attention 집계) · decoder · critic (V^role / V^res /
   V^exp) 을 가지며 파라미터를 공유하지 않는다 (`models/role/net.py`, 그래프 사양 `env/role/graph_obs.py`).
-- **구성요소 모드** role / rescue `greedy` (그리디 규칙) | `cbba` (CBBA 번들) | `learn` (학습, 저장 모델의 가중치에서 시작 가능),
-  explore `greedy` | `learn`. 조합 규칙: role greedy → rescue · explore greedy, role cbba → rescue cbba · explore greedy,
-  rescue cbba → role cbba | learn (`eval_common/model_loader.py check_modes`).
-- **비교 조합** greedy_greedy_greedy · cbba_cbba_greedy (모델 없음), learn_greedy_greedy · learn_cbba_greedy (role 만 학습),
-  learn_learn_learn (세 네트워크), ablation learn_learn_learn_rf (역할 순서만 role_front — 탐색 1 단계는 제안 방법과 같은 id).
+- **구성요소 모드** role `learn` (역할 네트워크, 그룹 안 UAV 번호 오름차순으로 결정) | `llf` | `cbba` (규칙 role — 할당기가 역할까지:
+  재결정 UAV 중 용량 0 은 RETURN, 나머지는 전부 구조 할당에 참여해 배정받으면 RESCUE, 못 받으면 EXPLORE (탐색할 곳이 없으면 RETURN),
+  rescue = role), rescue `learn` (구조 네트워크) | `llf` (LLF 매칭) | `cbba` (CBBA 번들), explore `learn` (탐색 네트워크) | `utility`
+  (점수 규칙) | `minpos` (MinPos). 조합 = role learn 은 `learn_<rescue>_<explore>` 9 가지, 규칙 role 은 `<role>_<explore>` 6 가지
+  (`cbba_utility`, `llf_minpos`, `cbba_learn` …, `eval_common/model_loader.py check_modes`). learn 은 저장 모델의 가중치에서 시작할 수 있다.
 - **학습 구간** 결정 단위 SMDP GAE. rescue / explore 는 같은 네트워크의 다음 결정 또는 그 역할을 벗어나는 순간까지 (`training/role/ppo.py`).
 - 모든 명령은 **레포 루트에서** 실행한다. 참고 논문 `paper/` 는 저작권 때문에 git 에 올리지 않는다.
 
@@ -22,20 +22,20 @@ pip / setuptools / wheel 을 먼저 낮추고, torch 는 CPU / CUDA 빌드를 �
 ## 폴더 구조
 
 ```
-main_gui.py           GUI (pygame) — Model 창에서 구성요소 모드 (모델 없는 조합) / 저장 모델 / 학습 중 체크포인트 선택 (설정 gui_evaluation/config/*_gui.yaml)
-main_mc.py            Monte Carlo 비교 평가 — 여러 정책 (모델 없는 조합 · 모델 경로) 같은 seed 비교 + 쌍별 짝 비교 -> results/mc_evaluation/
+main_gui.py           GUI (pygame) — Model 창에서 Memory · 구성요소 모드 -> 저장 모델 / 학습 중 체크포인트 선택 (설정 gui_evaluation/config/*_gui.yaml)
+main_mc.py            Monte Carlo 비교 평가 — 여러 정책 (모델 경로) 같은 seed 비교 + 쌍별 짝 비교 -> results/mc_evaluation/
 env/core/             공통 세계: 맵 생성 · 조난자 · 센싱 · n-hop 지도 병합 · belief · BFS · critic 관측
 env/role/             RoleSimulation (역할 마스크 · 재결정 이벤트 · 결정 순서 · 보상 · 관측), explore (덩어리 · 구간),
                       clusters (DBSCAN · k-medoids), graph_obs (그래프 사양), gym_env (RoleEnv)
-policies/             그리디 규칙 (role_rules.py: RuleDecider, 여유 시간 최소 구조, 덩어리 점수 차례) · cbba (CBBA 구조 할당) ·
-                      decision_order (조합별 결정 순서 resolve_order, 학습 모델과 공용)
+policies/             role_rules.py (탐색 utility 점수 · MinPos · 2 단계 Hungarian · 대체 규칙 RuleDecider) · rescue_assign.py (구조
+                      할당 LLF 매칭 · 관측 기반 CBBA, 학습 모델과 공용) · cbba (CBBA 합의) · decision_order (번호 순 id_front · 2 단계 seg_front)
 models/role/          gnn (HeteroGNN), net (RoleNet: role / rescue / explore 네트워크 + critic), rllib_model
 models/common/        critic (CTDE rich critic) · encoders · value_norm
 training/             train.py (엔트리포인트), config/ (env / role / task.yaml), role/ (PPO loss · GAE · action dist),
                       callbacks (지표) · fixed_seed_eval (학습 중 고정 seed 평가) · reward_plot (학습 그래프) · behavior
 eval_common/          model_loader (모델 경로 -> 구성요소 · 가중치) · light_policy (ray 없이 추론) · checkpoint_policy ·
                       parallel (seed 병렬) · episode (지표) · stats · paper_style · io
-mc_evaluation/        main_mc 설정 · 비교 · 표 · 그림 · 스윕, run_mc (그리디 기준선), upper_bound, slot_analysis
+mc_evaluation/        main_mc 설정 · 비교 · 표 · 그림 · 스윕, upper_bound, slot_analysis (모델 하나의 슬롯 잘림)
 gui/, gui_evaluation/ pygame 화면 · 스타일 / GUI 설정 · 임무 할당 분석 그래프
 tests/                점검 스크립트 (python -m tests.role.<name>)
 maps/                 맵 JSON
@@ -48,76 +48,154 @@ results/              평가 · 분석 출력 (git 제외)
 학습할 구성요소는 `training/config/env.yaml` 의 `components` (명령줄 `--role / --rescue / --explore` · `--<이름>_path` 가 우선):
 
 ```yaml
-components:                    # 예: learn_cbba_greedy = role 학습, 구조 할당 CBBA, 탐색 그리디
-  role:    {mode: learn,  path: null}                                               # learn + path = 그 모델의 role 가중치에서 시작
-  rescue:  {mode: cbba,   path: null}                                               # greedy | cbba | learn
-  explore: {mode: greedy, path: null}                                               # greedy | learn
+components:                    # 예: learn_cbba_minpos = role 학습, 구조 할당 CBBA, 탐색 MinPos
+  role:    {mode: learn,  path: null}                                               # learn | llf | cbba (learn + path = 그 모델의 role 가중치에서 시작)
+  rescue:  {mode: cbba,   path: null}                                               # learn | llf | cbba (role 이 llf / cbba 면 쓰지 않음 — rescue = role)
+  explore: {mode: minpos, path: null}                                               # learn | utility | minpos
 ```
 
 ```bash
 python -m training.train                                   # env.yaml + role.yaml + task.yaml 대로
-python -m training.train --role learn --rescue greedy --explore greedy            # learn_greedy_greedy (role 만 학습)
-python -m training.train --role learn --rescue cbba --explore greedy              # learn_cbba_greedy (role 만 학습)
-python -m training.train --role learn --rescue learn --explore learn              # learn_learn_learn
-python -m training.train --role learn --role_path marl_models/best_model/learn_greedy_greedy/model_v01 --rescue learn --explore learn
+python -m training.train --rescue llf --explore utility                         # learn_llf_utility (role 만 학습)
+python -m training.train --rescue cbba --explore minpos                          # learn_cbba_minpos (role 만 학습)
+python -m training.train --rescue learn --explore learn                          # learn_learn_learn
+python -m training.train --role_path marl_models/best_model/learn_llf_utility/model_v01 --rescue learn --explore learn
 python -m training.train --smoke --local --run_root /tmp/scratch       # 1 iteration 점검 (run 폴더를 다른 곳에)
 python -m training.train --resume marl_models/<run>/checkpoints/checkpoint_000300   # 이어서 학습
 ```
 
-- ablation (역할 순서만 role_front, 나머지는 learn_learn_learn 과 같음 — 탐색 1 단계 id): role.yaml `order.role: role_front` 로
-  learn_learn_learn 학습 → 이름 learn_learn_learn_rf.
 - `learn` + `path` 는 path 모델의 그 네트워크 가중치만 (접두어 strict) 로드해 시작한다. path 가 없는 경로이거나, 그 모델에서 그 구성요소가
-  learn 이 아니거나, 구조가 다르거나, 조합 규칙에 안 맞거나, learn 이 하나도 없거나, order.role 이 조합에 허용되지 않으면 시작할 때 바로 멈춘다.
-- greedy / cbba 구성요소는 env 안의 결정적 계산 (학습 없음). learn_cbba_greedy 에서 번들이 빈 RESCUE UAV 는 그 step EXPLORE 로 바뀌고
-  (`rescue_fallback`), role 표본은 모델이 고른 RESCUE 그대로, 역할 전환 패널티 (w_sw) 는 실제 실행 역할 기준.
+  learn 이 아니거나, 구조가 다르거나, 모드 값이 아니면 시작할 때 바로 멈춘다.
+- llf / cbba 구조 · utility / minpos 탐색은 env 안의 결정적 계산 (학습 없음). 구조 할당을 못 받은 RESCUE UAV 는 그 step EXPLORE
+  (탐색 불가면 RETURN) 로 바뀌고 (`rescue_fallback` · `_explore` · `_return`), role 표본은 모델이 고른 RESCUE 그대로, 역할 전환 패널티
+  (w_sw) 는 실제 실행 역할 기준.
+- 규칙 role (env.yaml `components.role.mode: llf | cbba`, explore learn): `llf_learn` / `cbba_learn` 은 explore 네트워크만 학습한다
+  (role · rescue 네트워크 · critic 은 호출 · 갱신 없음, 보상 = explore 보상, critic = V^exp). explore 결정 구간은 learn 조합과 같은
+  정의 — 다음 explore 결정 또는 UAV 가 EXPLORE 를 벗어나는 step (구조 할당으로 RESCUE, RETURN) 에서 끊고 그 상태 V^exp 로 bootstrap.
+  배정받지 못해 EXPLORE / RETURN 이 된 수는 `rule_unassigned` (`_explore` / `_return`). learn 구성요소가 없는 조합 (`cbba_utility` 등)
+  은 "학습할 네트워크가 없다" 로 멈춘다. 명령줄 `--rescue` 를 role 과 다르게 주면 멈춘다.
 - 네트워크별 lr · PPO clip 은 task.yaml `rescue` / `explore` (role 은 env.yaml `lr` · `clip_param`), `lr_schedule` 은 배율로 모든 네트워크에 적용.
 - `--resume`: run_meta.json 이 있는 run 의 체크포인트면 그 run 폴더에 이어 쓰고 그 run 의 구성요소 설정을 쓴다 (폴더 이름과 무관).
+  run 의 `train_seed` (없으면 null) 가 env.yaml `seed` 와 다르면 멈춘다.
+- 학습 seed: env.yaml `seed` (기본 0, 명령줄 옵션 없음 — yaml 에서 바꾼다, null = 고정 안 함) 하나로 driver 의 random · numpy · torch,
+  RLlib `config.seed` (워커 w = seed + w), env 난수 (워커 · env 번호로 파생 — `training/seeding.py`) 를 정한다. 고정 seed 평가
+  (`eval.n_seeds`) 는 seed 와 무관하게 0 .. n - 1. run_meta.json · best 모델 meta.json 에 `train_seed` 와 `provenance` (git commit ·
+  dirty, hostname, python · torch · ray · numpy 버전) 를 남기고 학습 시작 로그에 출력한다. 같은 seed 라도 멀티프로세스 수집 순서 ·
+  GPU 연산 때문에 값이 조금 다를 수 있다.
 - best 기준: `eval.every` iteration 마다 고정 seed (`eval.n_seeds`) greedy 평가의 구조율 최대 (같으면 짧은 에피소드). 학습 중에는 학습 모델만
   평가하고, 기준선 구조율은 `eval.baselines` 에 숫자로 넣어 로그 · 그림에만 쓴다.
 
 ## 모델 폴더 이름
 
-이름 = `<role 모드>_<rescue 모드>_<explore 모드>` (예: `learn_greedy_greedy`, `learn_cbba_greedy`, `learn_learn_learn`, learn 에 path 가
-있어도 learn) + role 순서가 조합의 자동 순서와 다르면 꼬리 `_rf` (role_front) / `_id` (예: `learn_learn_learn_rf`).
+이름 = `learn_<rescue 모드>_<explore 모드>` (예: `learn_llf_minpos`, `learn_cbba_utility`, `learn_learn_learn`, learn 에 path 가
+있어도 learn), 규칙 role 이면 `<role 모드>_<explore 모드>` (예: `cbba_learn` — `cbba_cbba_learn` 처럼 세 마디로 쓰면 조합이 아님)
++ env.yaml `memory.enabled: false` 로 학습하면 꼬리 `_nomem` (예: `learn_learn_learn_nomem`). learn 구성요소가 없는 조합
+(`llf_utility` · `llf_minpos` · `cbba_utility` · `cbba_minpos`) 은 모델 없이 실행하며 `_nomem` 꼬리가 없다 (memory 는 env 기본값 —
+메모리 노드는 GNN 입력이라 행동과 무관, 보상 할당 충돌 판정 `conflict_reward` 에만 영향).
+run_meta.json / best 모델 meta.json 에 `memory.enabled` 를 저장한다. 모델을 실행할 때 메모리 노드 사용 여부는 이 메타데이터 값 하나로
+정한다 — GUI · main_mc · CheckpointPolicy / LightPolicy 가 env 에 자동으로 쓰고, 평가 · GUI yaml 에는 `memory.enabled` 가 없다
+(학습용 env.yaml 에만). 메타데이터에 memory 가 없는 모델은 실행할 수 없다 (`MissingMemory`, GUI 목록 "(cannot load)"). 이어서 학습은
+env.yaml 과 다르면 멈춘다.
 
 ```
-marl_models/<이름>_<YYYYMMDD_HHMMSS>[_smoke]/   학습 run: run_meta.json (combo, 구성요소별 {mode, path}, order), checkpoints/checkpoint_*,
+marl_models/<이름>_s<seed>_<YYYYMMDD_HHMMSS>[_smoke]/   학습 run (seed null 이면 _s<seed> 없음): run_meta.json (combo, 구성요소별
+                                                {mode, path}, memory, train_seed, provenance), checkpoints/checkpoint_*,
                                                 checkpoints/best/, 학습 그래프 fig_*.png, progress.csv, params.json
 marl_models/best_model/<이름>/model_vXX/        run 마다 다음 버전으로 승격된 best: checkpoint_*, meta.json, best_info.json, params.json
 ```
+best_model 은 seed 와 상관없이 번호만 올라간다 — 학습 시작 때 다음 번호 폴더를 바로 만들어 예약한다 (`reserved.json`, 같은 조합을
+동시에 시작해도 겹치지 않음, best 없이 끝난 run 은 빈 버전으로 남음). seed 는 메타데이터 `train_seed` 로 구분한다 (GUI 목록 · main_mc 정책 출력 · summary ·
+결과 config.yaml 에 표시, 기록하기 전 모델은 "seed 미기록" — 로드는 된다). main_mc 는 한 방법의 models 에 train_seed 가 같은 모델이
+둘 이상이면 경고한다 (미기록끼리는 제외).
 
-모델 경로 하나로 구성요소 · role 순서를 정한다 (`eval_common/model_loader.py`): meta.json → run_meta.json → 폴더 이름 → params.json.
-예전 모드 이름 (rule) 모델과 U 노드 κ 추가 전 (U 12 차원) 모델은 "cannot load" 로 표시되고 로드되지 않는다 (새로 학습).
+모델 경로 하나로 구성요소 · memory 를 정한다 (`eval_common/model_loader.py`): meta.json → run_meta.json → 폴더 이름 → params.json.
+지금 모드 이름 (`COMPONENT_MODES`) 이 아닌 예전 모델과 U 노드 κ 추가 전 (U 12 차원) 모델은 "cannot load" 로 표시되고 로드되지 않는다 (새로 학습).
+`marl_models/best_model/_archive/` 는 옛 모델 보관용 — GUI 목록 · M 키와 평가에서 쓰지 않는다 (조합 이름이 아닌 best_model 하위 폴더도
+GUI 목록에서 빠진다).
 
 ## GUI / 평가
 
 ```bash
 python main_gui.py                                                    # Model 창: Saved models (구성요소 모드 -> 모델) / Training (run · 체크포인트)
-python main_gui.py --combo cbba_cbba_greedy                           # 모델 없는 조합
-python main_gui.py --source saved --combo learn_cbba_greedy --model model_v01
+python main_gui.py --combo learn_cbba_minpos                          # 그 폴더의 최신 모델 (없으면 모델 없이)
+python main_gui.py --source saved --combo learn_cbba_utility --model model_v01
 python main_gui.py --source training --run <run 폴더> --checkpoint best
 
-# Monte Carlo 비교 (CPU 로 충분: CUDA_VISIBLE_DEVICES="", --workers 기본 = 코어 수 - 2) — 방법 · 짝 · seed 는 mc_evaluation/config/mc.yaml
-python main_mc.py                                                    # mc.yaml methods, 평가 seed 0 .. n_seeds - 1 (기본 100)
+# Monte Carlo 비교 (CPU 로 충분: CUDA_VISIBLE_DEVICES="", --workers 기본 = 코어 수 - 2) — 방법 · 비교 · seed 는 mc_evaluation/config/mc.yaml
+python main_mc.py                                                    # mc.yaml methods 를 한 번 실행 -> comparisons 마다 표 · 그림 (seed 기본 100)
 python main_mc.py --n_seeds 3 --tag quick --workers 8
-python main_mc.py --replot results/mc_evaluation/<결과 폴더>          # 저장된 per_seed.csv · progress.csv 로 표 · 그림만 다시
+python main_mc.py --replot results/mc_evaluation/<결과 폴더>          # 저장된 per_seed.csv · progress.csv 로 표 · 그림만 다시 (비교 · 그림 · style · label 은 지금 mc.yaml)
 python main_mc.py --sweep                                            # mc.yaml sweep (UAV 수 · 생존자 수 · 골든타임 배율 · 통신 범위)
-python -m mc_evaluation.run_mc                                       # 그리디 기준선 200 seed (results/run_mc/)
+python main_mc.py --timing --tag cpu                                 # mc.yaml timing: 결정 시간 측정 (워커 1 · torch 스레드 1, 단계별)
+python main_mc.py --scale --workers 16                               # mc.yaml scale: 면적 배율 k zero-shot 규모 확장
 ```
 
-mc.yaml `methods`: name (조합 이름, 모델 폴더에서 판별한 조합과 같아야 함), label (논문 표기), group, models (learn 조합 — 학습 seed
-별 모델 경로 목록, 평가 seed 마다 학습 seed 평균을 그 방법의 값으로). 없거나 로드할 수 없는 모델은 경고하고 건너뛴다.
-`key_methods` = 진행률 · 구조 시간 그림에 넣을 방법, `pairs` = 짝 비교 (구조율).
-스윕 (`--sweep`) 은 param 하나씩 평가 yaml 값을 바꾼다: n_uav → agents 길이, n_survivors → num_targets (+ max_targets), golden_time_scale
-→ target_golden_time 배율 (최댓값 ≤ max_episode_len), comm_range → agents[*].comm_range (mc_evaluation/compare.py SWEEP_PARAMS).
+규모 확장 (`--scale`, `mc_evaluation/compare.py scale_env`): 학습한 모델을 다시 학습하지 않고 면적 배율 k 의 문제에 적용한다.
+`scale.rules` 로 항목마다 규칙을 정한다 — `k` = round(k x 기준), `sqrt` = round(√k x 기준), `none` = 그대로, `max` = n_hop 전용
+(n_uav − 1). 항목 (전부 있어야 함): n_uav · num_targets · max_targets · rows · cols · target_golden_time · max_episode_len ·
+comm_range · sensor_range · capacity · s_max · k_max · T_age · d_max · n_hop. 정수 항목 반올림 (최솟값 1), 범위는 양끝에 각각.
+기준 (k = 1) = 평가 env yaml, 단 d_max · T_age 는 학습 모델 메타데이터 값 (메모리 모델의 T_age 검사는 학습 T_age x 규칙과 비교).
+UAV 는 첫 UAV 설정 복제 후 comm_range · sensor_range. s_max · k_max 는 모델 파라미터와 무관 (S · F 노드는 attention 집계 + 포인터,
+K 크기의 층이 없음 — `cluster.k_max` 도 FREE_KEYS). 거리 특징 d / d_max 는 1 에서 잘린다 (`dist_clip_frac`).
+결과: `scale_values.md` (배율별 실제 값 · 규칙), `table_scale` (방법 x 배율 x 지표, 평균 [95% CI] + 학습 seed std),
+`table_scale_pairs` (배율마다 짝 비교), `figures/fig_scale` (구조율 · rescue_over_ub · 만료 수, 범주 축, 학습 조건 k = 1 점선),
+`figures/fig_scale_trunc` (trunc_frac_S · _K · dist_clip_frac, 학습 조합만), config.yaml `scale_resolved` (rules · 실제 값 · 실행 env).
+`--replot <scale 결과 폴더>` 로 그림 · 표만 다시.
+`--sweep` · `--timing` · `--scale` · `--replot` 은 하나만 쓴다.
+
+mc.yaml `methods`: name (조합 이름 `learn_<rescue>_<explore>[_nomem]` / `<llf|cbba>_<explore>[_nomem]`, 모델 폴더에서 판별한 구성요소와
+같아야 함), label (논문 표기 — 표 · 범례), models (learn 구성요소가 있는 조합만 — 학습 seed 별 모델 경로 목록, 예 model_v01 ~ v05,
+평가 seed 마다 학습 seed 평균을 그 방법의 값으로). learn 구성요소가 없는 조합 (`cbba_utility` 등) 은 모델 없이 실행하고 models 를 적으면
+에러. 없거나 로드할 수 없는 모델은 경고하고 건너뛴다 (모델이 하나도 없는 방법은 비교 · 짝 · 스윕에서 뺀다). 메모리 노드 사용 여부는 모델 메타데이터
+`memory.enabled` 로만 정한다 — 메타데이터에 없음 · 학습 seed 모델끼리 다름 · name 의 `_nomem` 꼬리와 다름은 에러 (sweep 도 같음). 메모리를
+쓰는 모델의 학습 `T_age` (params.json) 가 `env_mc.yaml memory.T_age` 와 다르면 에러.
+`style` = 방법별 고정 스타일 (color · linestyle · hatch · marker, `eval_common/paper_style.py method_styles` — 모든 그림에서 같음, 같은 할당기
+짝은 같은 색 계열). `comparisons` = 논문 비교 (id · title · methods · pairs · table · figures) — methods 에 없는 이름은 에러, 모든 비교의
+방법을 합쳐 한 번만 시뮬레이션한다:
+
+| id | 비교 | 표 지표 (그림은 세 비교 모두 paired_bar · explored_bar · cumulative · roles · expire_cause) |
+|---|---|---|
+| c1_role | learn_cbba_utility 대 cbba_utility, learn_llf_minpos 대 llf_minpos (role 학습 효과) | 구조 · 만료 · 발견 · 발견 시간 · 구조 시간 |
+| c2_joint | learn_learn_learn 대 learn_cbba_utility 대 learn_llf_minpos (하위 계층 동시 학습) | 발견 · 구조 · 만료 (원인) · 시간 · 동시 추격 |
+| c3_memory | learn_learn_learn 대 learn_learn_learn_nomem (메모리 노드) | 구조 · 만료 (원인) · 발견 · 그룹 간 동시 추격 · 헛걸음 |
+
+통계: 표 칸 = 평균 [95% bootstrap CI] (평가 seed, 각 seed = 학습 seed 평균) + 학습 seed 간 표준편차 열 (학습 seed 별 평균의 std, 모델 1 개 ·
+모델 없음은 —). 짝 비교 = 평가 seed 짝 차이 (평균 · bootstrap CI · 승 / 무 / 패 (지표의 좋은 방향 `paper_style.BETTER`) · Wilcoxon p) +
+학습 seed 단위 Welch t 95% CI 와 "A 의 가장 나쁜 seed > B 의 가장 좋은 seed" (모델 없는 방법 = 상수 (분산 0, 자유도 n_A − 1), 모델 1 개
+방법이 든 짝은 —). 지표 이름은 `paper_style.LABEL` 한 곳에서.
+스윕 (`--sweep`) 은 `sweep.params` 의 param 마다 `{values, methods, metrics}` (값이 빈 param 은 건너뜀, metrics 기본
+`[rescue_rate]` — 그림 패널 · 표 열) — 하나씩 평가 yaml 값을 바꾼다: n_uav → agents 길이, n_survivors → num_targets (+ max_targets), golden_time_scale
+→ target_golden_time 배율 (최댓값 ≤ max_episode_len), comm_range → agents[*].comm_range (mc_evaluation/compare.py SWEEP_PARAMS). 그림에는 학습 조건 값 (모델 메타데이터 env —
+`compare.train_value`) 을 세로 점선 (범위면 옅은 음영) 으로 표시한다. `sweep.combined` = `[{name, params, metric}]` — 지정 param 들의
+같은 지표를 한 줄 패널로 묶은 논문용 그림 (`figures/<name>`, 범례 하나, 색 = style).
+결정 시간 (`--timing`, `env/role/stage_timer.py`): 재결정 이벤트 1 회 = 그 결정을 준비한 직전 step 끝 (t = 0 은 reset) 의 준비 +
+모델 act + env 결정을 겹치지 않는 단계로 나눠 `time.perf_counter` 로 잰다 (항상 켜짐 — 창 밖 구간은 아무것도 안 함). 시뮬레이션 (구조 ·
+만료 처리) · 보상 재료 (할당 충돌 · 목표 전환) · 통계는 뺀다.
+
+| 단계 | 구간 |
+|---|---|
+| t_belief_ms | 센싱 · 통신 belief 병합, 통신 그룹, 재결정 원인 · 결정 대상 |
+| t_dist_ms | BFS: UAV · depot 장, 그룹 지도 BFS (생존자 · 덩어리 · 생존자끼리 — GNN 간선용 포함), 할당 가능 생존자 슬롯, 할당 입력 |
+| t_frontier_ms | frontier DBSCAN, 덩어리 추적 (ghost · 이어 붙임), 덩어리 슬롯 |
+| t_obs_gnn_ms | GNN 관측 전용 (노드 · 간선 특징, 메모리 노드 · 기록 갱신, 패딩, 마스크, 모델 입력 · 그래프 구성) — 모델 없는 조합 0 |
+| t_infer_ms | 네트워크 forward + 모델 출력 적용 (role learn 의 역할 단계) |
+| t_assign_ms | LLF / CBBA 구조 할당 (+ 규칙 role 의 역할 단계, 모델 안 할당 재현) |
+| t_explore_ms | 탐색 1 단계 (utility / minpos / 학습 출력 적용) + 2 단계 (k-medoids + Hungarian) + 매 step 구간 rebalance |
+
+`decision_ms` = 단계 합. 모델 없는 조합 (`cbba_utility` 등) 은 GNN 관측 (`rl_observation`) 을 만들지 않고 할당 입력만 직접 계산한다
+(`RoleSimulation.assign_view` — 관측과 같은 함수 `_assign_inputs` / `_assign_team`, 결정 결과는 같음, `tests/role/test_stage_timer.py`).
+`--timing` 결과: `timing_per_event.csv` (이벤트마다 단계 ms · 결정 UAV 수 · 그룹 크기 · 알려진 생존자 수 · 덩어리 수), `tables/compute`
+(파라미터 수 · 추론 ms / UAV 결정 · 단계 ms · 이벤트 수, 평균 [95% CI]), `figures/fig_compute_breakdown`, `meta.json` (CPU · 버전 · 다른
+python 프로세스 — 있으면 경고). 일반 실행의 결정 시간 열 (table_all · summary) 은 병렬 실행 중 값이다.
 맵 크기 같은 그 밖의 조건 비교는 `mc_evaluation/config/env_mc.yaml` 의 rows · cols · num_targets · max_targets ·
 UAV 수 (agents 목록) · target_golden_time 을 바꿔서 main_mc 로 실행한다 (조건마다 `--tag` 를 다르게, max_targets ≥ num_targets 상한 —
 작으면 시작할 때 에러). 실제 실행 env 는 시작할 때 콘솔과 meta.json `run_env` 에 출력된다.
 
-GUI Model 창 (Saved models): Role [greedy][cbba][learn] · Rescue [greedy][cbba][learn] · Explore [greedy][learn] — 조합 규칙에 안 맞는
-버튼은 막힘 (Role 을 바꾸면 Rescue / Explore 를 맞는 값으로). learn 이 없으면 모델 없이 실행, 있으면 그 모드의 best_model 폴더
-(꼬리 `_rf` / `_id` 포함) 의 model_vXX 목록.
-CBBA 번들 경로 (rescue cbba 조합, 기본 켜짐, L 토글): UAV → 번들[0] (실선, 실행 중) → 번들[1] → … (같은 UAV 색 점선, 예약),
+GUI Model 창: 맨 위 Memory [on][off], Source, (Saved models) Role [learn][llf][cbba] · Rescue [learn][llf][cbba] · Explore
+[learn][utility][minpos] — Role 이 llf / cbba 면 Rescue 는 음영 (고를 수 없음, 값 = Role). learn 구성요소가 있으면 그 조합 best_model
+폴더의 model_vXX 목록 + "run <조합> (no model)" (모델 없이: role learn 이면 역할 = 대체 규칙 `rule_role`, 구조 · 탐색 = 그 조합의 할당 /
+규칙 — 장면 · 할당 규칙 확인용), 없으면 (`cbba_utility` 등) "run <조합> (no model)" 하나 (Memory 음영 — env 기본값).
+CBBA 번들 경로 (rescue cbba 조합 — role cbba 포함, 기본 켜짐, L 토글): UAV → 번들[0] (실선, 실행 중) → 번들[1] → … (같은 UAV 색 점선, 예약),
 생존자 옆 방문 순서 번호, UAV 카드에 번들 목록 — 매 step sim.bundle 그대로.
 
 ## 점검
@@ -127,12 +205,23 @@ python -m tests.role.test_config          # yaml 구조 · 학습용 / GUI / 평
 python -m tests.role.test_role_env        # env · 보상 합
 python -m tests.role.test_gnn             # 그래프 구성 · attention · 세 네트워크 독립 / gradient
 python -m tests.role.test_rewards         # 보상 · SMDP GAE (역할 이탈 시 구간 종료)
-python -m tests.role.smoke_role_policy    # 학습 경로 (조합 5 개 + ablation: rollout · 재생 · loss) — 설치 확인용
-python -m tests.role.test_cbba            # CBBA (용량 · 마감 순서 · 충돌 · 재계획) · learn_cbba_greedy 마스크 / fallback
-python -m tests.role.test_kappa           # U 노드 κ (단계별: 역할 단계 · 탐색 1 단계, id · 한 대 · role_front 순서)
+python -m tests.role.smoke_role_policy    # 학습 경로 (9 조합 + llf_learn · cbba_learn: rollout · 재생 logits · loss · learn 네트워크만 갱신) — 설치 확인용
+python -m tests.role.test_decide_order    # 번호 순 결정 · utility 탐색 n_m 갱신 · 11 조합 모델 = env 순서 · 할당 (마스크 위반 0)
+python -m tests.role.test_rule_role       # 규칙 role (cbba_utility · llf_minpos): 이름 검증 · 용량 > 0 전원 할당 참여 · 배정만 RESCUE · CBBA 재할당 규칙
+python -m tests.role.test_rescue_assign   # LLF 매칭 · RESCUE 마스크 · fallback EXPLORE / RETURN · CBBA 이벤트 "2" · 번들 해제
+python -m tests.role.test_explore_order   # MinPos · utility 점수 · 2 단계 Hungarian
+python -m tests.role.test_cbba            # CBBA (용량 · 마감 순서 · 충돌 · 재계획) · learn_cbba_utility 마스크 / fallback
+python -m tests.role.test_kappa           # U 노드 κ (단계별: 역할 단계 · 탐색 1 단계, 한 대 재결정, fallback 참여)
 python -m tests.role.gui_bundle_check     # GUI CBBA 번들 경로 (헤드리스, results/gui_check/cbba_bundle.png)
+python -m tests.role.test_fast_paths      # 결정 시간 최적화가 값을 안 바꾸는지 (BFS 장 캐시 · 무효화, GNN 추론 경로 = 원래 계산)
+python -m tests.role.test_stage_timer     # 결정 시간 단계 (배타 구간 · 단계 합 = 창 시간) · 모델 없는 조합은 관측 없이 같은 할당 입력
 ```
-(그 밖의 점검: `tests/role/test_*.py`, `tests/eval/test_parallel_equiv.py`, GUI 헤드리스 `smoke_role_gui*.py` · `gui_check.py`.)
+(그 밖의 점검: `tests/role/test_*.py`, `tests/eval/test_parallel_equiv.py`, `tests/eval/test_mc_memory.py` (main_mc memory · T_age 해석),
+`tests/eval/test_mc_comparisons.py` (비교 구성 · 학습 seed 통계 · replot 거부), GUI 헤드리스 `smoke_role_gui*.py` · `gui_check.py`.)
+
+결정 시간 단계 측정은 `python main_mc.py --timing` (위 Monte Carlo 절). 추론 (no_grad) 은 같은 값을 더 적은 계산으로 낸다 — GNN 패딩 자르기 · 마지막 층의 안 쓰는 출력 생략 · 합친 투영
+(`models/role/gnn.py`), 평가 경로의 critic 생략 (`LightPolicy`), BFS 장의 지도 내용별 캐시 (`env/role/explore.py`).
+학습 재생 (gradient) 은 원래 계산 그대로.
 
 ## 재결정 트리거 (env/role/simulation.py — 설정은 role.yaml env_config.events)
 
@@ -146,29 +235,41 @@ python -m tests.role.gui_bundle_check     # GUI CBBA 번들 경로 (헤드리스
 
 - 재결정하면 역할부터 하위 할당까지 다시 한다 (RESCUE: 자기 현재 목표도 후보, EXPLORE: 지금 덩어리도 후보로 1 단계 → 구간 분할 → 2 단계).
 - 같은 생존자 / 덩어리를 다시 고르면 학습 표본이 아니다 (rescue / explore valid 0).
-- 그리디 규칙: periodic / "1" 은 그룹 그리디 (담당 후보), "2" / "3" / "4" 는 한 대 여유 시간 최소 (slack = τ − t − d 작은 순 → 생존자
-  번호, role_sigma / us_slack 과 같은 식 · role_front 를 한 대에 적용한 것과 같은 순서).
 
-## 결정 순서 · CBBA (policies/decision_order.py resolve_order, policies/cbba.py — 설정 role.yaml order, task.yaml cbba)
+## 결정 흐름 · 할당 (env/role/simulation.py _decide, policies/ — 설정 task.yaml explore · cbba)
 
-| 조합 | 역할 순서 (그룹 모드) | 구조 할당 | 탐색 1 단계 순서 |
-|---|---|---|---|
-| greedy_greedy_greedy | role_front (역할 · 구조 함께) | role_front 담당 후보 | explore_front |
-| cbba_cbba_greedy | 없음 (CBBA 번들: 용량 0 RETURN, 번들 있음 RESCUE, 없음 EXPLORE) | CBBA | explore_front |
-| learn_greedy_greedy | role_front, 한 대씩 | role_front 담당 후보 | explore_front |
-| learn_cbba_greedy | id 오름차순 | 역할이 모두 정해진 뒤 RESCUE UAV 끼리 CBBA | explore_front |
-| learn_learn_learn | id 오름차순 (ablation `_rf` = `order.role: role_front`, 역할 순서만 바뀜) | 역할 직후 rescue 네트워크 | id 오름차순 (ablation 도 같음) |
+한 이벤트 (주기 / "1" = 그룹 전원, "2" / "3" / "4" = 그 UAV 하나) 안에서 모든 조합이 같은 흐름이다 (env · 모델 같은 순서 · 같은 함수):
 
-- 한 대 재결정 ("2" / "3" / "4") 은 순서 문제 없음. env · 모델이 같은 함수로 같은 순서를 계산한다 (PPO 재생도 같은 순서).
+1. **역할 단계** — 재결정 UAV 를 그룹 안 번호 오름차순으로 역할 결정 (학습, κ 반영). rescue learn 이면 RESCUE 를 고른 UAV 는 바로 구조
+   네트워크로 생존자까지, rescue llf / cbba 면 역할만 (RESCUE 마스크 |A_g| > n^res_<i: 그룹 누군가가 마감 안에 닿고 재결정하지
+   않는 UAV 가 맡지 않은 생존자 수 > 앞 차례 RESCUE 수, 목표 = 현재 위치 · κ 1).
+   규칙 role (role llf / cbba): 역할 네트워크 · 마스크 · κ 단계 없이 용량 0 이면 RETURN, 용량 > 0 이면 모두 RESCUE 후보로 2 번에
+   참여 (용량이 남았는데 스스로 RETURN 하는 경우는 없다). 이벤트 판정은 learn 조합과 같다.
+2. **구조 할당** (rescue llf / cbba, `policies/rescue_assign.py`) — 이번에 RESCUE 를 고른 UAV 끼리:
+   - llf = LLF 매칭: 남은 생존자 중 σ_k = max_i (τ_k − t − d_ik) 최소 (동률 번호) 를, 마감 안에 닿는 남은 UAV 중 (거리, −용량,
+     번호) 최소에게 — 쌍을 빼고 반복 (한 대면 (여유 시간, 번호) 최소).
+   - cbba = 이번 RESCUE UAV ∪ 재결정하지 않는 RESCUE UAV (첫 항목 유지) 의 합의. 이벤트 "2" 로 다시 RESCUE 면 번들을 전부 내려놓고
+     다시 입찰 (그 UAV 들만 재결정이면 다른 RESCUE UAV 는 참여하지 않고 그 번들 생존자는 대상에서 뺌). 번들 해제 (RESCUE 가 아닌
+     역할 · fallback · 다시 못 딴 생존자) 로 풀린 생존자가 있으면 같은 step 에 그룹의 RESCUE UAV 전원 (첫 항목 유지) 으로 한 번 더 합의.
+   - 후보 = 각 UAV 의 생존자 슬롯 (rescue_mask, s_max 개). 배정받지 못한 UAV 는 fallback: 탐색 가능하면 EXPLORE, 아니면 RETURN
+     (role learn = `rescue_fallback`, 규칙 role = `rule_unassigned`).
+   - 모델은 같은 관측 정수 원값 (asg_d · asg_tau · asg_pair · team_capn · team_bundle · team_ev2) 으로 같은 할당을 계산해 탐색 단계
+     그래프 · fallback 참여에 반영한다 (explore learn 일 때, gradient 없음). 학습 재생은 행동 task 에 남긴 할당으로 복원한다.
+3. **탐색 1 단계** — EXPLORE 인 UAV (fallback 포함) 를 번호 순으로, 고를 때마다 담당 수 n_m 갱신:
+   learn = 탐색 네트워크 (κ^exp), utility = 점수 (N_m/(n_m+1))/(d_im+1)^α 최대 (`order_dist_alpha`, 동률 큰 덩어리 → 슬롯 → 거리),
+   minpos = MinPos (rank_im = 같은 그룹 EXPLORE UAV 중 d_jm < d_im 인 수, argmin (rank, d), 동률 슬롯 — 앞 차례 선택은 순위에 영향
+   없음). 세 방법 모두 같은 explore 마스크.
+4. **탐색 2 단계** — 덩어리 참여자 전원을 구간까지 BFS 거리 합 최소 1:1 Hungarian (seg_front 순서, goal 우대 없음).
+
+- 그룹 context c_i = [ρ, η, ν, t/T_max]: η = 1 − (그룹 지식이 관측한 free + 장애물 셀) / (맵 전체 셀 N_r · N_c) — 실제 free 셀 수를
+  쓰지 않는다.
+- 메모리 노드 (학습: env.yaml `memory.enabled`, 실행: 모델 메타데이터): 끄면 그래프 U 노드 = 현재 그룹 멤버만, 메모리 기록 갱신 없음,
+  보상의 할당 충돌 판정도 현재 그룹 멤버만 본다 (켜면 그룹 밖 UAV 의 마지막 기록도). GUI 는 Model 창 맨 위 Memory [on][off] 가 기준
+  (모델 목록 = 꼬리 없는 폴더 / `_nomem` 폴더, 모델 없는 실행의 env 값), 모델을 고르면 그 모델의 메타데이터 값으로 바뀐다.
 - U 노드 κ (13 번째 특징, 단계별): 역할 단계 1 = 이번 이벤트에서 재결정하지 않음 또는 앞 차례에 역할을 정함, 탐색 1 단계 1 = 이번
   1 단계에 참여하지 않음 또는 앞 차례에 덩어리를 고름, 자신 · 메모리 노드 0.
-- learn_greedy_greedy: 모델이 env 그리디 구조 선택 (그룹 모드 = role_front 담당 후보, 아니면 (여유 시간, 번호) 최소) 을 관측
-  (us_slack, team_multi) 으로 재현해 다음 차례 · 마스크에 반영한다 (학습 대상 아님).
 - CBBA 경로 점수 Σ λ^(τ_ij − t) (마감을 넘기는 삽입 불가), 번들 길이 ≤ 남은 용량, 그룹 안 동기 합의 (동률 = 번호 작은 UAV),
-  재결정 때 번들 앞쪽 len(b) − n_reset 개 유지 (재결정하지 않는 RESCUE UAV 는 실행 중인 첫 항목만), 통신 그룹이 합쳐지면 다시 합의.
-- learn_cbba_greedy RESCUE 마스크: |A_g| > n^res_<i (그룹 누군가가 마감 안에 닿는 생존자 수, 재결정하지 않는 RESCUE 가 맡은 것 제외).
-- explore 그리디: 1 단계 차례 = 남은 UAV × 닿는 덩어리 쌍 중 점수 (N_m/(n_m+1))/(d+1)^α 최대 (`order_dist_alpha`), 담당 후보가 없으면
-  같은 점수 최대 덩어리. 2 단계 = 덩어리 참여자 전원을 구간까지 BFS 거리 합 최소 1:1 Hungarian (goal 우대 없음).
+  재계획 때 번들 앞쪽 len(b) − n_reset 개 유지 (주기 · "1" · "3" · "4" 에만), 통신 그룹이 합쳐지면 다시 합의.
 
 ## 보상 (요약, env/role/simulation.py — 설정은 role.yaml / task.yaml 의 env_config.rewards)
 
@@ -186,28 +287,32 @@ python -m tests.role.gui_bundle_check     # GUI CBBA 번들 경로 (헤드리스
 ```
 results/
 ├── mc_evaluation/<YYYYMMDD_HHMMSS>_<tag>/     ← main_mc.py
-│   ├── table_main.{csv,md}                       ← 모든 방법 x 지표 (구조율 · 만료 수 · 평균 구조 시간 · 발견 시간 · 동시 추격 ·
-│   │                                               결정당 계산 시간 · CBBA 라운드 · fallback), 평균 ± 표준편차, group 순
-│   ├── table_factor / table_role_effect / table_pairs.{csv,md}   ← role learn 의 rescue x explore 구조율 + 탐색 학습 효과 /
-│   │                                               role 학습 효과 / 짝 비교 (차이 · 95% bootstrap CI · 승무패 · Wilcoxon p)
-│   ├── figures/fig_{rescue_all,factor,cumulative,rescue_time}.pdf|png|csv   ← 구조율 box (group 구분선) / 요인 heatmap /
-│   │                                               key_methods 누적 구조 · 발견 (평균 ± 표준편차) / 평균 구조 시간 box
-│   ├── figures/fig_compare_{roles,conflict,conflict_time}.*   ← 보조 (key_methods): 역할 비율 · 할당 충돌 · 진행률별 동시 추격
+│   ├── tables/<비교 id>_main.{csv,md,tex}       ← 비교의 방법 x 표 지표: 평균 [95% CI] + 학습 seed 간 표준편차 (tex: booktabs, 가장 좋은 값 굵게)
+│   ├── tables/<비교 id>_pairs.{csv,md,tex}      ← 짝 x 표 지표: 차이 · 95% bootstrap CI · 승무패 · Wilcoxon p · 학습 seed Welch CI · 분리 여부
+│   ├── figures/<비교 id>/fig_{paired_bar,explored_bar,roles,cumulative,expire_cause}.pdf|png|csv   ← 비교의 figures
+│   ├── table_all.{csv,md}                        ← 부록: 모든 방법 x 지표 (구조율 · 만료 수 · 시간 · 동시 추격 · 결정 시간 · CBBA · fallback),
+│   │                                               평균 ± 표준편차 (+ 학습 seed 열), 결정 시간 각주 (병렬 실행 값 — 비교는 --timing)
 │   ├── per_seed.csv / progress.csv               ← 정책 (방법 · 학습 seed) x 평가 seed 원자료 · 진행률 10 % 구간 (캐시 — --replot)
-│   ├── summary.csv / summary.txt                 ← 방법 x metrics 평균 · 표준편차 · 95% CI / 표 4 개 (콘솔 출력과 같음)
-│   └── config.yaml / command.txt / meta.json     ← 실제 설정 + 해석된 방법, 실행 명령, 정책 · 실제 env · 결정 시간 측정 장치 · git
-├── mc_evaluation/<YYYYMMDD_HHMMSS>_<tag>_sweep/   ← main_mc.py --sweep: table_sweep_<param>.{csv,md}, figures/fig_sweep_<param>.*
+│   ├── summary.csv / summary.txt                 ← 방법 x metrics 평균 · 표준편차 · 95% CI / 비교 표 · table_all (콘솔 출력과 같음)
+│   └── config.yaml / command.txt / meta.json     ← 실제 설정 + 해석된 방법 · 비교, 실행 명령, 정책 · 실제 env · 결정 시간 측정 장치 · git
+│                                                   (comparisons 구성 이전의 결과 폴더는 --replot 할 수 없음)
+├── mc_evaluation/<YYYYMMDD_HHMMSS>_<tag>_sweep/   ← main_mc.py --sweep: table_sweep_<param>.{csv,md} (값 x 지표 x 방법),
+│                                                   figures/fig_sweep_<param>.* (지표별 패널), figures/<combined name>.*
+├── mc_evaluation/<YYYYMMDD_HHMMSS>_<tag>_scale/   ← main_mc.py --scale: table_scale(_pairs).{csv,md,tex}, figures/fig_scale(_trunc).*,
+│                                                   per_seed.csv (scale 열 — --replot), config.yaml (배율별 env), meta.json (배율별 시간)
+├── mc_evaluation/<YYYYMMDD_HHMMSS>_<tag>_timing/  ← main_mc.py --timing: timing_per_event.csv, per_seed.csv, tables/compute.{csv,md,tex},
+│                                                   figures/fig_compute_breakdown.*, meta.json (하드웨어 · 버전 · 단계 합 점검)
 └── gui_evaluation/                               ← GUI G 키 임무 할당 그래프
 ```
 
 - 평가 환경 설정: `mc_evaluation/config/{env,role,task}_mc.yaml` 을 env → role → task 순으로 합친 값 (모든 정책에 같은 env,
-  구성요소 모드 · role 순서만 정책마다). 실행 설정 (seed · mode · workers · bootstrap · 그림) 은 `mc.yaml`. 평가 env yaml 은 training/config 와
+  구성요소 모드 · memory.enabled 만 정책마다 — 모델 메타데이터). 실행 설정 (seed · mode · workers · bootstrap · 그림) 은 `mc.yaml`. 평가 env yaml 은 training/config 와
   같은 값으로 유지 (`tests/role/test_config.py`, 다르게 둘 키는 그 파일의 `ALLOWED` 에 추가). 조건을 바꾸려면 평가 env yaml 을 고친다.
   체크포인트는 가중치와 관측 shape 를 정하는 키에만 쓴다: state_size · local_channels · global_downsample · cluster.k_max 가
   평가 env 와 다르면 체크포인트 값으로 고정해 meta.json `forced_checkpoint_keys` 에 남기고, 모델 파라미터와 무관한 크기 키
   (FREE_KEYS = rows · cols · max_targets · max_episode_len · s_max, `eval_common/checkpoint_policy.py`) 는 평가 yaml 값을 그대로 쓴다
-  (s_max 는 모델의 gnn.s_max 도 같은 값으로 맞춰 만들고, 체크포인트와 다르면 run_env 에 "32 (checkpoint 16)" 처럼 표시 — 규칙
-  정책의 후보 슬롯 (victim_slots) 도 s_max 개라 규칙 기준선도 같이 바뀐다).
+  (s_max 는 모델의 gnn.s_max 도 같은 값으로 맞춰 만들고, 체크포인트와 다르면 run_env 에 "32 (checkpoint 16)" 처럼 표시 — 구조
+  할당 (LLF / CBBA) 의 후보 슬롯 (victim_slots) 도 s_max 개라 같이 바뀐다).
 - 같은 seed 에서 모든 정책의 초기 상태 (맵 · depot · 조난자 · 골든타임 · UAV) 가 같은지 확인한다.
 
 결과 열 (per_seed.csv = 에피소드 하나):
@@ -220,18 +325,21 @@ results/
 | conflict_concurrent (_same_group / _cross_group) | 동시 추격: 새 구조 목표 결정 시점에 다른 UAV 가 같은 생존자를 쫓는 중 (전역 기준, 결정당 1 회; 같은 그룹은 마스크상 0) |
 | wasted_trips / wasted_steps | 헛걸음: 추격 중 다른 UAV 가 먼저 구조해 끝난 추격 수, 그 추격들 동안 움직인 step 합 |
 | conflict_reward / rescue_decisions / *_per_dec | 학습 보상 할당 충돌 (_check_dup) 판정 횟수, 새 구조 목표 결정 수, 결정 1 회당 비율 |
-| rescued_per_uav / decisions / infer_ms_per_decision | UAV 당 구조 수, 결정 수, 모델 추론 시간 (CPU, 워커당 스레드 1) |
-| cbba_rounds / cbba_cap_hits / rescue_fallback | CBBA 합의 1 회당 번들이 바뀐 라운드 수 평균, 라운드 상한 도달 수, learn_cbba_greedy 의 번들이 빈 RESCUE -> EXPLORE / RETURN 수 (rescue cbba 조합만, 참고) |
+| rescued_per_uav / decisions / infer_ms_per_uav | UAV 당 구조 수, 결정 수, 네트워크 추론 시간 (t_infer 합) / 결정 UAV 수 (모델이 있는 방법만) |
+| cbba_rounds / cbba_cap_hits | CBBA 합의 1 회당 번들이 바뀐 라운드 수 평균, 라운드 상한 도달 수 (rescue cbba 조합만, 참고) |
+| rescue_fallback (_explore / _return) | 구조 할당을 못 받은 RESCUE UAV 수와 그중 EXPLORE / RETURN 으로 간 수 (role learn + rescue llf / cbba 조합만) |
+| rule_unassigned (_explore / _return) | 규칙 role 조합: 할당에 참여 (용량 > 0) 했지만 배정받지 못한 수와 그중 EXPLORE / RETURN 으로 간 수 |
 | role_decisions, trunc_decisions_S, trunc_frac_S | 역할 결정 수, 그중 할당 가능 후보 > s_max 인 결정 수 · 비율 |
 | dropped_S (= dropped_reachable_S), dropped_S_per_dec | 잘린 할당 가능 후보 수 합 · 결정당 (후보 조건이 골든타임 안 도달이라 reachable 과 같음) |
 | dropped_urgent_S, best_dropped_S | 잘린 후보 중 남은 후보보다 급한 수, 규칙 기준 (여유 시간 최소) 선택이 잘린 쪽에 있던 결정 수 |
 | s1_decisions, trunc_decisions_K, trunc_frac_K, dropped_K, dropped_K_cells | explore 1 단계 결정 기준 덩어리 > k_max 잘림 (덩어리 수 · frontier 셀 수) |
 | s_nodes_overflow | 그룹이 아는 미구조 생존자 전체 > s_max 인 역할 결정 수 (예전 survivor_truncated, S 노드 넘침) |
-| ub_loose / ub_greedy / rescue_over_ub | depot 에서 골든타임 안 도달 가능 비율, 전지적 EDF 스케줄 구조율, 구조율 / ub_loose |
+| ub_loose / ub_edf / rescue_over_ub | depot 에서 골든타임 안 도달 가능 비율, 전지적 EDF 스케줄 (가장 먼저 비는 UAV → 도달 가능한 조난자 중 마감 최단) 구조율, 구조율 / ub_loose |
 | group_size_mean / n_groups_mean / isolated_frac | 통신 그룹 평균 크기 · 수, 혼자인 UAV 비율 (step 평균) |
 | expire_undiscovered / unassigned / assigned_rate | 만료 원인: 미발견 / 발견했지만 미배정 / 맡고 있던 중 (N_T 대비) |
 | expired / discover_time_mean / cbba_rounds_max | 만료 수, 발견된 생존자의 첫 발견 step 평균, 에피소드 안 CBBA 합의 1 회 라운드 수 최댓값 |
-| decision_ms / decision_events | 재결정 이벤트 step 당 결정 처리 시간 (ms: 모델 act + env _decide, CPU · 프로세스당 torch 스레드 1), 이벤트 step 수 |
+| dist_clip_frac | 관측 거리 특징 d / d_max 중 1 을 넘어 잘린 비율 (도달 가능한 거리만, 모델 없는 조합은 nan — 규모 확장 점검) |
+| decision_ms / decision_events / t_<단계>_ms | 재결정 이벤트당 결정 시간 (ms, 단계 합 — 위 결정 시간 절), 이벤트 수, 단계별 ms / 이벤트 |
 
 ## 설치 상세 (새 컴퓨터, Windows + Anaconda 기준)
 

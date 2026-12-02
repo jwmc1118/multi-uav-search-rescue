@@ -1,15 +1,16 @@
 """정책 평가의 seed 단위 병렬 실행 (main_mc).
 
-    run_tasks(models, mode, tasks, workers)   models = {정책 슬롯 이름 (main_mc = 정책 label): 모델 경로 | 모델 없는 조합 이름
-        (learn 이 없는 조합, 예: greedy_greedy_greedy · cbba_cbba_greedy — env 가 그리디 / CBBA 로 결정)},
-        tasks = [Task(key, env_config, free_keys, seed, timeseries, policies)]
-        -> [Result(key, seed, per [정책별 행], ts, env_used, sig)] (key, seed 순 정렬)
+    run_tasks(models, mode, tasks, workers)   models = {정책 슬롯 이름 (main_mc = 정책 label): 모델 경로 또는 {"rule": 조합 이름}
+        (모델 없는 조합 — eval_common/light_policy.py RulePolicy)},
+        tasks = [Task(key, env_config, free_keys, seed, timeseries, events, policies)]
+        -> [Result(key, seed, per [정책별 행], ts, events, env_used, sig)] (key, seed 순 정렬)
+        events = True 면 재결정 이벤트마다 단계별 결정 시간 행 (eval_common/episode.py run_episode_detailed event_log)
 
 워커 (multiprocessing spawn) 는 시작할 때 CUDA_VISIBLE_DEVICES="" · torch.set_num_threads(1) 로 맞추고 모델마다 가중치를 한 번만
 읽는다 (eval_common/light_policy.py — eval_common/model_loader.py 로 구성요소 모드 자동 구성, ray.init / trainer 없음).
 받은 task 마다 그 env_config 로 모델을 준비하고 (같은 관측 shape 면 재사용 — task 마다 env 가 달라도 됨)
-policies 순서대로 같은 seed 를 실행해 초기 상태 지문이 같은지 확인한다. 정책마다 그 구성요소 모드 · role 순서 (learn 이 아닌
-구성요소는 env 의 그리디 / CBBA) 로 실행하고, 모델들의 실행 env (구성요소 모드 · order 제외) 는 같아야 한다. 결과는 seed 순으로 정렬하므로 workers 수와 무관하게
+policies 순서대로 같은 seed 를 실행해 초기 상태 지문이 같은지 확인한다. 정책마다 그 구성요소 모드 · memory (learn 이 아닌
+구성요소는 env 의 할당 / 규칙) 로 실행하고, 모델들의 실행 env (구성요소 모드 · memory.enabled 제외 — memory.T_age 는 비교) 는 같아야 한다. 결과는 seed 순으로 정렬하므로 workers 수와 무관하게
 같다 (추론 시간 열 제외). workers = 1 이면 같은 함수를 현재 프로세스에서 실행 (torch 스레드 1).
 run_jobs(fn, tasks, workers) = run_tasks 가 쓰는 범용 풀 실행 (진행률 출력).
 """
@@ -20,9 +21,9 @@ import sys
 import time
 from collections import namedtuple
 
-Task = namedtuple("Task", "key env_config free_keys seed timeseries policies")
-# policies: 실행할 정책 슬롯 (models 의 키, 각각 모델 경로 또는 None = 규칙 정책) — 순서대로 같은 seed 로 실행
-Result = namedtuple("Result", "key seed per ts env_used sig")     # sig = seed 의 초기 상태 지문 (task 끼리 비교용)
+Task = namedtuple("Task", "key env_config free_keys seed timeseries events policies")
+# policies: 실행할 정책 슬롯 (models 의 키) — 순서대로 같은 seed 로 실행
+Result = namedtuple("Result", "key seed per ts events env_used sig")     # sig = seed 의 초기 상태 지문 (task 끼리 비교용)
 
 _W = {}
 
@@ -38,49 +39,49 @@ def _init(models, mode):
     import torch
     torch.set_num_threads(1)
     import ray.rllib.models  # noqa: F401  (ray import 가 SIGTERM 핸들러를 바꾼다 -> 풀 종료 때 traceback, 기본값으로 되돌림)
-    from eval_common.light_policy import LightPolicy
-    from eval_common.model_loader import combo_of_name
+    from eval_common.light_policy import make_policy
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
-    _W["pols"] = {name: (None if combo_of_name(path) else LightPolicy(path, mode=mode)) for name, path in models.items()}
-    _W["free"] = {name: combo_of_name(path) for name, path in models.items() if combo_of_name(path)}
+    _W["pols"] = {name: make_policy(src, mode=mode) for name, src in models.items()}
     _W["sims"] = {}
 
 
-def _strip(env):
-    return {k: v for k, v in env.items() if k not in ("components", "order")}
+def strip_policy_keys(env):
+    """정책마다 다른 키를 뺀 env (정책끼리 비교 · 공유 sim 용): components, memory.enabled (memory 의 나머지 — T_age — 는 남김)."""
+    out = {k: v for k, v in env.items() if k != "components"}
+    if "memory" in out:
+        out["memory"] = {k: v for k, v in (out["memory"] or {}).items() if k != "enabled"}
+    return out
 
 
 def _run(task):
     from env.role.simulation import RoleSimulation
-    from eval_common.episode import RulePolicy, run_episode_detailed
+    from eval_common.episode import run_episode_detailed
     pols = {}
     env = None
     for name in task.policies:
-        model = _W["pols"].get(name)
-        if model is None:                                       # 모델 없는 조합 (그리디 / CBBA)
-            pol = RulePolicy()
-            pol.name, pol.components, pol.order_role = name, _W["free"][name], "auto"
-        else:
-            run_env = _strip(model.prepare(task.env_config, task.free_keys))
-            assert env is None or run_env == env, "두 모델의 실행 env (관측 shape 키) 가 다름 — 같은 조건으로 비교할 수 없음"
-            env, pol = run_env, model
+        pol = _W["pols"][name]
+        run_env = strip_policy_keys(pol.prepare(task.env_config, task.free_keys))
+        assert env is None or run_env == env, "두 모델의 실행 env (관측 shape 키) 가 다름 — 같은 조건으로 비교할 수 없음"
+        env = run_env
         pols[name] = pol
-    env = env if env is not None else _strip(dict(task.env_config))
     key = json.dumps(env, sort_keys=True, default=str)
     if key not in _W["sims"]:
         _W["sims"] = {key: RoleSimulation(env)}                 # 최근 env 하나만 유지 (큰 맵 메모리)
     sim = _W["sims"][key]
-    per, ts, sig = [], [], None
+    per, ts, evs, sig = [], [], [], None
     for name in task.policies:
         pol = pols[name]
-        sim.set_components(pol.components, pol.order_role)    # 그 정책의 구성요소 모드 · role 순서
+        sim.set_components(pol.components)                    # 그 정책의 구성요소 모드 · memory (다음 reset 부터)
+        sim.set_memory(pol.memory_enabled)
         pol.name = name
-        m, rows, s = run_episode_detailed(sim, pol, task.seed, timeseries=task.timeseries)
+        ev = [] if task.events else None
+        m, rows, s = run_episode_detailed(sim, pol, task.seed, timeseries=task.timeseries, event_log=ev)
         assert sig is None or s == sig, f"seed {task.seed}: 정책 {name} 의 초기 상태가 다른 정책과 다름 (맵 / 조난자 / 골든타임)"
         sig = s
         per.append(dict(policy=name, seed=task.seed, **m))
         ts += [dict(policy=name, seed=task.seed, **r) for r in rows]
-    return Result(task.key, task.seed, per, ts, env, sig)
+        evs += [dict(policy=name, seed=task.seed, **r) for r in ev or ()]
+    return Result(task.key, task.seed, per, ts, evs, env, sig)
 
 
 def _fmt_t(s):
@@ -89,16 +90,16 @@ def _fmt_t(s):
 
 
 def run_tasks(models, mode, tasks, workers, label="eval"):
-    """models = {슬롯: 모델 경로 | 모델 없는 조합 이름}. 반환 [Result] — (key, seed) 순. 진행률: 완료 task / 전체, 경과, 예상 남은 시간.
+    """models = {슬롯: 모델 경로 | {"rule": 조합 이름}}. 반환 [Result] — (key, seed) 순. 진행률: 완료 task / 전체, 경과, 예상 남은 시간.
     워커를 띄우기 전에 모델을 이 프로세스에서 한 번 읽어 로드 가능한지 확인한다 (불가능하면 바로 RuntimeError — 워커 초기화가
     실패하면 풀이 워커를 계속 다시 띄우며 멈추지 않기 때문)."""
-    from eval_common.model_loader import combo_of_name, load_model
-    for name, path in models.items():
-        if not combo_of_name(path):
-            try:
-                load_model(path)
-            except Exception as e:
-                raise RuntimeError(f"{name} 모델을 로드할 수 없음 ({path}): {str(e).splitlines()[0]}") from None
+    from eval_common.light_policy import RulePolicy
+    from eval_common.model_loader import load_model
+    for name, src in models.items():
+        try:
+            RulePolicy(src["rule"]) if isinstance(src, dict) else load_model(src)
+        except Exception as e:
+            raise RuntimeError(f"{name} 정책을 만들 수 없음 ({src}): {str(e).splitlines()[0]}") from None
     out = run_jobs(_run, tasks, workers, label, init=_init, initargs=(dict(models), mode))
     out.sort(key=lambda r: (r.key, r.seed))
     return out

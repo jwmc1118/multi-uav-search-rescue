@@ -10,11 +10,10 @@
  [4] RESCUE 재결정: 자기 현재 목표는 마스크되지 않음, 재결정하지 않는 UAV 가 맡은 생존자는 막힘
  [5] 같은 생존자 재선택: rescue_valid 0 (표본 아님), 목표 전환 아님. 유효한 목표를 두고 다른 생존자로 바꾸면 새 표본 + 자발적 목표 전환
  [6] 용량 0 UAV 가 주기 재결정에서 EXPLORE 선택 가능 (역할 마스크 RETURN · EXPLORE), cap0_explore_choice 기록
- [7] 규칙 정책: periodic / "1" 은 그룹 그리디 (담당 후보 생존자), "2" / "3" / "4" 는 한 대 여유 시간 최소
-     (slack = τ - t - d 작은 순 -> 생존자 번호)
- [8] 한 대 규칙 = 여유 시간 기준 (EDF 아님): t = 0, 생존자 1 (τ 100, d 80, slack 20) vs 생존자 2 (τ 90, d 10, slack 80) -> 1.
-     같은 상태에서 role_front (D_0 = {A}) 의 담당 후보와 같다
- [9] slack 동률: 더 가까운 생존자의 번호가 더 클 때 번호 작은 (먼) 쪽 — rule_rescue = role_front (D_0 = {A}) claim
+ [7] 대체 규칙 rule_rescue 는 원인과 무관하게 한 대 여유 시간 최소 (slack = τ - t - d 작은 순 -> 생존자 번호), 한 대 LLF
+     (policies/rescue_assign.py llf, rescue llf 단일 모드) 와 같은 선택
+ [8] 여유 시간 기준 (EDF 아님): t = 0, 생존자 1 (τ 100, d 80, slack 20) vs 생존자 2 (τ 90, d 10, slack 80) -> 1 (rule_rescue = 한 대 LLF)
+ [9] slack 동률: 더 가까운 생존자의 번호가 더 클 때 번호 작은 (먼) 쪽 — rule_rescue = 한 대 LLF
 """
 import numpy as np
 
@@ -193,40 +192,29 @@ def check_cap0_explore():
 
 
 def check_rule_paths():
-    from policies.role_rules import multi_event, rule_rescue
+    from policies.role_rules import rule_rescue
     sim = fresh(1)
     sim.time = 0
     place(sim, [(15, 10)])
     set_front(sim, line(2, 2, 6))
-    near_late = add_victim(sim, (15, 12), deadline=200)
+    add_victim(sim, (15, 12), deadline=200)
     far_early = add_victim(sim, (15, 25), deadline=60)
     tick(sim)
-    m = sim.rescue_mask(0)
     picks = {}
     for e in ("periodic", "1", "2", "3", "4"):
         sim.events = [{e}]
-        sim.cur_claim = {0: near_late}                            # 담당 후보 (그룹 그리디 차례가 정한 생존자)
-        picks[e] = (multi_event(sim, 0), sim.victim_slots[0][rule_rescue(sim, 0, m)])
-    assert all(picks[e] == (True, near_late) for e in ("periodic", "1")), picks
-    assert all(picks[e] == (False, far_early) for e in ("2", "3", "4")), picks          # slack 45 < 198
-    sim.events = [{"periodic", "2"}]
-    assert not multi_event(sim, 0)                                # 섞이면 한 대 규칙
-    print("[7] rule policy: periodic / 1 -> group greedy (claimed survivor), 2 / 3 / 4 -> single-UAV least slack; "
-          "mixed causes -> single-UAV rule")
+        sim._set_decide_order()
+        picks[e] = (sim.victim_slots[0][rule_rescue(sim, 0, sim.rescue_mask(0))], _llf_pick(sim))
+    assert all(p == (far_early, far_early) for p in picks.values()), picks          # slack 45 < 198
+    print("[7] rule_rescue: least slack for every cause (periodic / 1 / 2 / 3 / 4) = single-UAV LLF")
 
 
-def _front_claim(sim):
-    """role_front 를 D_0 = {UAV 0} 에 적용한 담당 후보 생존자 (env _decide 와 같은 입력)."""
-    import torch
-
-    from policies.decision_order import role_front, role_sigma
-    X = sim._order_inputs()
-    d0 = torch.zeros(1, sim.n_agents, dtype=torch.bool)
-    d0[0, 0] = True
-    sig = role_sigma(X["ids"], X["slack"], X["valid"], X["group"], d0)
-    sel, claim = role_front(X["group"], d0, X["cap"], X["ids"], X["rd"], sig, X["valid"])
-    assert bool(sel[0, 0]) and int(claim[0, 0]) >= 0, (sel, claim)
-    return int(X["ids"][0, 0, int(claim[0, 0])])
+def _llf_pick(sim):
+    """한 대 (UAV 0) LLF 매칭 (policies/rescue_assign.py, env 와 같은 관측 입력) 이 고른 생존자."""
+    from policies import rescue_assign as ra
+    sim._set_decide_order()
+    slot = ra.llf(ra.view(sim.rl_observation()), [0])[0]
+    return sim.victim_slots[0][slot]
 
 
 def check_rule_slack():
@@ -249,9 +237,9 @@ def check_rule_slack():
     m = sim.rescue_mask(0)
     pick = sim.victim_slots[0][rule_rescue(sim, 0, m)]
     assert pick == v1, (pick, d)                                  # EDF (마감 빠른 쪽) 였다면 v2
-    assert _front_claim(sim) == pick
+    assert _llf_pick(sim) == pick
     print(f"[8] single-UAV rule = least slack: v1 (tau 100, d {d[v1]}, slack 20) over v2 (tau 90, d {d[v2]}, slack 80) "
-          f"-> v{pick + 1}; role_front (D_0 = {{A}}) claim = same")
+          f"-> v{pick + 1}; single-UAV LLF = same")
 
 
 def check_rule_slack_tie():
@@ -266,10 +254,10 @@ def check_rule_slack_tie():
     assert d == {far: 10, near: 2} and (far, near) == (0, 1), d
     sim.events = [{"2"}]
     pick = sim.victim_slots[0][rule_rescue(sim, 0, sim.rescue_mask(0))]
-    front = _front_claim(sim)
-    assert pick == front == far, (pick, front)                   # (slack, 거리) 순이었다면 near
+    llf = _llf_pick(sim)
+    assert pick == llf == far, (pick, llf)                       # (slack, 거리) 순이었다면 near
     print(f"[9] slack tie (50 = 50): rule_rescue -> survivor {pick} (d {d[far]}, lower id) over survivor {near} (d {d[near]}); "
-          f"role_front (D_0 = {{A}}) claim = {front}")
+          f"single-UAV LLF = {llf}")
 
 
 if __name__ == "__main__":

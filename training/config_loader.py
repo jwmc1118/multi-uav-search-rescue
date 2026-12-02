@@ -9,10 +9,8 @@
 합친 뒤 model.custom_model_config.gnn.s_max (그래프 S 노드 수 = 할당 행동의 생존자 슬롯 수) 를 env_config.s_max 로 넣는다 (한 곳에서만 설정).
 최상위 role_gamma (role SMDP 할인 γ_r) 는 model.custom_model_config.role_gamma 로 복사한다 (RLlib 이 모르는 최상위 키라
 train.py 가 빼므로, training/role/ppo.py 가 policy config 의 이 값으로 role advantage 를 계산). 최상위 gamma 는 task SMDP 할인 · RLlib 설정.
-생존자 골든타임 최댓값 > max_episode_len 이면 ValueError (check_golden_time).
-env_config.explore.order_dist_alpha (explore 1 단계 차례의 α) 는 model.custom_model_config.order_dist_alpha 로, env_config.order.role
-(role 결정 순서, policies/decision_order.py resolve_order) 은 model.custom_model_config.order_role 로 복사한다 (env · 그리디 · 모델
-순차 디코딩이 같은 값을 쓰게).
+env_config.cbba (CBBA 설정, env 기본값 위에) 는 model.custom_model_config.cbba 로 복사한다 (sync_cbba — rescue cbba 조합에서 모델이
+탐색 단계 그래프 · fallback 을 재현할 때 env 와 같은 CBBA 를 돌리게, policies/rescue_assign.py).
 """
 import copy
 import os
@@ -69,27 +67,11 @@ def load_config(paths=None):
     if s_max is not None and isinstance(cfg.get("env_config"), dict):
         cfg["env_config"]["s_max"] = int(s_max)
     if isinstance(cfg.get("env_config"), dict):
-        sync_order(cfg["env_config"], cfg.setdefault("model", {}).setdefault("custom_model_config", {}))
+        sync_cbba(cfg["env_config"], cfg.setdefault("model", {}).setdefault("custom_model_config", {}))
     if cfg.get("role_gamma") is not None:
         cfg.setdefault("model", {}).setdefault("custom_model_config", {})["role_gamma"] = float(cfg["role_gamma"])
     check_task_rewards(cfg)
-    check_golden_time(cfg)
     return cfg
-
-
-def check_golden_time(cfg):
-    """생존자 골든타임 최댓값 (env_config.target_golden_time, int 또는 [min, max]) 이 max_episode_len (T_max) 보다 크면 ValueError.
-    관측 us_slack = (τ - t - d) / T_max 를 [-1, 1] 로 자르므로, τ - t > T_max 면 1 에서 잘린 생존자끼리 순서가 사라져 모델 안
-    greedy 구조 재현 (models/role/net.py _greedy_rescue) 이 env rule_rescue 와 다른 생존자를 고를 수 있다."""
-    env = cfg.get("env_config") or {}
-    gt, t_max = env.get("target_golden_time"), env.get("max_episode_len")
-    if gt is None or t_max is None:
-        return
-    g_max = max(gt) if isinstance(gt, (list, tuple)) else gt
-    if float(g_max) > float(t_max):
-        raise ValueError(f"env_config.target_golden_time 최댓값 {g_max} > max_episode_len {t_max} — 모델 내 greedy 재현의 us_slack "
-                         f"순서가 env 와 달라질 수 있음 (us_slack = (τ - t - d) / T_max 를 1 에서 자름). target_golden_time 을 "
-                         f"max_episode_len 이하로")
 
 
 def check_task_rewards(cfg):
@@ -99,15 +81,9 @@ def check_task_rewards(cfg):
         print(f"[config] warning: rewards.task w_x={tk['w_x']} <= w_q={tk['w_q']} — 만료로 대기 패널티를 피하는 쪽이 유리해질 수 있음")
 
 
-def order_alpha(env_config):
-    """env_config.explore.order_dist_alpha (없으면 env 기본값)."""
-    from env.role.explore import EXPLORE_DEFAULTS
-    return float(((env_config or {}).get("explore") or {}).get("order_dist_alpha", EXPLORE_DEFAULTS["order_dist_alpha"]))
-
-
-def sync_order(env_config, model_config):
-    """모델 순차 디코딩의 α · role 순서 = env 의 값 (model_config = custom_model_config, 제자리 수정)."""
-    model_config["order_dist_alpha"] = order_alpha(env_config)
-    model_config["order_role"] = str(((env_config or {}).get("order") or {}).get("role") or "auto")
+def sync_cbba(env_config, model_config):
+    """모델의 CBBA 설정 = env 의 값 (env/role/simulation.py CBBA_DEFAULTS 위에 env_config.cbba, model_config =
+    custom_model_config, 제자리 수정)."""
+    from env.role.simulation import CBBA_DEFAULTS
+    model_config["cbba"] = dict(CBBA_DEFAULTS, **((env_config or {}).get("cbba") or {}))
     return model_config
-

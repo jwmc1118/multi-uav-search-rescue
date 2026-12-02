@@ -8,8 +8,11 @@ task = 하위 할당 (S 노드 생존자 0 .. T-1 / F 노드 덩어리 T .. T+K-
 학습 forward 는 SampleBatch.ACTIONS (폭 2N, 순서 role | task) 로 디코딩을 재생해 같은 logits 를 만든다.
 task 행동 하나를 rescue 네트워크 (S 칸) / explore 네트워크 (F 칸) 가 나눠 쓴다 (한 step 에 UAV 당 둘 중 하나만 결정).
 value_function() = 실제 스케일 {'role', 'rescue', 'explore'} (B, N) (네트워크별 critic V^role / V^res / V^exp),
-value_function_norm() = critic 출력 그대로. greedy = True 면 (평가) 모든 네트워크 argmax.
+value_function_norm() = critic 출력 그대로. greedy = True 면 (평가) 모든 네트워크 argmax. need_values = False 면 critic 을
+계산하지 않는다 (value 0 — 행동만 쓰는 eval_common/light_policy.py, 행동 · logits 는 같음).
 """
+import contextlib
+
 import numpy as np
 import torch
 import torch.nn as nn
@@ -50,6 +53,7 @@ class RoleModel(TorchModelV2, nn.Module):
         self.net = RoleNet(self.n_agents, self.max_targets, self.k_max, S, C, orig["state"].shape[-1],
                            role_dims(orig), model_config.get("custom_model_config", {}))
         self.greedy = False
+        self.need_values = True                                # False = critic 계산 안 함 (행동만 쓰는 평가, value 0)
         self._values = self._values_norm = None
         self.last_out = None                                   # GUI / 분석용 (마지막 forward 결과)
         per_agent = Box(-np.inf, np.inf, (self.n_agents,), np.float32)
@@ -61,7 +65,9 @@ class RoleModel(TorchModelV2, nn.Module):
         obs = input_dict["obs"]
         if not isinstance(obs, dict):
             obs = restore_original_dimensions(obs, self.obs_space, "torch")
-        ob = stack_role_obs(obs)
+        prof = self.net.profile                       # 결정 시간 단계 측정 (평가만): 모델 입력 쌓기 = GNN 관측
+        with (prof.section("obs_gnn") if prof is not None else contextlib.nullcontext()):
+            ob = stack_role_obs(obs)
         N = self.n_agents
         B = ob["role_self"].shape[0]
         taken = input_dict.get(SampleBatch.ACTIONS)
@@ -70,7 +76,7 @@ class RoleModel(TorchModelV2, nn.Module):
             taken = torch.as_tensor(np.asarray(taken), device=ob["role_self"].device)
         if torch.is_tensor(taken) and taken.dim() == 2 and taken.shape[1] == 2 * N:
             taken_d = {"role": taken[:, :N].long(), "task": taken[:, N:].long()}
-        out = self.net(ob, taken=taken_d, greedy=self.greedy)
+        out = self.net(ob, taken=taken_d, greedy=self.greedy, values=self.need_values)
         self._values, self._values_norm = out["values"], out["values_norm"]
         self.last_out = out
         lg, act = out["logits"], out["actions"]

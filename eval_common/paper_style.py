@@ -3,9 +3,11 @@
     apply_style()                 serif (Times 계열 -> Nimbus Roman -> STIX), mathtext stix, 축 라벨 8.5 pt, 눈금 7.5 pt,
                                   위 · 오른쪽 테두리 없음, 얇은 격자
     figure(width="single"|"double", height)   단단 3.5 in / 양단 7.16 in
-    policy_styles(labels)         정책 label 별 고정 색 · 마커 (Okabe–Ito 기반, 흑백 인쇄에서도 구분 — COMBO_STYLE 의 조합 이름은
-                                  항상 같은 색, 그 밖은 남은 색 순서)
-    LABEL, fmt(x, digits)         지표 표시 이름, 표 숫자 형식 (nan -> --)
+    method_styles(names, style)   방법별 고정 스타일 {color, linestyle, hatch, marker} — mc.yaml style (방법 이름 -> 설정), 없는 키 ·
+                                  없는 방법은 기본값 (남은 색 순서, 실선, 빗금 없음) — 모든 그림에서 같은 방법은 같은 스타일
+    COMBO_STYLE                   학습 로그 기준선 색 (training/behavior.py BASELINES)
+    LABEL, BETTER, fmt(x, digits) 지표 키 -> 논문 표기, 좋은 방향 (+1 높을수록 / -1 낮을수록 — 표 굵게 · 학습 seed 분리 판정), 표 숫자
+                                  형식 (nan -> --)
     save(fig, path_no_ext, data_rows)   PDF (벡터) + PNG (300 dpi) + 원자료 CSV (같은 이름)
 그림 안에는 제목을 넣지 않는다 (캡션은 논문에서).
 """
@@ -22,26 +24,32 @@ from eval_common.io import write_csv  # noqa: E402
 WIDTH = {"single": 3.5, "double": 7.16}
 OKABE_ITO = {"black": "#000000", "orange": "#E69F00", "skyblue": "#56B4E9", "green": "#009E73",
              "yellow": "#F0E442", "blue": "#0072B2", "vermillion": "#D55E00", "purple": "#CC79A7", "gray": "#7F7F7F"}
-COMBO_STYLE = {"greedy_greedy_greedy": (OKABE_ITO["gray"], "s"), "cbba_cbba_greedy": (OKABE_ITO["vermillion"], "v"),
-               "learn_greedy_greedy": (OKABE_ITO["orange"], "^"), "learn_cbba_greedy": (OKABE_ITO["green"], "D"),
-               "learn_learn_learn": (OKABE_ITO["blue"], "o"), "learn_learn_learn_rf": (OKABE_ITO["purple"], "P"),
-               "learn_cbba_learn": (OKABE_ITO["skyblue"], "X"), "learn_greedy_learn": (OKABE_ITO["yellow"], "h")}
-_EXTRA = [(OKABE_ITO["black"], m) for m in ("*", "p", "d", "<", ">")]   # 그 밖의 label (순서대로, 다 쓰면 처음부터)
+COMBO_STYLE = {                # 9 조합 learn_<rescue>_<explore>: 색 = 조합, 마커 = explore (learn o, utility ^, minpos s)
+    "learn_learn_learn": (OKABE_ITO["blue"], "o"), "learn_learn_utility": (OKABE_ITO["purple"], "^"),
+    "learn_learn_minpos": (OKABE_ITO["black"], "s"),
+    "learn_llf_learn": (OKABE_ITO["yellow"], "o"), "learn_llf_utility": (OKABE_ITO["orange"], "^"),
+    "learn_llf_minpos": (OKABE_ITO["vermillion"], "s"),
+    "learn_cbba_learn": (OKABE_ITO["skyblue"], "o"), "learn_cbba_utility": (OKABE_ITO["green"], "^"),
+    "learn_cbba_minpos": (OKABE_ITO["gray"], "s")}
+_EXTRA = [OKABE_ITO[c] for c in ("black", "purple", "vermillion", "skyblue", "yellow", "gray")]   # style 이 없는 방법 (순서대로)
+STAGE_NAMES = {"belief": "Belief / events", "dist": "BFS distances", "frontier": "Frontier clustering",   # 결정 시간 단계
+               "obs_gnn": "GNN observation", "infer": "Network inference", "assign": "Rescue assignment",  # (env/role/stage_timer.py)
+               "explore": "Exploration assignment"}
 LABEL = {"rescue_rate": "Rescue rate", "expire_rate": "Expire rate", "discover_rate": "Discover rate",
          "explored": "Explored ratio", "episode_len": "Episode length", "rescue_time_mean": "Mean rescue time",
          "discover_to_rescue_mean": "Mean rescue time (discovery → rescue)", "undiscovered": "Undiscovered survivors",
          "golden_slack_mean": "Golden-time slack", "same_cell": "Same-cell overlaps", "conflict_cross": "Cross-group conflicts",
-         "escalations": "Escalations", "rescued_per_uav": "Rescued per UAV", "infer_ms_per_decision": "Inference (ms/decision)",
+         "escalations": "Escalations", "rescued_per_uav": "Rescued per UAV", "infer_ms_per_uav": "Inference (ms / UAV decision)",
          "trunc_decisions_S": "Truncated decisions (S)", "trunc_frac_S": "Truncated-decision ratio (S)",
          "dropped_S": "Dropped candidates (S)", "dropped_S_per_dec": "Dropped per decision (S)",
          "dropped_urgent_S": "Dropped urgent (S)", "best_dropped_S": "Least-slack choice dropped (S)",
          "trunc_decisions_K": "Truncated decisions (K)", "trunc_frac_K": "Truncated-decision ratio (K)",
          "dropped_K": "Dropped blobs (K)", "dropped_K_cells": "Dropped frontier cells (K)",
          "s_nodes_overflow": "S-node overflow", "ub_loose": r"Upper bound $UB_\mathrm{loose}$",
-         "ub_greedy": r"$UB_\mathrm{greedy}$", "rescue_over_ub": r"Rescue rate / $UB_\mathrm{loose}$",
+         "ub_edf": r"$UB_\mathrm{EDF}$", "rescue_over_ub": r"Rescue rate / $UB_\mathrm{loose}$",
          "group_size_mean": "Mean comm. group size", "n_groups_mean": "Mean number of groups",
-         "isolated_frac": "Isolated-UAV ratio", "expire_undiscovered_rate": "Expired undiscovered",
-         "expire_unassigned_rate": "Expired unassigned", "expire_assigned_rate": "Expired while assigned",
+         "isolated_frac": "Isolated-UAV ratio", "expire_undiscovered_rate": "Expired (undiscovered)",
+         "expire_unassigned_rate": "Expired (discovered, unassigned)", "expire_assigned_rate": "Expired (assigned)",
          "conflict_concurrent": "Concurrent chases", "conflict_concurrent_same_group": "Concurrent chases (same group)",
          "conflict_concurrent_cross_group": "Concurrent chases (cross-group)", "wasted_trips": "Wasted trips",
          "wasted_steps": "Wasted steps", "conflict_reward": "Reward-rule conflicts", "rescue_decisions": "Rescue decisions",
@@ -51,18 +59,40 @@ LABEL = {"rescue_rate": "Rescue rate", "expire_rate": "Expire rate", "discover_r
          "wasted_trips_per_dec": "Wasted trips / decision", "wasted_steps_per_dec": "Wasted steps / decision",
          "conflict_reward_per_dec": "Reward-rule conflicts / decision",
          "cbba_rounds": "CBBA rounds / call", "cbba_cap_hits": "CBBA round-cap hits", "rescue_fallback": "Rescue fallbacks",
+         "rescue_fallback_explore": "Rescue fallbacks → explore", "rescue_fallback_return": "Rescue fallbacks → return",
+         "rule_unassigned": "Unassigned (rule role)", "rule_unassigned_explore": "Unassigned → explore",
+         "rule_unassigned_return": "Unassigned → return",
          "cbba_rounds_max": "CBBA rounds (max)", "expired": "Expired survivors", "discover_time_mean": "Discovery time",
-         "decision_ms": "Decision time (ms / event)"}
+         "decision_ms": "Decision time (ms / event)", "dist_clip_frac": "Clipped distance ratio", "decision_events": "Decision events / episode",
+         **{f"t_{k}_ms": f"{v} (ms / event)" for k, v in STAGE_NAMES.items()}}
+_HIGHER = ("rescue_rate", "discover_rate", "explored", "rescued_per_uav", "golden_slack_mean", "rescue_over_ub")
+_LOWER = ("expire_rate", "expire_undiscovered_rate", "expire_unassigned_rate", "expire_assigned_rate", "expired", "undiscovered",
+          "discover_time_mean", "discover_to_rescue_mean", "rescue_time_mean", "episode_len", "conflict_concurrent",
+          "conflict_concurrent_same_group", "conflict_concurrent_cross_group", "wasted_trips", "wasted_steps", "conflict_reward",
+          "conflict_concurrent_per_dec", "conflict_concurrent_same_group_per_dec", "conflict_concurrent_cross_group_per_dec",
+          "wasted_trips_per_dec", "wasted_steps_per_dec", "conflict_reward_per_dec", "same_cell", "conflict_cross",
+          "decision_ms", "infer_ms_per_uav", "unresolved_end_rate", *(f"t_{k}_ms" for k in STAGE_NAMES))
+BETTER = {**{k: 1 for k in _HIGHER}, **{k: -1 for k in _LOWER}}   # 지표의 좋은 방향 (없는 지표 = 방향 없음: 굵게 · 분리 판정 안 함)
 ROLE_COLORS = {"explore": OKABE_ITO["skyblue"], "rescue": OKABE_ITO["orange"], "return": OKABE_ITO["gray"]}
 
 
-def policy_styles(labels):
-    """{label: {"color", "marker"}} — 조합 이름 (COMBO_STYLE) 은 항상 같은 색, 그 밖의 label 은 순서대로 남은 색."""
+STYLE_KEYS = {"color": None, "linestyle": "-", "hatch": None, "marker": "o"}   # mc.yaml style 의 키와 기본값
+
+
+def method_styles(names, style=None):
+    """{방법 이름: {color, linestyle, hatch, marker}} — style (mc.yaml style: 방법 이름 -> 일부 키) 위에 기본값 (색은 style 이 없는
+    방법만 _EXTRA 순서). 모르는 키는 ValueError."""
+    style = style or {}
     extra = itertools.cycle(_EXTRA)
     out = {}
-    for lab in labels:
-        c, m = COMBO_STYLE[lab] if lab in COMBO_STYLE else next(extra)
-        out[lab] = {"color": c, "marker": m}
+    for n in names:
+        given = dict(style.get(n) or {})
+        bad = set(given) - set(STYLE_KEYS)
+        if bad:
+            raise ValueError(f"style.{n}: 모르는 키 {sorted(bad)} — {list(STYLE_KEYS)}")
+        st = dict(STYLE_KEYS, **given)
+        st["color"] = st["color"] or next(extra)
+        out[n] = st
     return out
 
 

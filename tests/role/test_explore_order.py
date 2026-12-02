@@ -1,22 +1,23 @@
-"""explore 1 단계 차례 (점수 (N_m / (n_m + 1)) / (d_jm + 1)^α) · fallback · 2 단계 거리 Hungarian 점검 — ray 불필요.
+"""탐색 1 단계 규칙 (utility 점수 (N_m / (n_m + 1)) / (d_im + 1)^α · MinPos) · 2 단계 거리 Hungarian 점검 — ray 불필요.
 
     python -m tests.role.test_explore_order
 
- [1] explore_front 단위: UAV 1 이 큰 덩어리 A (100 칸) 를 맡은 상태에서 UAV 2 차례, A 거리 10 · 작은 빈 덩어리 B (6 칸) 거리 5 ->
-     α = 1 이면 A (50 / 11 > 6 / 6, 빈 덩어리 우선 없음). 같은 덩어리면 가장 가까운 UAV 가 차례. α 를 키우면 가까운 덩어리 쪽으로.
-     동률은 큰 덩어리 -> 슬롯 순 -> 거리 -> UAV 번호
- [2] env 장면 (그리디): UAV 옆 8 칸 덩어리 vs 먼 30 칸 덩어리 -> α 0 이면 큰 덩어리, α 1 이면 가까운 덩어리
- [3] rule_explore fallback (담당 후보 없음): 점수 최대 덩어리 (α 1 -> 먼 큰 덩어리, α 2 -> 가까운 작은 덩어리)
- [4] 2 단계: 비용 행렬 = 구간까지 BFS 최소 거리, 배정 = 총 거리 합 최소 (전수 비교), 기존 goal 이 든 구간 우대 없음
+ [1] MinPos (policies/role_rules.py rule_minpos, Bautin et al. 2012): UAV A, B / 덩어리 X, Y — A 는 X 에, B 는 Y 에 가장 가까움 ->
+     A -> X, B -> Y (env 1 단계, 번호 순). 순위 동률 (둘 다 0) 이면 거리로 (가까운 덩어리). 다른 EXPLORE UAV 가 X 에 더 가까우면
+     X 의 순위 1 -> 더 먼 Y (순위 0). 앞 차례의 선택은 순위에 영향 없음 (n_m 은 2 단계용으로만 갱신)
+ [2] utility 단위: 번호 순으로 고르고, 앞 UAV 가 고른 덩어리의 n_m 이 다음 UAV 점수에 반영 — 큰 덩어리 A (12 칸) 를 UAV 0 이 고르면
+     UAV 1 에게 A 점수가 반으로 줄어 작은 덩어리 B 로 (갱신이 없으면 둘 다 A)
+ [3] env 장면 (utility): UAV 옆 8 칸 덩어리 vs 먼 30 칸 덩어리 -> α 0 이면 큰 덩어리, α 1 이면 가까운 덩어리
+ [4] rule_explore: 점수 최대 덩어리 (α 1 -> 먼 큰 덩어리, α 2 -> 가까운 작은 덩어리)
+ [5] 2 단계: 비용 행렬 = 구간까지 BFS 최소 거리, 배정 = 총 거리 합 최소 (전수 비교), 기존 goal 이 든 구간 우대 없음
 """
 import itertools
 import os
 
 import numpy as np
-import torch
 
 from env.core.modes import Mode
-from policies.decision_order import explore_front
+from policies.role_rules import RuleDecider, rule_explore, rule_minpos
 from tests.role.test_events_targeted import fresh
 from tests.role.test_explore import line, place, set_front, tick
 
@@ -24,35 +25,68 @@ E = Mode.EXPLORE.value
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-def front(alpha, d_cells, size, n, dmax=100.0):
-    """UAV 1 대 (또는 여러 대, 한 그룹) · 덩어리 K 개 텐서로 explore_front."""
-    d = torch.as_tensor(np.asarray(d_cells, np.float32) / dmax)[None]              # (1, N, K)
-    N, K = d.shape[1:]
-    sz = torch.as_tensor(np.tile(np.asarray(size, np.float32), (N, 1)))[None]
-    nn_ = torch.as_tensor(np.tile(np.asarray(n, np.float32), (N, 1)))[None]
-    group = torch.ones(1, N, N, dtype=torch.bool)
-    rem = torch.ones(1, N, dtype=torch.bool)
-    emask = torch.ones(1, N, K, dtype=torch.bool)
-    sel, claim = explore_front(group, rem, emask, d, sz, nn_, alpha, torch.tensor([dmax]))
-    j = int(np.flatnonzero(sel[0].numpy())[0])
-    return j, int(claim[0, j])
+def stage1(sim, uavs, explore_fn):
+    """uavs 를 EXPLORE 로 재결정 (주기) — 1 단계는 explore_fn. 반환 {UAV: 고른 덩어리 id}, 1 단계 차례."""
+    g = RuleDecider()
+    sim.events = [{"periodic"} if i in uavs else set() for i in range(sim.n_agents)]
+    sim._set_decide_order()
+    sim.mask_violation_step = 0
+    sim._decide(lambda i, m: E, lambda i, m: g.rescue(sim, i, m), explore_fn, lambda i, m: g.explore_sub(sim, i, m))
+    return {i: sim.agents[i].blob for i in uavs}, [j for st, j in sim.decision_seq if st == "s1"]
 
 
-def check_front_unit():
-    # spec: UAV 1 이 A (100 칸) 를 맡음 (n_A = 1), UAV 2 차례: A 거리 10, B (6 칸, 빈 덩어리) 거리 5
-    assert front(1.0, [[10, 5]], [100, 6], [1, 0])[1] == 0                       # A: 50 / 11 = 4.55 > B: 6 / 6 = 1
-    # 같은 덩어리 하나, UAV 2 대 -> 가까운 UAV (거리 3) 가 차례
-    assert front(1.0, [[7], [3]], [20], [0]) == (1, 0)
-    # α 를 키우면 가까운 쪽: 덩어리 0 (30 칸, 40) / 1 (10 칸, 2)
-    got = {a: front(a, [[40, 2]], [30, 10], [0, 0])[1] for a in (0.0, 0.2, 1.0, 2.0)}
-    assert got == {0.0: 0, 0.2: 0, 1.0: 1, 2.0: 1}, got
-    # 동률: 점수 같으면 큰 덩어리 (덩어리 0: 20 칸 / n 1 -> 10, 덩어리 1: 10 칸 / n 0 -> 10, 거리 같음)
-    assert front(1.0, [[4, 4]], [20, 10], [1, 0])[1] == 0
-    # 점수 · 크기 같음 -> 슬롯 순, 같은 덩어리 같은 거리 -> 번호 작은 UAV
-    assert front(1.0, [[3, 3]], [10, 10], [0, 0]) == (0, 0)
-    assert front(1.0, [[5, 9], [5, 9]], [10, 10], [0, 0]) == (0, 0)
-    print(f"[1] explore_front: A (100 cells, held by 1, d 10) vs empty B (6 cells, d 5) -> A (50/11 > 6/6); same blob -> nearest "
-          f"UAV; claimed blob by α {got} (larger α -> nearer); ties -> larger blob, slot, distance, index")
+def blob_id(sim, cell):
+    return next(b.id for b in sim.clusters_of(0) if cell in b.cell_set())
+
+
+def minpos_sim(pos, components=None):
+    sim = fresh(len(pos), components=components or {"role": "learn", "rescue": "learn", "explore": "minpos"})
+    sim.time = 0
+    place(sim, pos)
+    set_front(sim, line(10, 8, 12) | line(10, 28, 32))                  # X = 열 8-12, Y = 열 28-32 (같은 크기)
+    tick(sim)
+    return sim
+
+
+def check_minpos_unit():
+    mp = lambda sim: (lambda i, m: rule_minpos(sim, i, m))
+    sim = minpos_sim([(10, 2), (10, 38)])                               # A 는 X 쪽, B 는 Y 쪽
+    X, Y = blob_id(sim, (10, 8)), blob_id(sim, (10, 28))
+    got, order = stage1(sim, [0, 1], mp(sim))
+    assert got == {0: X, 1: Y} and order == [0, 1], (got, order)
+    sim = minpos_sim([(10, 18), (25, 5)])                               # A: X d 6 / Y d 10, B (RESCUE 중, EXPLORE 아님) 무관
+    sim.agents[1].mode = Mode.RETURN
+    got1, _ = stage1(sim, [0], mp(sim))
+    assert got1[0] == blob_id(sim, (10, 8)), got1                       # 순위 둘 다 0 -> 거리 (X)
+    sim = minpos_sim([(10, 18), (10, 9)])                               # B 는 X 위 (EXPLORE, 재결정 안 함): A 에게 X 순위 1
+    sim.agents[1].mode, sim.agents[1].blob = Mode.EXPLORE, blob_id(sim, (10, 8))
+    tick(sim)
+    got2, _ = stage1(sim, [0], mp(sim))
+    assert got2[0] == blob_id(sim, (10, 28)), got2                     # X 는 더 가깝지만 순위 1 -> Y (순위 0)
+    sim = minpos_sim([(10, 3), (10, 4)])                                # 둘 다 X 쪽 (B 가 X 에 1 칸 더 가까움)
+    got3, _ = stage1(sim, [0, 1], mp(sim))
+    X3 = blob_id(sim, (10, 8))
+    assert got3 == {0: X3, 1: X3}, got3                                 # A: X · Y 순위 1 · 1 -> 거리로 X, B: X 순위 0 — A 가 X 를
+                                                                        #   먼저 골랐어도 B 의 순위는 위치로만 (utility 와 달리 나눠 갖지 않음)
+    print(f"[1] MinPos: A nearest X / B nearest Y -> A->X, B->Y (order {order}); rank tie (0, 0) -> nearer blob X; another "
+          f"EXPLORE UAV closer to X -> A takes Y (rank 0) though X is nearer; both near X -> both X (ranks from positions only, "
+          f"not earlier picks)")
+
+
+def check_utility_unit():
+    sim = fresh(2, components={"role": "learn", "rescue": "learn", "explore": "utility"}, explore={"order_dist_alpha": 1.0})
+    sim.time = 0
+    place(sim, [(10, 20), (10, 21)])
+    set_front(sim, line(5, 15, 26) | line(15, 17, 24))                  # A 12 칸 · B 8 칸, 두 UAV 모두 거리 5
+    tick(sim)
+    A, B = blob_id(sim, (5, 15)), blob_id(sim, (15, 17))
+    got, order = stage1(sim, [0, 1], lambda i, m: rule_explore(sim, i, m))
+    a, b = (next(x for x in sim.clusters_of(0) if x.id == k) for k in (A, B))
+    sc = lambda i, blob, n: (len(blob.cell_set()) / (n + 1)) / (sim.blob_dist(i, blob) + 1)
+    assert order == [0, 1] and got == {0: A, 1: B}, (order, got)
+    assert sc(1, a, 0) > sc(1, b, 0) and sc(1, a, 1) < sc(1, b, 0)       # 갱신이 없었다면 UAV 1 도 A
+    print(f"[2] utility: id order {order}; UAV 0 takes A (score {sc(0, a, 0):.2f}), n_A -> 1 so UAV 1's A score "
+          f"{sc(1, a, 0):.2f} -> {sc(1, a, 1):.2f} < B {sc(1, b, 0):.2f} -> UAV 1 takes B")
 
 
 def two_blob_sim(alpha, near=8):
@@ -78,17 +112,15 @@ def check_env_scene():
         _, s1 = run_decide(sim, role={0: E}, ev="periodic")
         out[a] = (blob_of(sim, 0), s1)
     assert out[0.0][0] == "far" and out[1.0][0] == "near", out
-    print(f"[2] env greedy scene (UAV next to an 8-cell blob, 30-cell blob far away): α 0 -> {out[0.0][0]} (large) blob, "
+    print(f"[3] env utility scene (UAV next to an 8-cell blob, 30-cell blob far away): α 0 -> {out[0.0][0]} (large) blob, "
           f"α 1 -> {out[1.0][0]} blob")
 
 
-def check_fallback():
-    from policies.role_rules import rule_explore
+def check_rule_explore():
     res, scores = {}, {}
     for a in (1.0, 2.0):
         sim = two_blob_sim(a, near=3)                                 # 가까운 3 칸 (d 2) / 먼 30 칸 (d 17)
         sim.agents[0].mode = Mode.EXPLORE
-        sim.cur_xclaim = {}
         slots = sim.clusters_of(0)
         k = rule_explore(sim, 0, sim.explore_mask(0))
         res[a] = "near" if len(slots[k].cell_set()) == 3 else "far"
@@ -96,7 +128,7 @@ def check_fallback():
         scores[a] = {k_: round(v, 3) for k_, v in sc.items()}
         assert res[a] == max(sc, key=sc.get), (a, res, sc)
     assert res == {1.0: "far", 2.0: "near"}, res
-    print(f"[3] rule_explore fallback (no claim): best score blob -> α 1 {res[1.0]} {scores[1.0]}, α 2 {res[2.0]} {scores[2.0]}")
+    print(f"[4] rule_explore: best score blob -> α 1 {res[1.0]} {scores[1.0]}, α 2 {res[2.0]} {scores[2.0]}")
 
 
 def check_stage2_distance():
@@ -129,13 +161,14 @@ def check_stage2_distance():
     sim2.agents[0].goal = (15, 30)
     got2 = distance_hungarian(sim2, [0, 1], segs2)
     assert base == got2 == {0: 0, 1: 1}, (base, got2)
-    print(f"[4] stage 2: cost = BFS min distance {D.astype(int).tolist()}, assignment {got} = min total "
+    print(f"[5] stage 2: cost = BFS min distance {D.astype(int).tolist()}, assignment {got} = min total "
           f"{int(sum(D[i, got[i]] for i in members))}; own goal in the other segment -> assignment unchanged {got2} (no goal bonus)")
 
 
 if __name__ == "__main__":
-    check_front_unit()
+    check_minpos_unit()
+    check_utility_unit()
     check_env_scene()
-    check_fallback()
+    check_rule_explore()
     check_stage2_distance()
     print("test_explore_order: all ok")

@@ -4,6 +4,7 @@ bootstrap 은 seed 고정 (재현 가능), 평균의 percentile CI.
 cohen_dz(d)    효과 크기 Cohen's d_z = 평균(d) / 표준편차(d) (ddof 1) + bootstrap percentile CI (같은 resample 방식)
 diff_stats(d)  main_mc 여러 정책 짝 비교 (쌍 A - B 의 seed 별 차이 d): 평균 · bootstrap CI, win / tie / loss 개수, Wilcoxon p
                (차이가 전부 0 이면 1), d_z (표준편차 0 이면 nan). holm(p 목록) = Holm-Bonferroni 보정 p (nan 은 그대로, 개수에서 뺌)
+welch_ci(a, sample_a, b, sample_b)   평균 차이 a - b 의 Welch t (1 - alpha) CI — 한쪽을 상수 (분산 0) 로 볼 수 있음
 """
 import warnings
 
@@ -84,3 +85,22 @@ def holm(ps):
         run = max(run, min(1.0, (m - k) * ps[i]))
         out[i] = run
     return [float(x) for x in out]
+
+
+def welch_ci(a, sample_a, b, sample_b, alpha=0.05):
+    """평균 차이 mean(a) - mean(b) 와 Welch t (1 - alpha) CI. sample_* = 분산을 낼 표본 (None = 상수 — 분산 0, 그 쪽 항은 식에서
+    빠짐). 자유도 = Welch–Satterthwaite (한쪽이 상수면 다른 쪽 n - 1). 둘 다 분산 0 이면 (차이, 차이). scipy 없으면 정규 근사 z."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    diff = float(a.mean() - b.mean())
+    terms = [(float(np.var(x, ddof=1)) / len(x), len(x)) for x in (sample_a, sample_b) if x is not None and len(x) >= 2]
+    se2 = sum(v for v, _ in terms)
+    if se2 <= 0:
+        return diff, diff, diff
+    df = se2 ** 2 / sum(v ** 2 / (n - 1) for v, n in terms if v > 0)
+    try:
+        from scipy.stats import t as _t
+        q = float(_t.ppf(1 - alpha / 2, df))
+    except ImportError:
+        q = 1.959963984540054
+    h = q * se2 ** 0.5
+    return diff, diff - h, diff + h

@@ -8,14 +8,15 @@
     평가 env (mc_evaluation *_mc.yaml) 는 시뮬레이션 env_config 만 두므로, 세 파일을 합친
     env_config 를 학습용 합친 env_config 에서 뺀 부분 (OMIT: gui.*) 을 제외하고 비교 — key 집합 · 값 같음 (보상 포함).
     값이 다른 key 를 출력하고, 허용 목록 (ALLOWED, 사본별 — 지금은 모두 GUI 관련: gui.*, depot) 밖의 값
-    차이가 있으면 실패. 다르게 둘 키는 ALLOWED 에 추가
+    차이가 있으면 실패. 다르게 둘 키는 ALLOWED 에 추가. memory.enabled (TRAIN_ONLY) 는 학습용 env.yaml 에만 있고 GUI · 평가 사본에는
+    없어야 한다 (평가 = 모델 메타데이터, GUI = Memory 선택 / 모델 메타데이터) — 비교에서 뺀다
 [2] load_config 는 dict 를 key 단위로 깊게 합친다 (role.yaml 과 task.yaml 의 env_config.rewards 가 함께 남음), list / 값은 교체
 [3] 보상 설정 키: role w_x / terminal_unrescued_as_expired / w_d / discover_margin / w_sw (role.yaml), task w_u / w_q / w_x /
     w_dup / w_ts (task.yaml), events period (env.yaml 에는 rewards 없음). role_gamma 는
     load_config 가 model.custom_model_config.role_gamma 로 넣는다 (role 보상 키는 정확히 이 다섯 개)
 [4] 구조: 학습 구성요소 키 (components) 는 학습용 env.yaml 에만, policy_mode 없음, 네트워크 설정은 role.yaml / task.yaml 에만, env.yaml env_config.memory,
-    task 보상 값 = 코드 기본값 (w_u 1 · w_q 1 · w_x 2 · w_dup 0.5 · w_ts 0.2), eval every 25 · n_seeds 10
-[5] 골든타임 최댓값 <= max_episode_len (학습 / GUI / 평가 config), 넘으면 load_config 가 ValueError (us_slack 순서 — 모델 greedy 재현)
+    (학습용 {enabled, T_age}, GUI · 평가 사본 {T_age}), task 보상 값 = 코드 기본값 (w_u 1 · w_q 1 · w_x 2 · w_dup 0.5 · w_ts 0.2),
+    eval every 25 · n_seeds 10
 """
 import os
 
@@ -32,6 +33,7 @@ GUI_KEYS = {"model", "env_config", "main"}                     # GUI 사본에 �
 GUI_ONLY = ("main.",)                                           # GUI 사본에만 있는 key (main_gui.py 화면 설정)
 ALLOWED = {"_gui": ("env_config.gui.", "env_config.depot"),      # 사본별 값 차이 허용 key (접두사, GUI · 실행 관련)
            "_mc": ("gui.", "depot")}       # — 다르게 둘 key 는 여기에 추가
+TRAIN_ONLY = ("memory.enabled",)    # 학습용 env.yaml env_config 에만 (사본에 있으면 실패, 비교에서 뺌)
 
 
 def leaves(d, p=()):
@@ -65,10 +67,11 @@ def check_main_sync():
     for b in BASES:
         gui = read(f"{b}_gui.yaml")
         assert set(gui) <= GUI_KEYS, f"{b}_gui.yaml: GUI 가 쓰지 않는 최상위 key {sorted(set(gui) - GUI_KEYS)}"
-        train = {k: v for k, v in leaves(read(f"{b}.yaml")).items() if k.split(".")[0] in GUI_KEYS}
+        train = {k: v for k, v in leaves(read(f"{b}.yaml")).items() if k.split(".")[0] in GUI_KEYS
+                 and k not in {f"env_config.{t}" for t in TRAIN_ONLY}}
         _compare(f"{b}.yaml vs {b}_gui.yaml", train, {k: v for k, v in leaves(gui).items() if not k.startswith(GUI_ONLY)},
                  ALLOWED["_gui"], bad_all)
-    train = {k: v for k, v in leaves(load_config()["env_config"]).items() if not k.startswith(OMIT)}
+    train = {k: v for k, v in leaves(load_config()["env_config"]).items() if not k.startswith(OMIT) and k not in TRAIN_ONLY}
     for suf, files in EVAL_FILES.items():
         cfg = load_config(files)
         assert set(cfg) <= {"env_config", "model"} and set(cfg.get("model") or {}) <= {"custom_model_config"}, \
@@ -121,10 +124,10 @@ def check_restored_values():
         e = cfg["env_config"]
         assert "policy_mode" not in e and "components" not in e        # 구성요소 모드는 학습 (components) / 모델 경로가 정함
         if files is None:
-            from eval_common.model_loader import COMPONENT_KEYS, MODES, combo_name
+            from eval_common.model_loader import COMPONENT_KEYS, COMPONENT_MODES, combo_name
             comp = cfg["components"]
-            assert set(comp) == set(COMPONENT_KEYS) and all(set(c) == {"mode", "path"} and c["mode"] in MODES
-                                                            for c in comp.values()), comp
+            assert set(comp) == set(COMPONENT_KEYS) and all(set(c) == {"mode", "path"} and c["mode"] in COMPONENT_MODES[k]
+                                                            for k, c in comp.items()), comp
             combo_name(comp)
         else:
             assert "components" not in cfg, "GUI 사본에 학습 구성요소 키"
@@ -134,7 +137,7 @@ def check_restored_values():
         assert set(mc["loss"]) == {"lambda_role", "lambda_rescue", "lambda_explore"}
         for k in ("rescue", "explore"):
             assert {"lr", "clip_param", "entropy_coeff", "pointer_clip", "value_norm", "critic"} == set(mc[k]), mc[k]
-        assert e["memory"] == {"enabled": True, "T_age": 50}
+        assert e["memory"] == ({"enabled": True, "T_age": 400} if files is None else {"T_age": 400}), e["memory"]
         assert e["rewards"]["task"] == {"w_u": 1.0, "w_q": 1.0, "w_x": 2.0, "w_dup": 0.5, "w_ts": 0.2}, e["rewards"]["task"]
         if files is None:
             assert set(cfg["eval"]) == {"every", "n_seeds", "baselines"} and cfg["eval"]["every"] == 25 and cfg["eval"]["n_seeds"] == 10, cfg["eval"]
@@ -143,22 +146,10 @@ def check_restored_values():
         else:
             assert not {"eval", "plot", "gamma", "role_gamma", "lr", "num_workers"} & set(cfg), "GUI 사본에 학습 전용 키"
     from env.role.simulation import REWARDS_DEFAULTS
+    assert load_config(MC_FILES)["env_config"]["memory"] == {"T_age": 400}       # 평가 env: memory.enabled 없음 (모델 메타데이터)
     assert REWARDS_DEFAULTS["task"] == {"w_u": 1.0, "w_q": 1.0, "w_x": 2.0, "w_dup": 0.5, "w_ts": 0.2} and set(REWARDS_DEFAULTS) == {"role", "task"}
-    print(f"[4] structure: components {load_config()['components']}, files env / role / task, memory {{enabled, T_age 50}}; task rewards {e['rewards']['task']}, eval every 25 / n_seeds 10 (GUI 사본에는 없음); "
+    print(f"[4] structure: components {load_config()['components']}, files env / role / task, memory {{enabled, T_age 400}} (GUI · mc 사본 {{T_age 400}}); task rewards {e['rewards']['task']}, eval every 25 / n_seeds 10 (GUI 사본에는 없음); "
           f"code defaults match")
-
-
-def check_golden_time_limit():
-    from training.config_loader import check_golden_time
-    for files in (None, GUI_FILES, MC_FILES):
-        e = (load_config(files) if files else load_config())["env_config"]
-        assert max(e["target_golden_time"]) <= e["max_episode_len"], e["target_golden_time"]
-    try:
-        check_golden_time({"env_config": {"target_golden_time": [125, 401], "max_episode_len": 400}})
-        raise AssertionError("골든타임 > max_episode_len 인데 에러 없음")
-    except ValueError as err:
-        assert "us_slack" in str(err)
-    print("[5] golden time max <= max_episode_len in all configs; larger -> ValueError (us_slack order)")
 
 
 if __name__ == "__main__":
@@ -166,5 +157,4 @@ if __name__ == "__main__":
     check_deep_merge()
     check_reward_keys()
     check_restored_values()
-    check_golden_time_limit()
     print("test_config: all ok")

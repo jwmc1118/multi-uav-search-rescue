@@ -1,9 +1,9 @@
-"""학습 중 주기적 결정적 평가 — 고정 seed (run_mc 와 같은 seed 0..n-1), 모든 네트워크 (role / rescue / explore) argmax 행동.
+"""학습 중 주기적 결정적 평가 — 고정 seed (main_mc 와 같은 seed 0..n-1), 모든 네트워크 (role / rescue / explore) argmax 행동.
 
 training/callbacks.py RoleCallbacks.on_train_result 가 eval.every iteration 마다 driver (local worker) 의 policy 로 부른다.
 학습 중인 모델만 실행한다 (기준선 정책은 실행하지 않음 — 기준선 구조율은 env.yaml eval.baselines 의 숫자).
 평가 전용 env 를 따로 만들어 쓰므로 학습 rollout 워커 · 그 env 에는 영향이 없다 (모델 greedy · train 모드 · grad 모드는 끝나면 되돌림).
-seed 설정은 mc_evaluation/run_mc.py run_episode 와 같다: sim.random_state = RandomState(seed), sim.reset().
+seed 설정은 eval_common/episode.py run_episode_detailed 와 같다: sim.random_state = RandomState(seed), sim.reset().
 에피소드 기록 (곡선 · 귀환 시작 용량 · 미발견 생존자) 은 logdir/eval_latest.json 에 쓴다 (fig_behavior · fig_undiscovered).
 """
 import copy

@@ -66,7 +66,7 @@ def check_graph(steps=200):
         m.net.debug_trace = trace
         with torch.no_grad():
             m({"obs": obs_t(prep, obs)}, [], None)
-        ob = sim._obs_cache
+        ob = obs
         group = ob["group"] > 0.5
         bel = sim.uav_beliefs()
         rescued_before = {}                                          # 이번 forward 의 앞 role 차례가 RESCUE 로 고른 (UAV -> 생존자 위치)
@@ -275,7 +275,7 @@ def check_independent_nets():
         for t in range(300):
             m({"obs": obs_t(prep, obs)}, [], None)
             out = m.last_out
-            ob = env.sim._obs_cache
+            ob = obs
             needed = torch.as_tensor(np.array([a["role_needed"][0] for a in ob["agents"]]) > 0.5)[None]
             masks = {"role": needed, "rescue": out["stage"]["rescue"], "explore": out["stage"]["s1"]}
             for h, mk in masks.items():
