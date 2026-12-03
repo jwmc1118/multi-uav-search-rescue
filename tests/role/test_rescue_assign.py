@@ -7,10 +7,11 @@
 [2] RESCUE 마스크 (rescue llf): RESCUE UAV 후보 3 대 · 생존자 2 명 -> 앞 두 대가 RESCUE 를 고르면 세 번째는 RESCUE 마스크
     (|A_g| 2 > n^res_<i 2 아님) — env role_mask 와 모델 r_mask 가 같음
 [3] fallback: 마스크는 통과했지만 도달 범위가 엇갈려 (두 대 모두 u1 만 닿음) 한 대가 배정을 못 받음 -> 탐색 가능하면 EXPLORE (탐색
-    1 단계 참여), 탐색 불가면 RETURN. rescue_fallback · _explore / _return, PPO 역할 표본은 RESCUE 그대로 (role_train 1).
-    모델 (learn_llf_learn rollout 경로 _assign_rows) 도 같은 관측으로 같은 배정 · 같은 fallback UAV
-[4] CBBA 이벤트 "2": 번들 [v1, v2] 인 UAV 0 이 v1 을 구조하고 다시 RESCUE -> 번들을 전부 내려놓고 v2 를 포함해 혼자 다시 경매, 다른
-    RESCUE UAV (재결정 안 함) 의 번들 항목 v4 는 (더 가까워도) 대상에서 빠지고 그 번들은 그대로
+    1 단계 참여), 탐색 불가면 RETURN. rescue_fallback · _explore / _return, PPO 역할 표본은 RESCUE 그대로 (role_train 1, step_explicit
+    — rescue llf 면 행동 task 는 쓰지 않음)
+[4] CBBA 이벤트 "2": 번들 [v1, v2] 인 UAV 0 이 v1 을 구조하고 다시 RESCUE -> 번들을 전부 내려놓고 다시 입찰, 다른 RESCUE UAV
+    (재결정 안 함, keeper) 도 합의에 참여해 실행 중인 첫 항목 v3 만 유지하고 나머지 (v4) 는 다시 입찰 -> UAV 0 에게 더 가까운 v4 를
+    UAV 0 이 가져감
 [5] CBBA 번들 해제: 같은 장면에서 UAV 0 이 EXPLORE 를 고르면 풀린 v2 가 같은 step 에 다른 RESCUE UAV 의 번들 뒤에 붙음 (첫 항목 유지,
     cbba_release 1)
 """
@@ -23,7 +24,7 @@ from tests.role.test_events_targeted import add_victim, fresh
 from tests.role.test_explore import connect, line, place, set_front, tick
 
 E, R, D = Mode.EXPLORE.value, Mode.RESCUE.value, Mode.RETURN.value
-LLFU = {"role": "learn", "rescue": "llf", "explore": "utility"}
+LLFM = {"role": "learn", "rescue": "llf", "explore": "minpos"}
 CBBAU = {"role": "learn", "rescue": "cbba", "explore": "utility"}
 
 
@@ -47,7 +48,7 @@ def decide(sim, roles, events):
 
 
 def check_llf_order():
-    sim = fresh(3, components=LLFU)
+    sim = fresh(3, components=LLFM)
     place(sim, [(10, 10), (10, 20), (10, 30)])
     connect(sim, [[0, 1, 2]])
     set_front(sim, line(28, 5, 30))
@@ -59,7 +60,7 @@ def check_llf_order():
     got = [a.assigned_target for a in sim.agents]
     assert got == [u, w, x], got                         # w (급함) -> 가장 가까운 UAV 1, 그다음 u -> UAV 0, x -> UAV 2
     # 단일 모드 (한 대) = (여유 시간, 생존자 번호) 최소 = rule_rescue
-    sim1 = fresh(1, components=LLFU)
+    sim1 = fresh(1, components=LLFM)
     place(sim1, [(10, 10)])
     set_front(sim1, line(28, 5, 30))
     vs = [add_victim(sim1, p, deadline=dl) for p, dl in (((10, 14), 30), ((10, 6), 26), ((14, 10), 40))]   # slack 25, 21, 35
@@ -74,7 +75,7 @@ def check_llf_order():
 
 
 def two_victim_scene(front=True):
-    sim = fresh(3, components=LLFU)
+    sim = fresh(3, components=LLFM)
     place(sim, [(10, 10), (10, 12), (10, 30)])
     connect(sim, [[0, 1, 2]])
     set_front(sim, line(28, 5, 30) if front else np.zeros_like(sim.knowledge.frontier[0]))
@@ -121,24 +122,15 @@ def check_fallback():
         else:
             assert a0.mode is Mode.RETURN and (st["rescue_fallback"], st["rescue_fallback_return"]) == (1, 1)
         out[front] = a0.mode.name
-    # PPO 역할 표본 = 네트워크가 고른 RESCUE (step_explicit, 모델 행동 그대로)
-    import torch
-    from models.role.net import stack_role_obs
-    from tests.role.test_cbba import _model, as_torch
+    # PPO 역할 표본 = 네트워크가 고른 RESCUE (step_explicit, 모델 행동 그대로 — 구조 할당은 env, task 는 쓰지 않음)
     sim, u1, u2 = two_victim_scene()
-    sim.set_components({"role": "learn", "rescue": "llf", "explore": "learn"})
     sim.events = [{"periodic"}] * 3
     sim._set_decide_order()
-    o = stack_role_obs(as_torch(sim.rl_observation()))
-    on_res = torch.tensor([[True, True, False]])
-    slot = _model(sim).net._assign_rows(o, [0], on_res)[0].tolist()      # 모델의 할당 재현 (rollout 경로)
-    assert slot[0] == -1 and sim.victim_slots[1][slot[1]] == u1, slot     # UAV 0 fallback, UAV 1 -> u1 (env 와 같음)
-    done, info = sim.step_explicit({"role": np.array([R, R, E]), "task": np.array([sim.s_max, slot[1], sim.s_max])})
+    done, info = sim.step_explicit({"role": np.array([R, R, E]), "task": np.zeros(3, int)})
     assert sim.last_ctx.chosen_target[1] == u1
     assert info["role_train"][0] == 1.0 and sim.last_ctx.chosen_mode[0] is Mode.EXPLORE
     print(f"[3] fallback: both UAV 0 / 1 reach only u1 -> u1 to nearer UAV 1, UAV 0 unassigned -> {out[True]} (frontier "
-          f"left, joins stage 1) / {out[False]} (no frontier); role sample stays RESCUE (role_train 1); model reproduction "
-          f"(_assign_rows) gives the same slots (UAV 0 fallback, UAV 1 -> u1)")
+          f"left, joins stage 1) / {out[False]} (no frontier); role sample stays RESCUE (role_train 1, step_explicit)")
 
 
 def cbba_scene():
@@ -164,11 +156,11 @@ def cbba_scene():
 def check_cbba_e2():
     sim, v1, v2, v3, v4 = cbba_scene()
     decide(sim, {0: R}, {0: "2"})
-    assert sim.agents[0].mode is Mode.RESCUE and sim.agents[0].assigned_target == v2, (sim.agents[0].mode, sim.bundle)
-    assert v4 not in sim.bundle[0] and sim.bundle[1] == [v3, v4], sim.bundle
+    assert sim.agents[0].mode is Mode.RESCUE and v4 in sim.bundle[0] and v2 in sim.bundle[0], (sim.agents[0].mode, sim.bundle)
+    assert sim.agents[1].assigned_target == v3 and sim.bundle[1] == [v3], sim.bundle
     assert sim.ev_stats["cbba_release"] == 0
-    print(f"[4] CBBA event 2: UAV 0 bundle [T{v1}, T{v2}] rescued T{v1} -> re-auction alone, new bundle {sim.bundle[0]} "
-          f"(T{v2} kept as candidate, T{v4} of UAV 1's bundle excluded although nearer); UAV 1 bundle unchanged {sim.bundle[1]}")
+    print(f"[4] CBBA event 2: UAV 0 bundle [T{v1}, T{v2}] rescued T{v1} -> drops the bundle and re-bids, keeper UAV 1 joins "
+          f"(keeps executing T{v3}, re-bids T{v4}) -> UAV 0 {sim.bundle[0]} takes the nearer T{v4}; UAV 1 {sim.bundle[1]}")
 
 
 def check_cbba_release():

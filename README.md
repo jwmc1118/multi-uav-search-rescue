@@ -9,8 +9,10 @@
 - **구성요소 모드** role `learn` (역할 네트워크, 그룹 안 UAV 번호 오름차순으로 결정) | `llf` | `cbba` (규칙 role — 할당기가 역할까지:
   재결정 UAV 중 용량 0 은 RETURN, 나머지는 전부 구조 할당에 참여해 배정받으면 RESCUE, 못 받으면 EXPLORE (탐색할 곳이 없으면 RETURN),
   rescue = role), rescue `learn` (구조 네트워크) | `llf` (LLF 매칭) | `cbba` (CBBA 번들), explore `learn` (탐색 네트워크) | `utility`
-  (점수 규칙) | `minpos` (MinPos). 조합 = role learn 은 `learn_<rescue>_<explore>` 9 가지, 규칙 role 은 `<role>_<explore>` 6 가지
-  (`cbba_utility`, `llf_minpos`, `cbba_learn` …, `eval_common/model_loader.py check_modes`). learn 은 저장 모델의 가중치에서 시작할 수 있다.
+  (점수 규칙) | `minpos` (MinPos). 조합은 5 가지만 (`eval_common/model_loader.py COMBOS · check_modes`, 그 밖은 에러):
+  `llf_minpos` · `cbba_utility` (모델 없음), `learn_llf_minpos` · `learn_cbba_utility` (role 만 학습), `learn_learn_learn`
+  (세 네트워크, memory off 면 `learn_learn_learn_nomem`). 탐색 모드는 rescue 모드로 정해진다 (llf → minpos, cbba → utility,
+  learn → learn). learn 은 저장 모델의 가중치에서 시작할 수 있다.
 - **학습 구간** 결정 단위 SMDP GAE. rescue / explore 는 같은 네트워크의 다음 결정 또는 그 역할을 벗어나는 순간까지 (`training/role/ppo.py`).
 - 모든 명령은 **레포 루트에서** 실행한다. 참고 논문 `paper/` 는 저작권 때문에 git 에 올리지 않는다.
 
@@ -48,18 +50,18 @@ results/              평가 · 분석 출력 (git 제외)
 학습할 구성요소는 `training/config/env.yaml` 의 `components` (명령줄 `--role / --rescue / --explore` · `--<이름>_path` 가 우선):
 
 ```yaml
-components:                    # 예: learn_cbba_minpos = role 학습, 구조 할당 CBBA, 탐색 MinPos
-  role:    {mode: learn,  path: null}                                               # learn | llf | cbba (learn + path = 그 모델의 role 가중치에서 시작)
-  rescue:  {mode: cbba,   path: null}                                               # learn | llf | cbba (role 이 llf / cbba 면 쓰지 않음 — rescue = role)
-  explore: {mode: minpos, path: null}                                               # learn | utility | minpos
+components:                    # 예: learn_cbba_utility = role 학습, 구조 할당 CBBA, 탐색 utility
+  role:    {mode: learn,   path: null}                                              # learn (learn + path = 그 모델의 role 가중치에서 시작)
+  rescue:  {mode: cbba,    path: null}                                              # learn | llf | cbba
+  explore: {mode: utility, path: null}                                              # rescue 로 정해짐: llf -> minpos, cbba -> utility, learn -> learn
 ```
 
 ```bash
 python -m training.train                                   # env.yaml + role.yaml + task.yaml 대로
-python -m training.train --rescue llf --explore utility                         # learn_llf_utility (role 만 학습)
-python -m training.train --rescue cbba --explore minpos                          # learn_cbba_minpos (role 만 학습)
+python -m training.train --rescue llf --explore minpos                           # learn_llf_minpos (role 만 학습)
+python -m training.train --rescue cbba --explore utility                         # learn_cbba_utility (role 만 학습)
 python -m training.train --rescue learn --explore learn                          # learn_learn_learn
-python -m training.train --role_path marl_models/best_model/learn_llf_utility/model_v01 --rescue learn --explore learn
+python -m training.train --role_path marl_models/best_model/learn_cbba_utility/model_v01 --rescue learn --explore learn
 python -m training.train --smoke --local --run_root /tmp/scratch       # 1 iteration 점검 (run 폴더를 다른 곳에)
 python -m training.train --resume marl_models/<run>/checkpoints/checkpoint_000300   # 이어서 학습
 ```
@@ -69,11 +71,8 @@ python -m training.train --resume marl_models/<run>/checkpoints/checkpoint_00030
 - llf / cbba 구조 · utility / minpos 탐색은 env 안의 결정적 계산 (학습 없음). 구조 할당을 못 받은 RESCUE UAV 는 그 step EXPLORE
   (탐색 불가면 RETURN) 로 바뀌고 (`rescue_fallback` · `_explore` · `_return`), role 표본은 모델이 고른 RESCUE 그대로, 역할 전환 패널티
   (w_sw) 는 실제 실행 역할 기준.
-- 규칙 role (env.yaml `components.role.mode: llf | cbba`, explore learn): `llf_learn` / `cbba_learn` 은 explore 네트워크만 학습한다
-  (role · rescue 네트워크 · critic 은 호출 · 갱신 없음, 보상 = explore 보상, critic = V^exp). explore 결정 구간은 learn 조합과 같은
-  정의 — 다음 explore 결정 또는 UAV 가 EXPLORE 를 벗어나는 step (구조 할당으로 RESCUE, RETURN) 에서 끊고 그 상태 V^exp 로 bootstrap.
-  배정받지 못해 EXPLORE / RETURN 이 된 수는 `rule_unassigned` (`_explore` / `_return`). learn 구성요소가 없는 조합 (`cbba_utility` 등)
-  은 "학습할 네트워크가 없다" 로 멈춘다. 명령줄 `--rescue` 를 role 과 다르게 주면 멈춘다.
+- 허용 조합 밖의 구성요소는 시작할 때 멈추고, learn 구성요소가 없는 조합 (`llf_minpos` · `cbba_utility`) 은 "학습할 네트워크가 없다" 로
+  멈춘다.
 - 네트워크별 lr · PPO clip 은 task.yaml `rescue` / `explore` (role 은 env.yaml `lr` · `clip_param`), `lr_schedule` 은 배율로 모든 네트워크에 적용.
 - `--resume`: run_meta.json 이 있는 run 의 체크포인트면 그 run 폴더에 이어 쓰고 그 run 의 구성요소 설정을 쓴다 (폴더 이름과 무관).
   run 의 `train_seed` (없으면 null) 가 env.yaml `seed` 와 다르면 멈춘다.
@@ -88,9 +87,9 @@ python -m training.train --resume marl_models/<run>/checkpoints/checkpoint_00030
 ## 모델 폴더 이름
 
 이름 = `learn_<rescue 모드>_<explore 모드>` (예: `learn_llf_minpos`, `learn_cbba_utility`, `learn_learn_learn`, learn 에 path 가
-있어도 learn), 규칙 role 이면 `<role 모드>_<explore 모드>` (예: `cbba_learn` — `cbba_cbba_learn` 처럼 세 마디로 쓰면 조합이 아님)
-+ env.yaml `memory.enabled: false` 로 학습하면 꼬리 `_nomem` (예: `learn_learn_learn_nomem`). learn 구성요소가 없는 조합
-(`llf_utility` · `llf_minpos` · `cbba_utility` · `cbba_minpos`) 은 모델 없이 실행하며 `_nomem` 꼬리가 없다 (memory 는 env 기본값 —
+있어도 learn), 규칙 role 이면 `<role 모드>_<explore 모드>` (`llf_minpos` · `cbba_utility`)
++ env.yaml `memory.enabled: false` 로 학습하면 꼬리 `_nomem` (예: `learn_learn_learn_nomem`). 허용 조합 밖의 이름 (예전 조합 폴더) 은
+조합으로 보지 않는다 (GUI 목록 · 평가에서 빠짐). learn 구성요소가 없는 조합 (`llf_minpos` · `cbba_utility`) 은 모델 없이 실행하며 `_nomem` 꼬리가 없다 (memory 는 env 기본값 —
 메모리 노드는 GNN 입력이라 행동과 무관, 보상 할당 충돌 판정 `conflict_reward` 에만 영향).
 run_meta.json / best 모델 meta.json 에 `memory.enabled` 를 저장한다. 모델을 실행할 때 메모리 노드 사용 여부는 이 메타데이터 값 하나로
 정한다 — GUI · main_mc · CheckpointPolicy / LightPolicy 가 env 에 자동으로 쓰고, 평가 · GUI yaml 에는 `memory.enabled` 가 없다
@@ -117,7 +116,7 @@ GUI 목록에서 빠진다).
 
 ```bash
 python main_gui.py                                                    # Model 창: Saved models (구성요소 모드 -> 모델) / Training (run · 체크포인트)
-python main_gui.py --combo learn_cbba_minpos                          # 그 폴더의 최신 모델 (없으면 모델 없이)
+python main_gui.py --combo learn_cbba_utility                         # 그 폴더의 최신 모델 (없으면 모델 없이)
 python main_gui.py --source saved --combo learn_cbba_utility --model model_v01
 python main_gui.py --source training --run <run 폴더> --checkpoint best
 
@@ -205,13 +204,13 @@ python -m tests.role.test_config          # yaml 구조 · 학습용 / GUI / 평
 python -m tests.role.test_role_env        # env · 보상 합
 python -m tests.role.test_gnn             # 그래프 구성 · attention · 세 네트워크 독립 / gradient
 python -m tests.role.test_rewards         # 보상 · SMDP GAE (역할 이탈 시 구간 종료)
-python -m tests.role.smoke_role_policy    # 학습 경로 (9 조합 + llf_learn · cbba_learn: rollout · 재생 logits · loss · learn 네트워크만 갱신) — 설치 확인용
-python -m tests.role.test_decide_order    # 번호 순 결정 · utility 탐색 n_m 갱신 · 11 조합 모델 = env 순서 · 할당 (마스크 위반 0)
+python -m tests.role.smoke_role_policy    # 학습 경로 (모델 조합 3 가지: rollout · 재생 logits · loss · learn 네트워크만 갱신) — 설치 확인용
+python -m tests.role.test_decide_order    # 번호 순 결정 (rescue learn 은 UAV 마다 역할 -> 구조 / 탐색 1 단계) · utility 탐색 n_m 갱신 · 모델 = env 순서 (마스크 위반 0)
 python -m tests.role.test_rule_role       # 규칙 role (cbba_utility · llf_minpos): 이름 검증 · 용량 > 0 전원 할당 참여 · 배정만 RESCUE · CBBA 재할당 규칙
 python -m tests.role.test_rescue_assign   # LLF 매칭 · RESCUE 마스크 · fallback EXPLORE / RETURN · CBBA 이벤트 "2" · 번들 해제
 python -m tests.role.test_explore_order   # MinPos · utility 점수 · 2 단계 Hungarian
 python -m tests.role.test_cbba            # CBBA (용량 · 마감 순서 · 충돌 · 재계획) · learn_cbba_utility 마스크 / fallback
-python -m tests.role.test_kappa           # U 노드 κ (단계별: 역할 단계 · 탐색 1 단계, 한 대 재결정, fallback 참여)
+python -m tests.role.test_kappa           # U 노드 κ (세 네트워크 공통 정의, 한 대 재결정)
 python -m tests.role.gui_bundle_check     # GUI CBBA 번들 경로 (헤드리스, results/gui_check/cbba_bundle.png)
 python -m tests.role.test_fast_paths      # 결정 시간 최적화가 값을 안 바꾸는지 (BFS 장 캐시 · 무효화, GNN 추론 경로 = 원래 계산)
 python -m tests.role.test_stage_timer     # 결정 시간 단계 (배타 구간 · 단계 합 = 창 시간) · 모델 없는 조합은 관측 없이 같은 할당 입력
@@ -238,38 +237,40 @@ python -m tests.role.test_stage_timer     # 결정 시간 단계 (배타 구간 
 
 ## 결정 흐름 · 할당 (env/role/simulation.py _decide, policies/ — 설정 task.yaml explore · cbba)
 
-한 이벤트 (주기 / "1" = 그룹 전원, "2" / "3" / "4" = 그 UAV 하나) 안에서 모든 조합이 같은 흐름이다 (env · 모델 같은 순서 · 같은 함수):
+한 이벤트 (주기 / "1" = 그룹 전원, "2" / "3" / "4" = 그 UAV 하나) 안에서 재결정 UAV 는 그룹 안 번호 오름차순 (env · 모델 같은 순서 ·
+같은 함수). 흐름은 rescue 모드에 따라 둘:
 
-1. **역할 단계** — 재결정 UAV 를 그룹 안 번호 오름차순으로 역할 결정 (학습, κ 반영). rescue learn 이면 RESCUE 를 고른 UAV 는 바로 구조
-   네트워크로 생존자까지, rescue llf / cbba 면 역할만 (RESCUE 마스크 |A_g| > n^res_<i: 그룹 누군가가 마감 안에 닿고 재결정하지
-   않는 UAV 가 맡지 않은 생존자 수 > 앞 차례 RESCUE 수, 목표 = 현재 위치 · κ 1).
-   규칙 role (role llf / cbba): 역할 네트워크 · 마스크 · κ 단계 없이 용량 0 이면 RETURN, 용량 > 0 이면 모두 RESCUE 후보로 2 번에
+- **rescue learn** (`learn_learn_learn`) — UAV 한 대씩 역할 네트워크 → RESCUE 면 바로 구조 네트워크로 생존자, EXPLORE 면 바로 탐색
+  네트워크로 1 단계 덩어리 → 그 결과를 반영한 뒤 다음 UAV (뒤 차례의 역할 · 구조 · 탐색 그래프에 앞 차례 선택이 보이고, 아직 결정하지
+  않은 뒤 차례 UAV 는 이전 역할 · 목표 그대로 보인다). 그다음 4 번.
+- **rescue llf / cbba** (`llf_minpos` · `cbba_utility` · `learn_llf_minpos` · `learn_cbba_utility`) — 1 → 2 → 3 → 4:
+
+1. **역할 단계** — 재결정 UAV 를 번호 순으로 역할만 (학습, κ 반영 — RESCUE 마스크 |A_g| > n^res_<i: 그룹 누군가가 마감 안에 닿고
+   재결정하지 않는 UAV 가 맡지 않은 생존자 수 > 앞 차례 RESCUE 수, 목표 = 현재 위치 · κ 1).
+   규칙 role (role llf / cbba): 역할 네트워크 · 마스크 없이 용량 0 이면 RETURN, 용량 > 0 이면 모두 RESCUE 후보로 2 번에
    참여 (용량이 남았는데 스스로 RETURN 하는 경우는 없다). 이벤트 판정은 learn 조합과 같다.
-2. **구조 할당** (rescue llf / cbba, `policies/rescue_assign.py`) — 이번에 RESCUE 를 고른 UAV 끼리:
+2. **구조 할당** (`policies/rescue_assign.py`, env 만) — 이번에 RESCUE 를 고른 UAV 끼리:
    - llf = LLF 매칭: 남은 생존자 중 σ_k = max_i (τ_k − t − d_ik) 최소 (동률 번호) 를, 마감 안에 닿는 남은 UAV 중 (거리, −용량,
      번호) 최소에게 — 쌍을 빼고 반복 (한 대면 (여유 시간, 번호) 최소).
-   - cbba = 이번 RESCUE UAV ∪ 재결정하지 않는 RESCUE UAV (첫 항목 유지) 의 합의. 이벤트 "2" 로 다시 RESCUE 면 번들을 전부 내려놓고
-     다시 입찰 (그 UAV 들만 재결정이면 다른 RESCUE UAV 는 참여하지 않고 그 번들 생존자는 대상에서 뺌). 번들 해제 (RESCUE 가 아닌
-     역할 · fallback · 다시 못 딴 생존자) 로 풀린 생존자가 있으면 같은 step 에 그룹의 RESCUE UAV 전원 (첫 항목 유지) 으로 한 번 더 합의.
+   - cbba = 이번 RESCUE UAV (번들을 전부 내려놓고 다시 입찰) ∪ 재결정하지 않는 RESCUE UAV (실행 중인 첫 항목만 유지, 나머지 다시
+     입찰) 의 합의 — 주기 · 모든 이벤트 공통. 번들 해제 (RESCUE 가 아닌 역할 · fallback · 다시 못 딴 생존자) 로 풀린 생존자가 있으면 같은 step 에 그룹의 RESCUE UAV 전원 (첫 항목 유지) 으로 한 번 더 합의.
    - 후보 = 각 UAV 의 생존자 슬롯 (rescue_mask, s_max 개). 배정받지 못한 UAV 는 fallback: 탐색 가능하면 EXPLORE, 아니면 RETURN
      (role learn = `rescue_fallback`, 규칙 role = `rule_unassigned`).
-   - 모델은 같은 관측 정수 원값 (asg_d · asg_tau · asg_pair · team_capn · team_bundle · team_ev2) 으로 같은 할당을 계산해 탐색 단계
-     그래프 · fallback 참여에 반영한다 (explore learn 일 때, gradient 없음). 학습 재생은 행동 task 에 남긴 할당으로 복원한다.
 3. **탐색 1 단계** — EXPLORE 인 UAV (fallback 포함) 를 번호 순으로, 고를 때마다 담당 수 n_m 갱신:
-   learn = 탐색 네트워크 (κ^exp), utility = 점수 (N_m/(n_m+1))/(d_im+1)^α 최대 (`order_dist_alpha`, 동률 큰 덩어리 → 슬롯 → 거리),
+   utility = 점수 (N_m/(n_m+1))/(d_im+1)^α 최대 (`order_dist_alpha`, 동률 큰 덩어리 → 슬롯 → 거리),
    minpos = MinPos (rank_im = 같은 그룹 EXPLORE UAV 중 d_jm < d_im 인 수, argmin (rank, d), 동률 슬롯 — 앞 차례 선택은 순위에 영향
-   없음). 세 방법 모두 같은 explore 마스크.
-4. **탐색 2 단계** — 덩어리 참여자 전원을 구간까지 BFS 거리 합 최소 1:1 Hungarian (seg_front 순서, goal 우대 없음).
+   없음). learn 탐색과 같은 explore 마스크.
+4. **탐색 2 단계** (모든 결정이 끝난 뒤 한 번) — 덩어리 참여자 전원을 구간까지 BFS 거리 합 최소 1:1 Hungarian (seg_front 순서, goal 우대 없음).
 
 - 그룹 context c_i = [ρ, η, ν, t/T_max]: η = 1 − (그룹 지식이 관측한 free + 장애물 셀) / (맵 전체 셀 N_r · N_c) — 실제 free 셀 수를
   쓰지 않는다.
 - 메모리 노드 (학습: env.yaml `memory.enabled`, 실행: 모델 메타데이터): 끄면 그래프 U 노드 = 현재 그룹 멤버만, 메모리 기록 갱신 없음,
   보상의 할당 충돌 판정도 현재 그룹 멤버만 본다 (켜면 그룹 밖 UAV 의 마지막 기록도). GUI 는 Model 창 맨 위 Memory [on][off] 가 기준
   (모델 목록 = 꼬리 없는 폴더 / `_nomem` 폴더, 모델 없는 실행의 env 값), 모델을 고르면 그 모델의 메타데이터 값으로 바뀐다.
-- U 노드 κ (13 번째 특징, 단계별): 역할 단계 1 = 이번 이벤트에서 재결정하지 않음 또는 앞 차례에 역할을 정함, 탐색 1 단계 1 = 이번
-  1 단계에 참여하지 않음 또는 앞 차례에 덩어리를 고름, 자신 · 메모리 노드 0.
+- U 노드 κ (13 번째 특징, 세 네트워크 공통): 1 = 이번 이벤트에서 재결정하지 않음 또는 앞 차례에 결정을 끝냄 (rescue learn 은 역할 +
+  생존자 / 덩어리까지), 자신 · 메모리 노드 0.
 - CBBA 경로 점수 Σ λ^(τ_ij − t) (마감을 넘기는 삽입 불가), 번들 길이 ≤ 남은 용량, 그룹 안 동기 합의 (동률 = 번호 작은 UAV),
-  재계획 때 번들 앞쪽 len(b) − n_reset 개 유지 (주기 · "1" · "3" · "4" 에만), 통신 그룹이 합쳐지면 다시 합의.
+  재결정 UAV 는 번들 전부 재입찰 · 재결정하지 않는 RESCUE UAV 는 실행 중인 첫 항목만 유지, 통신 그룹이 합쳐지면 다시 합의.
 
 ## 보상 (요약, env/role/simulation.py — 설정은 role.yaml / task.yaml 의 env_config.rewards)
 

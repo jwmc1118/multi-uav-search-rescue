@@ -2,7 +2,7 @@
 
     resolve_methods(items)     mc.yaml methods -> (방법 목록, 정책 목록, 경고). 방법 = {name (조합 이름), label, models} —
                                models (학습 seed 별 모델 경로) 마다 정책 하나 (label "<name>#<학습 seed 번호>"). learn 구성요소가 없는
-                               조합 (llf_utility · cbba_minpos 등) 은 모델 없이 정책 하나 ("<name>#0", path None, memory None = env
+                               조합 (llf_minpos · cbba_utility) 은 모델 없이 정책 하나 ("<name>#0", path None, memory None = env
                                기본값 — eval_common/light_policy.py RulePolicy), models 를 적으면 ValueError. memory (메모리 노드)
                                = 모델 메타데이터 memory.enabled 하나로 정한다 — 메타데이터에 없음 · 학습 seed 모델끼리 다름 · name 의
                                _nomem 꼬리와 다름은 ValueError. 모델 폴더에서 판별한 구성요소가 name 과 다르면 ValueError, 없거나

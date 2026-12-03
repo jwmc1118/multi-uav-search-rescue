@@ -65,9 +65,10 @@ env_config:
 main:
   # 시작 조합 (main_gui.py CLI 가 우선) — Model 창의 Source -> 구성요소 모드 / Run 과 같은 선택
   source: saved                 # saved (marl_models/best_model) | training (marl_models/ 아래 run)
-  combo: learn_learn_learn      # saved: 조합 learn_<rescue>_<explore>[_nomem] / <llf|cbba>_<explore>[_nomem] (best_model 아래 폴더,
-                                #   예: learn_cbba_minpos, cbba_learn) — 저장된 모델이 없으면 모델 없이 (role learn 이면 역할 = 대체 규칙
-                                #   rule_role, 구조 · 탐색 = 그 조합의 규칙 / 할당). learn 이 없는 조합 (cbba_utility 등) 은 항상 모델 없이
+  combo: learn_learn_learn      # saved: 허용 조합 (eval_common/model_loader.py COMBOS) llf_minpos · cbba_utility · learn_llf_minpos ·
+                                #   learn_cbba_utility · learn_learn_learn[_nomem] (best_model 아래 폴더) — 저장된 모델이 없으면 모델 없이
+                                #   (role learn 이면 역할 = 대체 규칙 rule_role, 구조 · 탐색 = 그 조합의 규칙 / 할당). learn 이 없는 조합
+                                #   (llf_minpos · cbba_utility) 은 항상 모델 없이
   model: null                   # saved 모델 버전 (예: model_v03). null = 그 폴더의 최신 버전
   run: null                     # training: run 폴더 이름 (예: learn_cbba_utility_20261111_220048)
   checkpoint: null              # training: best | checkpoint_000420. null = best (없으면 최신)

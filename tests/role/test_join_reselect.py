@@ -157,7 +157,7 @@ def check_model():
     from tests.role.smoke_role_policy import base_config, make
     from training.catalog import register_all
     register_all()
-    env, prep, policy = make(base_config(mode=("learn", "learn")))
+    env, prep, policy = make(base_config(mode=("learn", "learn", "learn")))
     n_re = n_s1 = n_keep = 0
     for seed in range(6):
         env.seed(seed)

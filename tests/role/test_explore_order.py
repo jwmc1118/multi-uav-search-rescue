@@ -40,7 +40,7 @@ def blob_id(sim, cell):
 
 
 def minpos_sim(pos, components=None):
-    sim = fresh(len(pos), components=components or {"role": "learn", "rescue": "learn", "explore": "minpos"})
+    sim = fresh(len(pos), components=components or {"role": "learn", "rescue": "llf", "explore": "minpos"})
     sim.time = 0
     place(sim, pos)
     set_front(sim, line(10, 8, 12) | line(10, 28, 32))                  # X = 열 8-12, Y = 열 28-32 (같은 크기)
@@ -74,7 +74,7 @@ def check_minpos_unit():
 
 
 def check_utility_unit():
-    sim = fresh(2, components={"role": "learn", "rescue": "learn", "explore": "utility"}, explore={"order_dist_alpha": 1.0})
+    sim = fresh(2, components={"role": "learn", "rescue": "cbba", "explore": "utility"}, explore={"order_dist_alpha": 1.0})
     sim.time = 0
     place(sim, [(10, 20), (10, 21)])
     set_front(sim, line(5, 15, 26) | line(15, 17, 24))                  # A 12 칸 · B 8 칸, 두 UAV 모두 거리 5
@@ -90,7 +90,7 @@ def check_utility_unit():
 
 
 def two_blob_sim(alpha, near=8):
-    sim = fresh(1, explore={"order_dist_alpha": alpha})
+    sim = fresh(1, components={"role": "learn", "rescue": "cbba", "explore": "utility"}, explore={"order_dist_alpha": alpha})
     sim.time = 0
     place(sim, [(10, 3)])
     front_mask = line(10, 5, 4 + near) | line(27, 5, 34)              # 가까운 작은 덩어리 (near 칸) / 먼 큰 덩어리 (30 칸)

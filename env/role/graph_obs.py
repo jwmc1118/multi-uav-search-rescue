@@ -11,10 +11,9 @@ depot 은 노드가 아니다 (U 노드의 depot BFS 특징 · σ 의 depot 경�
     U (UAV)   x, y, c / c_max, 역할 one-hot (3), 목표 위치 (x_g, y_g) (goal_point, 없으면 현재 위치), depot 까지 BFS,
               그룹 연결도 ω^g = (|U_l| - 1) / (|U| - 1), linked ℓ (1 = 현재 그룹 / 0 = 메모리 노드),
               age a = min(1, (t - t_last) / T_age) (연결 노드 0),
-              확정 κ (UAV i 가 결정하는 그래프에서, 단계별 — 그룹 안 번호 순):
-                역할 단계 (role · rescue 그래프)  1 = 이번 이벤트에서 재결정하지 않음 (env 관측 team_kappa) 또는 i 보다 먼저 역할을
-                  정함 (rescue learn 은 생존자까지, rescue llf / cbba 의 RESCUE 는 생존자 없이 — 목표 없음, EXPLORE 는 덩어리 없이)
-                탐색 1 단계 (explore 그래프)  1 = 이번 1 단계에 참여하지 않음 (구조 할당 fallback 은 참여) 또는 i 보다 먼저 덩어리를 고름
+              확정 κ (UAV i 가 결정하는 그래프에서, role · rescue · explore 그래프 공통 — 그룹 안 번호 순):
+                1 = 이번 이벤트에서 재결정하지 않음 (env 관측 team_kappa) 또는 i 보다 먼저 결정을 끝냄 (rescue learn 은 역할 + 생존자 /
+                1 단계 덩어리까지, rescue llf / cbba 는 역할만 — RESCUE 는 목표 없음)
                 i 자신 · 메모리 노드는 0                                                                                 = 13
               U 노드 = 현재 그룹 (linked 1) + 기록이 있는 그룹 밖 UAV (linked 0, 메모리 노드), 상한 = 전체 UAV 수
     S (생존자, s_max)  x, y, 골든타임 경과 비율 min(t / τ, 1)                                                      = 3

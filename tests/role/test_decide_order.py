@@ -16,10 +16,10 @@ utility 탐색 1 단계 (점수 (N_m / (n_m + 1)) / (d + 1)^α 최대 덩어리,
 [14] 구조를 마치고 EXPLORE 로 돌아온 UAV 는 1 단계 참여
 [15] 새 UAV 가 R1~R3 의 덩어리에 합류하고 R1~R3 도 같은 step 에 재결정 -> 넷 다 1 단계 · 2 단계, 새 표본은 R0 만
 학습 모델 (검증: env 와 모델의 결정 순서 · 결과 일치)
-[11] 9 조합 learn_<rescue>_<explore> + 규칙 role 학습 조합 llf_learn · cbba_learn 각각 정책 rollout (무작위 초기화, seed 0 · 1, 100 step 넘게): 모델이 디코딩한 차례 (역할 /
-     1 단계) == env 의 차례, 모델의 할당 (rescue learn = 고른 생존자, rescue llf / cbba · explore learn = 모델 안 할당 재현 —
-     배정 생존자 · fallback) == env 실제 할당, explore learn 의 1 단계는 모델 행동 그대로 (대체 규칙 0), 마스크 위반 0.
-     규칙 role: 모델의 역할 (용량 0 = RETURN, 나머지 RESCUE 후보) == env 의 할당 참여 / RETURN
+[11] 모델 조합 3 가지 (learn_learn_learn · learn_llf_minpos · learn_cbba_utility) 각각 정책 rollout (무작위 초기화, seed 0 · 1,
+     100 step 넘게): 모델이 디코딩한 차례 (역할 / 1 단계) == env 의 차례, learn_learn_learn 은 UAV 마다 역할 바로 뒤에 그 UAV 의
+     구조 / 1 단계 (env decision_seq 에서 ("role", i) 다음이 ("s1", i)), 모델이 고른 생존자 == env 실제 할당, 1 단계는 모델 행동
+     그대로 (대체 규칙 0), 마스크 위반 0
 """
 import numpy as np
 
@@ -29,12 +29,12 @@ from tests.role.test_events_targeted import add_victim, fresh as _fresh
 from tests.role.test_explore import connect, line, place, set_front, tick, ROWS, COLS
 
 E, R, D = Mode.EXPLORE.value, Mode.RESCUE.value, Mode.RETURN.value
-LLFU = {"role": "learn", "rescue": "llf", "explore": "utility"}      # 장면 점검 (구조 LLF, 탐색 utility)
+CBU = {"role": "learn", "rescue": "cbba", "explore": "utility"}      # 장면 점검 (구조 CBBA, 탐색 utility)
 
 
 def fresh(n=3, **over):
-    """장면 sim — learn_llf_utility (역할은 role_fn, 구조 LLF, 탐색 utility 점수)."""
-    return _fresh(n, components=LLFU, **over)
+    """장면 sim — learn_cbba_utility (역할은 role_fn, 구조 CBBA, 탐색 utility 점수)."""
+    return _fresh(n, components=CBU, **over)
 
 
 def run_decide(sim, role=None, rescue=None, explore=None, ev="1", parties=None):
@@ -279,7 +279,7 @@ def check_retained_join():
 
 
 def check_model_order(steps=150, seeds=(0, 1)):
-    """9 조합 + llf_learn · cbba_learn 정책 rollout (무작위 초기화): 모델이 디코딩한 차례 · 할당 == env 의 차례 · 할당, 마스크 위반 0."""
+    """모델 조합 3 가지 정책 rollout (무작위 초기화): 모델이 디코딩한 차례 · 할당 == env 의 차례 · 할당, 마스크 위반 0."""
     from eval_common.model_loader import combo_name
     from tests.role.smoke_role_policy import COMBOS, base_config, make
     from training.catalog import register_all
@@ -288,7 +288,7 @@ def check_model_order(steps=150, seeds=(0, 1)):
         torch_seed(0)
         env, prep, policy = make(base_config(mode=mode))
         N, S = env.n_agents, env.s_max
-        cnt = {"steps": 0, "order": 0, "assign": 0, "fallback": 0, "mismatch": 0}
+        cnt = {"steps": 0, "order": 0, "assign": 0, "inline_s1": 0, "mismatch": 0}
         for seed in seeds:
             env.seed(seed)
             obs = env.reset()
@@ -296,7 +296,6 @@ def check_model_order(steps=150, seeds=(0, 1)):
                 ob = prep.transform(obs)
                 ids = np.stack([np.asarray(a["s_ids"]) for a in obs["agents"]])
                 needed = [obs["agents"][i]["role_needed"][0] > 0.5 for i in range(N)]
-                obs_cap = [int(round(float(c))) for c in np.asarray(obs["team_capn"])]
                 actions, _, _ = policy.compute_actions(ob[None], explore=True)
                 rank = {k: v[0].cpu().numpy() for k, v in policy.model.last_out["stage"]["rank"].items()}
                 act = {k: [int(np.asarray(a)[0]) for a in v] for k, v in actions.items()}
@@ -310,31 +309,29 @@ def check_model_order(steps=150, seeds=(0, 1)):
                     cnt["mismatch"] += int(not ok)
                     cnt["order"] += len(seq)
                 ctx = sim.last_ctx                                     # 결정 직후 (이동 전) 역할 · 목표
-                if mode[0] != "learn":                                 # 규칙 role: 용량 0 = RETURN, 나머지 RESCUE 후보 (= env 할당 참여)
+                if mode[1] == "learn":                                 # 역할 바로 뒤 그 UAV 의 1 단계 / 모델이 고른 생존자 = env
+                    seq = [x for x in sim.last_decision_seq if x[0] != "s2"]
+                    for k, (st_, j) in enumerate(seq):
+                        if st_ == "s1":
+                            cnt["inline_s1"] += 1
+                            cnt["mismatch"] += int(k == 0 or seq[k - 1] != ("role", j))
                     for i in range(N):
-                        if needed[i]:
-                            want = R if obs_cap[i] > 0 else D
-                            cnt["mismatch"] += int(act["role"][i] != want)
-                            cnt["mismatch"] += int(want == D and ctx.chosen_mode[i] is not Mode.RETURN)
-                check_assign = mode[1] == "learn" or mode[2] == "learn"   # 모델이 할당을 정하거나 재현하는 조합
-                for i in range(N):
-                    if not (needed[i] and act["role"][i] == R and check_assign):
-                        continue
-                    a = act["task"][i]
-                    if a < S:                                          # 모델: 생존자 슬롯 a
+                        if not (needed[i] and act["role"][i] == R):
+                            continue
+                        a = act["task"][i]
                         cnt["assign"] += 1
-                        cnt["mismatch"] += int(not (ctx.chosen_mode[i] is Mode.RESCUE and ctx.chosen_target[i] == int(ids[i, a])))
-                    else:                                              # 모델: fallback (EXPLORE 면 고른 덩어리, RETURN 이면 S)
-                        cnt["fallback"] += 1
-                        cnt["mismatch"] += int(ctx.chosen_mode[i] is Mode.RESCUE)
+                        cnt["mismatch"] += int(not (a < S and ctx.chosen_mode[i] is Mode.RESCUE
+                                                    and ctx.chosen_target[i] == int(ids[i, a])))
                 if mode[2] == "learn":                                 # 1 단계는 모델 행동 그대로 (대체 규칙 없음)
                     cnt["mismatch"] += int(bool(sim._ruled["explore"] | sim._replaced["explore"]))
                 cnt["steps"] += 1
                 if done:
                     break
         assert cnt["mismatch"] == 0 and cnt["order"] > 0 and cnt["steps"] >= 100, (mode, cnt)
-        print(f"[11] {combo_name(dict(zip(('role', 'rescue', 'explore'), mode)))}: {cnt['steps']} steps, {cnt['order']} ordered decisions, assignments {cnt['assign']} "
-              f"(fallback {cnt['fallback']}) — model == env, mismatches 0, mask violations 0")
+        assert mode[1] != "learn" or (cnt["inline_s1"] > 0 and cnt["assign"] > 0), (mode, cnt)
+        print(f"[11] {combo_name(dict(zip(('role', 'rescue', 'explore'), mode)))}: {cnt['steps']} steps, {cnt['order']} ordered "
+              f"decisions, rescue picks {cnt['assign']}, stage-1 right after own role {cnt['inline_s1']} — model == env, "
+              f"mismatches 0, mask violations 0")
 
 
 def torch_seed(s):

@@ -4,8 +4,7 @@
            F 노드 덩어리 S .. S + K - 1, S = s_max, K = k_max)) — 2 단계 (같은 덩어리 안 구간 배정) 는 env 가 항상 거리 Hungarian.
       이번 step 결정이 필요 없는 UAV (role_needed = 0) 의 값과, 고른 역할과 무관한 항목은 무시된다.
       순차 디코딩 (그룹 안 번호 순 — 앞 차례 선택 -> 뒤 UAV 그래프 갱신 · 마스크) 은 모델이 하고 env 는 같은 순서로 재현한다.
-      rescue llf / cbba 면 RESCUE 를 고른 UAV 의 task = 할당 결과 (자기 생존자 슬롯, fallback 이면 S 이상 — EXPLORE fallback 은
-      탐색 네트워크가 고른 덩어리) — env 는 무시하고 같은 관측으로 같은 할당을 계산한다 (policies/rescue_assign.py).
+      rescue llf / cbba 면 task 는 쓰지 않는다 (구조 할당 · 탐색은 env — policies/rescue_assign.py, policies/role_rules.py).
 보상  스칼라 reward 는 로깅용 합. 네트워크별 보상 (reward_role / reward_rescue / reward_explore) 은 info 의 (N,) 배열.
 
 관측 — 이종 그래프 재료 (사양 env/role/graph_obs.py, 모델이 결정 UAV 의 그룹 그래프로 조립), 명세는 tests/role/print_obs_spec.py
@@ -15,7 +14,7 @@ UAV 별 (agents 튜플, 좌표는 절대 정규화 (x / W, y / H), BFS 거리는
     S: s_ids (S,) 생존자 번호 (패딩 -1) / s_pos (S, 2) / s_elapsed (S,) min(t / τ, 1) / s_tau (S,) (τ - t) / T /
        s_held (S,) 그룹의 다른 UAV 가 맡음 / rescue_mask (S,) 할당 가능 후보 / us_d (N, S) BFS(l, s) /
        us_sigma (N, S) (τ - t - ETA) / τ (ETA = BFS, 용량 0 이면 depot 경유) / ss_dist (S, S)
-    구조 할당 입력 (정수 원값, GNN 입력 아님 — policies/rescue_assign.py): asg_d (S,) 자기 -> S 노드 BFS (-1 도달 불가) /
+    구조 할당 입력 (정수 원값, GNN 입력 아님 · 모델은 쓰지 않음 — env 할당 입력 assign_view 와 같은 값): asg_d (S,) 자기 -> S 노드 BFS (-1 도달 불가) /
        asg_tau (S,) τ - t / asg_pair (S, S) S 노드끼리 BFS (그룹 지도, rescue cbba 만 — 아니면 -1)
     F: k_pos (K, 2) 결정 UAV 에게 가장 가까운 덩어리 셀 (도달 가능 셀 없으면 셀 평균) / k_size (K,) size_feat / uk_d (N, K) / kk_dist (K, K) /
        explore_mask (K,) / explore_cur (1,) 지금 영역 슬롯 / explore_kcap (K,) /

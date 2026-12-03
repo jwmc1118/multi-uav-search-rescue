@@ -6,7 +6,7 @@ CheckpointPolicy (eval_common/checkpoint_policy.py) 와 같은 결정을 낸다:
     클래스) forward -> 모델이 순차 디코딩한 행동 (greedy = argmax,
     sample = 학습 때와 같은 샘플링) -> sim.step_explicit. RLlib 행동 분포는 모델 행동을 그대로 통과시키므로 생략해도 같다.
 모델 경로 (best 모델 폴더 / 학습 체크포인트) 는 eval_common/model_loader.py load_model 로 읽는다 — 구성요소 모드
-(role learn | llf | cbba · rescue learn | llf | cbba · explore learn | utility | minpos) 와 가중치를 한 번만 정하고,
+(eval_common/model_loader.py COMBOS 중 learn 구성요소가 있는 조합) 와 가중치를 한 번만 정하고,
 실행 env_config 가 바뀌면 (UAV 수 N / 맵 / s_max) 모델만 새로 만들어 같은 가중치를 싣는다 (모델 파라미터는 N · 맵 크기 ·
 s_max 와 무관 — 실행에 쓰는 actor (learn 인 구성요소) 는 strict, critic · learn 이 아닌 구성요소 네트워크는 shape 다르면 건너뜀).
 prepare 가 env_config 에 구성요소 모드와 학습 때의 memory.enabled (모델 메타데이터) 를 넣는다 (learn 이 아닌 구성요소는 env 가 결정, 모델도 그
@@ -16,7 +16,7 @@ prepare 가 env_config 에 구성요소 모드와 학습 때의 memory.enabled (
     env = p.prepare(env_config, free_keys=())      # 실행 env_config (SHAPE_KEYS 는 체크포인트 값, free_keys 제외, 구성요소 모드) + 모델 준비
     sim = RoleSimulation(env); p.seed(s); done, info = p.step(sim)
 
-RulePolicy(combo) = 모델 없는 조합 (learn 구성요소 없음 — llf_utility · llf_minpos · cbba_utility · cbba_minpos): 같은 인터페이스
+RulePolicy(combo) = 모델 없는 조합 (learn 구성요소 없음 — llf_minpos · cbba_utility): 같은 인터페이스
 (prepare · components · memory_enabled · seed · step, act 없음), 결정은 전부 env (규칙 role · 할당 · 탐색 규칙 — sim.step()).
 memory 는 실행 env_config 의 memory.enabled (평가 · GUI yaml 에는 없으니 env 기본값) — 메모리 노드는 GNN 입력이라 행동과 무관.
 make_policy(source, mode) = source 가 {"rule": 조합 이름} 이면 RulePolicy, 아니면 모델 경로로 LightPolicy (eval_common/parallel.py).
@@ -100,8 +100,6 @@ class LightPolicy:
         mc.update(copy.deepcopy(self.train_cfg.get("model") or {}))
         cmc = mc.setdefault("custom_model_config", {})
         cmc["gnn"] = dict(cmc.get("gnn") or {}, s_max=int(env_config.get("s_max") or 16))
-        from training.config_loader import sync_cbba
-        sync_cbba(env_config, cmc)                         # CBBA 설정 = env 값 (모델의 탐색 단계 · fallback 재현)
         model = RoleModel(prep.observation_space, env.action_space, 0, mc, "eval_light")
         model.eval()
         model.need_values = False                          # 행동만 쓴다 (critic 생략 — 행동 · logits 는 같음)
@@ -168,7 +166,7 @@ class RulePolicy:
         from eval_common.model_loader import combo_of_name, needs_model
         modes = combo_of_name(combo)
         if modes is None or needs_model(modes):
-            raise ValueError(f"{combo}: 모델 없는 조합이 아님 (learn 구성요소가 없는 <role>_<utility|minpos> 만)")
+            raise ValueError(f"{combo}: 모델 없는 조합이 아님 (llf_minpos · cbba_utility 만)")
         self.combo, self.components, self.mode = combo, modes, mode
         self.name = combo
         self.memory_enabled = None                         # prepare 가 실행 env 값으로 (행동과 무관)

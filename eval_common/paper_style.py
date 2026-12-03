@@ -24,13 +24,9 @@ from eval_common.io import write_csv  # noqa: E402
 WIDTH = {"single": 3.5, "double": 7.16}
 OKABE_ITO = {"black": "#000000", "orange": "#E69F00", "skyblue": "#56B4E9", "green": "#009E73",
              "yellow": "#F0E442", "blue": "#0072B2", "vermillion": "#D55E00", "purple": "#CC79A7", "gray": "#7F7F7F"}
-COMBO_STYLE = {                # 9 조합 learn_<rescue>_<explore>: 색 = 조합, 마커 = explore (learn o, utility ^, minpos s)
-    "learn_learn_learn": (OKABE_ITO["blue"], "o"), "learn_learn_utility": (OKABE_ITO["purple"], "^"),
-    "learn_learn_minpos": (OKABE_ITO["black"], "s"),
-    "learn_llf_learn": (OKABE_ITO["yellow"], "o"), "learn_llf_utility": (OKABE_ITO["orange"], "^"),
-    "learn_llf_minpos": (OKABE_ITO["vermillion"], "s"),
-    "learn_cbba_learn": (OKABE_ITO["skyblue"], "o"), "learn_cbba_utility": (OKABE_ITO["green"], "^"),
-    "learn_cbba_minpos": (OKABE_ITO["gray"], "s")}
+COMBO_STYLE = {                # 모델 조합 learn_<rescue>_<explore>: 색 = 조합, 마커 = explore (learn o, utility ^, minpos s)
+    "learn_learn_learn": (OKABE_ITO["blue"], "o"), "learn_llf_minpos": (OKABE_ITO["vermillion"], "s"),
+    "learn_cbba_utility": (OKABE_ITO["green"], "^")}
 _EXTRA = [OKABE_ITO[c] for c in ("black", "purple", "vermillion", "skyblue", "yellow", "gray")]   # style 이 없는 방법 (순서대로)
 STAGE_NAMES = {"belief": "Belief / events", "dist": "BFS distances", "frontier": "Frontier clustering",   # 결정 시간 단계
                "obs_gnn": "GNN observation", "infer": "Network inference", "assign": "Rescue assignment",  # (env/role/stage_timer.py)

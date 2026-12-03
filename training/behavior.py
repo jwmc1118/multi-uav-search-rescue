@@ -15,7 +15,7 @@ from eval_common.paper_style import COMBO_STYLE
 N_BINS = 10
 CURVE_KEYS = ("role_explore", "role_rescue", "role_return", "found", "rescued", "omega")
 EVAL_LATEST = "eval_latest.json"
-# 9 조합 (색 = eval_common/paper_style.py COMBO_STYLE, 선 = 탐색 learn 이면 -., 아니면 --)
+# 모델 조합 (색 = eval_common/paper_style.py COMBO_STYLE, 선 = 탐색 learn 이면 -., 아니면 --)
 BASELINES = {name: (name, color, "-." if name.endswith("_learn") else "--") for name, (color, _) in COMBO_STYLE.items()}
 
 

@@ -2,14 +2,12 @@
 
     python -m tests.role.smoke_role_policy
 
-1) 9 조합 learn_<rescue>_<explore> (rescue learn | llf | cbba, explore learn | utility | minpos — env_config.components, learn
-   구성요소는 무작위 초기화) + 규칙 role 의 학습 조합 llf_learn · cbba_learn (explore 네트워크만) x (rollout -> 네트워크별 SMDP GAE ->
-   learn_on_batch 2 회): NaN 없음, 네트워크별 stats 키, learn 이 아닌 네트워크는 마스크 0 이고 파라미터 (actor · critic) 가 그대로,
+1) 모델 조합 3 가지 learn_learn_learn · learn_llf_minpos · learn_cbba_utility (env_config.components, learn 구성요소는 무작위
+   초기화) x (rollout -> 네트워크별 SMDP GAE -> learn_on_batch 2 회): NaN 없음, 네트워크별 stats 키, learn 이 아닌 네트워크는 마스크 0 이고 파라미터 (actor · critic) 가 그대로,
    learn 네트워크의 파라미터는 바뀜
-2) 학습 재생: SampleBatch.ACTIONS 로 순차 디코딩을 재생한 logits = rollout logits (결정한 head / 에이전트에서) — 순서 (id) 는 관측만으로,
-   rescue llf / cbba 의 할당 · fallback 은 행동 task 로 재현된다
-   + explore learn 조합: 모델이 계산한 explore 1 단계 참여 (s1, fallback 포함) = env 의 1 단계 (explore_valid_s1), rescue learn 조합:
-   모델의 RESCUE 할당 = env 의 RESCUE 결정, 마스크 위반 0
+2) 학습 재생: SampleBatch.ACTIONS 로 순차 디코딩을 재생한 logits = rollout logits (결정한 head / 에이전트에서) — 순서 (id) 는 관측만으로
+   + learn_learn_learn: 모델이 계산한 explore 1 단계 참여 (s1) = env 의 1 단계 (explore_valid_s1), 모델의 RESCUE 할당 = env 의
+   RESCUE 결정, 마스크 위반 0
 3) 모델 파라미터가 N 과 무관 (N=4 / N=5 state_dict shape 동일), N=4 가중치를 N=5 모델에 실어 한 에피소드 실행
 4) 네트워크별 파라미터 수
 """
@@ -29,8 +27,7 @@ from training.config_loader import load_config
 from eval_common.model_loader import PREFIXES, combo_name
 
 STEPS = 120
-COMBOS = [("learn", r, e) for r in ("learn", "llf", "cbba") for e in ("learn", "utility", "minpos")] + \
-    [("llf", "llf", "learn"), ("cbba", "cbba", "learn")]                         # (role, rescue, explore) — 학습할 네트워크가 있는 조합
+COMBOS = [("learn", "learn", "learn"), ("learn", "llf", "minpos"), ("learn", "cbba", "utility")]   # (role, rescue, explore) — 모델 조합
 KINDS = ("role", "rescue", "explore")                                             # 네트워크 (stats · 결정 수)
 HEAD_KEYS = [f"{s}_{k}" for k in KINDS
              for s in ("entropy", "n_decisions", "vf_explained_var", "vf_loss", "value_target_mean", "value_target_std",

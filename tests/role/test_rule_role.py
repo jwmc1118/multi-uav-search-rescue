@@ -2,15 +2,16 @@
 
     python -m tests.role.test_rule_role
 
-[1] 이름: cbba_utility · llf_minpos · cbba_learn 통과, cbba_cbba_utility · cbba_learn_utility · cbba_utility_nomem 은 조합이 아님
-    (None), check_modes 는 role llf / cbba 인데 rescue 가 다르면 ValueError
+[1] 이름: 허용 조합 (COMBOS) 5 가지 (+ learn_learn_learn_nomem) 만 통과, 그 밖 (cbba_learn · llf_utility · cbba_minpos ·
+    learn_learn_minpos · learn_llf_utility · cbba_cbba_utility · cbba_utility_nomem …) 은 조합이 아님 (None), check_modes 는 COMBOS 밖이면
+    ValueError
 [2] cbba_utility · llf_minpos 를 seed 몇 개 끝까지 (모델 없이, sim.step()) — 재결정 이벤트마다:
       용량 0 인 재결정 UAV = RETURN, 용량 > 0 인 재결정 UAV 는 전부 구조 할당에 참여 (_res_pending — 역할 네트워크 · 마스크 없음),
       배정받은 UAV 만 RESCUE (목표 = 배정 생존자), 나머지는 EXPLORE (탐색 가능) / RETURN (탐색 불가), 용량 > 0 인데 RETURN 은
       탐색 불가일 때만. role 표본 (role_valid) 0, rescue_fallback 0 · rule_unassigned (_explore + _return) 집계
 [3] CBBA 재할당 규칙이 role cbba 에서도 learn_cbba 와 같음: 같은 장면에서 cbba_assign 입력의 고정 앞부분 (fixed) —
-      주기 · "1" · "3" · "4" = 직전 번들의 첫 항목 유지, "2" (구조 완료) = 번들 전부 내려놓기 (고정 없음), 재결정하지 않는 RESCUE
-      UAV (keeper) 는 실행 중인 첫 항목 고정 · 다른 UAV 번들 유지. env 의 실제 합의 입력을 가로채 learn_cbba_utility 와 비교
+      재결정 UAV = 주기 · 모든 이벤트 공통 번들 전부 내려놓기 (고정 없음), 재결정하지 않는 RESCUE UAV (keeper) 는 항상 참여해
+      실행 중인 첫 항목만 고정. env 의 실제 합의 입력을 가로채 learn_cbba_utility 와 비교
 """
 import numpy as np
 
@@ -31,18 +32,26 @@ def _env(combo, seed):
 
 def check_names():
     from eval_common.model_loader import check_modes, combo_name, combo_of_name, needs_model
-    for n in ("cbba_utility", "llf_minpos", "cbba_learn", "llf_learn_nomem"):
+    ok = ("cbba_utility", "llf_minpos", "learn_llf_minpos", "learn_cbba_utility", "learn_learn_learn", "learn_learn_learn_nomem",
+          "learn_cbba_utility_s1_20261126_011030")
+    for n in ok:
         m = combo_of_name(n)
-        assert m is not None and m["rescue"] == m["role"] and combo_name(m, "_nomem" not in n) == n, (n, m)
-    for n in ("cbba_cbba_utility", "cbba_learn_utility", "llf_llf_minpos", "cbba_utility_nomem", "alloc_utility"):
+        assert m is not None and combo_name(m, "_nomem" not in n) == n.split("_s1_")[0], (n, m)
+    bad = ("cbba_learn", "llf_learn_nomem", "llf_utility", "cbba_minpos", "learn_learn_minpos", "learn_learn_utility",
+           "learn_llf_learn", "learn_llf_utility", "learn_cbba_learn", "learn_cbba_minpos", "cbba_cbba_utility",
+           "cbba_learn_utility", "llf_llf_minpos", "cbba_utility_nomem", "alloc_utility")
+    for n in bad:
         assert combo_of_name(n) is None, n
-    assert not needs_model(combo_of_name("cbba_minpos")) and needs_model(combo_of_name("cbba_learn"))
-    try:
-        check_modes({"role": "cbba", "rescue": "llf", "explore": "utility"})
-        raise AssertionError("role cbba + rescue llf 가 통과함")
-    except ValueError:
-        pass
-    print("[1] names: cbba_utility / llf_minpos / cbba_learn ok; cbba_cbba_utility, cbba_learn_utility -> not a combo")
+    assert not needs_model(combo_of_name("cbba_utility")) and needs_model(combo_of_name("learn_llf_minpos"))
+    for m in ({"role": "cbba", "rescue": "llf", "explore": "utility"}, {"role": "learn", "rescue": "learn", "explore": "minpos"},
+              {"role": "llf", "rescue": "llf", "explore": "learn"}, {"role": "learn", "rescue": "llf", "explore": "utility"}):
+        try:
+            check_modes(m)
+            raise AssertionError(f"{m} 가 통과함")
+        except ValueError:
+            pass
+    print(f"[1] names: {len(ok)} allowed names ok; {len(bad)} others (cbba_learn, llf_utility, learn_learn_minpos, ...) -> not a "
+          f"combo; check_modes rejects combos outside COMBOS")
 
 
 def check_flow(combo, seeds=(0, 1, 2)):
@@ -102,12 +111,11 @@ def check_flow(combo, seeds=(0, 1, 2)):
 
 def check_cbba_rules(seeds=range(6), steps=250):
     """learn_cbba_utility (모델 없이 — 역할 = rule_role) 와 cbba_utility 각각에서 env 가 cbba 에 넘긴 fixed (고정 앞부분) 가 같은
-    규칙인지: 재결정 UAV — 이벤트 "2" 면 [], 아니면 직전 번들 (자기 슬롯 · 마감 가능) 의 첫 항목까지, keeper — 실행 중인 목표."""
+    규칙인지: 재결정 UAV — 주기 · 모든 이벤트 공통 [] (번들 전부 재입찰), keeper — 실행 중인 목표."""
     import policies.cbba as cb
-    from policies import rescue_assign as ra
     counts = {}
     for combo in ("learn_cbba_utility", "cbba_utility"):
-        n = {"e2_drop": 0, "keep_first": 0, "keeper": 0}
+        n = {"decide_drop": 0, "keeper": 0}
         for seed in seeds:
             sim = _env(combo, seed)
             ctx = {}
@@ -120,11 +128,8 @@ def check_cbba_rules(seeds=range(6), steps=250):
             try:
                 for _ in range(steps):
                     deciding = {i for i in range(sim.n_agents) if sim.kind[i] is not None and sim.agents[i].alive}
-                    ev2 = {i for i in deciding if "2" in sim.events[i]}
-                    bundle = [list(b) for b in sim.bundle]
                     target = [a.assigned_target if a.mode is Mode.RESCUE else None for a in sim.agents]
                     capn = [a.capacity for a in sim.agents]
-                    V = ra.view(sim.rl_observation()) if deciding else None
                     ctx["calls"] = []
                     done, _ = sim.step()
                     for agents, fixed in ctx["calls"][:1]:            # 첫 합의 = 이번 이벤트의 cbba_assign
@@ -134,23 +139,16 @@ def check_cbba_rules(seeds=range(6), steps=250):
                             if i not in deciding:                       # keeper: 실행 중인 첫 항목 고정
                                 assert fixed[i] == [target[i]][:capn[i]], (combo, seed, i, fixed[i], target[i])
                                 n["keeper"] += 1
-                            elif i in ev2:                              # 이벤트 "2": 번들 전부 내려놓기
+                            else:                                       # 재결정 UAV: 번들 전부 내려놓기
                                 assert fixed[i] == [], (combo, seed, i, fixed[i])
-                                n["e2_drop"] += 1
-                            else:                                       # 주기 · 1 · 3 · 4: 직전 번들의 첫 항목 (가능하면)
-                                slots = ra.slots_of(V, i)
-                                assert len(fixed[i]) <= 1 and (not fixed[i] or fixed[i][0] in bundle[i] and fixed[i][0] in slots), \
-                                    (combo, seed, i, fixed[i], bundle[i])
-                                if bundle[i] and bundle[i][0] in slots and fixed[i]:
-                                    assert fixed[i] == [bundle[i][0]] or fixed[i][0] in bundle[i], (combo, seed, i)
-                                    n["keep_first"] += 1
+                                n["decide_drop"] += 1
                     if done:
                         break
             finally:
                 cb.cbba = orig
         counts[combo] = n
-        assert n["e2_drop"] > 0 and n["keep_first"] > 0, (combo, n)
-    print(f"[3] CBBA reassignment rules (event 2 drops whole bundle, others keep the first item, keepers fixed): {counts}")
+        assert n["decide_drop"] > 0 and n["keeper"] > 0, (combo, n)
+    print(f"[3] CBBA reassignment rules (deciding UAVs drop the whole bundle, keepers keep the executing first item): {counts}")
 
 
 def main():

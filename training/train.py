@@ -1,26 +1,22 @@
 """학습 엔트리포인트.
 
     python -m training.train -t 10                  # training/config/env.yaml + role.yaml + task.yaml, 10M steps
-    python -m training.train --role_path marl_models/best_model/learn_llf_utility/model_v01 --rescue learn --explore learn
-    python -m training.train --rescue llf --explore utility       # role 만 학습 (learn_llf_utility)
-    python -m training.train --rescue cbba --explore minpos         # role 만 학습, 구조 할당 CBBA, 탐색 MinPos (learn_cbba_minpos)
-    (env.yaml components.role.mode: cbba, explore.mode: learn)       # 규칙 role CBBA, explore 만 학습 (cbba_learn)
+    python -m training.train --role_path marl_models/best_model/learn_cbba_utility/model_v01 --rescue learn --explore learn
+    python -m training.train --rescue llf --explore minpos        # role 만 학습 (learn_llf_minpos)
+    python -m training.train --rescue cbba --explore utility      # role 만 학습, 구조 할당 CBBA, 탐색 utility (learn_cbba_utility)
     python -m training.train --smoke                # 1 iteration 만
     python -m training.train --local --smoke --run_root /tmp/scratch   # 워커 없이, run 폴더를 다른 곳에
 
-학습 구성요소 (env.yaml components, 명령줄 --<role|rescue|explore> / --<...>_path 가 우선) — role learn | llf | cbba,
-rescue learn | llf | cbba, explore learn | utility | minpos (learn_<rescue>_<explore> 9 가지 + <role>_<explore> 6 가지):
-    role llf / cbba (규칙 role — 할당기가 역할까지) 면 rescue = role (yaml 의 components.rescue.mode 는 쓰지 않음, 명령줄 --rescue 가
-                          role 과 다르면 SystemExit). 학습하는 네트워크는 explore 뿐 (<role>_learn — role · rescue 네트워크는 학습 ·
-                          호출 없음, critic 도 explore 만). learn 구성요소가 없는 조합 (cbba_utility 등) 은 학습할 네트워크가 없다
-                          (SystemExit)
+학습 구성요소 (env.yaml components, 명령줄 --<role|rescue|explore> / --<...>_path 가 우선) — 허용 조합 (eval_common/model_loader.py
+COMBOS) 중 학습할 네트워크가 있는 learn_llf_minpos · learn_cbba_utility (role 만) · learn_learn_learn (세 네트워크). 그 밖의 조합은
+SystemExit (llf_minpos · cbba_utility 는 학습할 네트워크가 없다):
     llf / cbba (구조)  역할 단계 뒤 LLF 매칭 / CBBA, utility / minpos (탐색)  점수 규칙 / MinPos (env 안의 결정적 계산 — 네트워크
                           호출 · 학습 없음)
     learn   학습 (rollout 은 샘플링). path 가 있으면 그 모델의 그 구성요소 가중치로 시작 (접두어 strict), 없으면 무작위 초기화
     시작 검증 (SystemExit): 모드 값 (eval_common/model_loader.py check_modes), path 가 없는 경로이거나 path 모델에서 그 구성요소가
     learn 이 아니거나 구조 불일치
     이름 (eval_common/model_loader.py combo_name) = learn_<rescue 모드>_<explore 모드> / <role 모드>_<explore 모드> (learn 에 path 가
-    있어도 learn), env.yaml env_config.memory.enabled false 면 그 뒤에 _nomem (예: learn_learn_learn_nomem, cbba_learn)
+    있어도 learn), env.yaml env_config.memory.enabled false 면 그 뒤에 _nomem (예: learn_learn_learn_nomem)
     -> run 폴더 marl_models/<이름>_s<seed>_<시각> (env.yaml seed, null 이면 _s<seed> 없음) · best 모델 best_model/<이름>/model_vXX (seed 는 메타데이터 train_seed)
 best 기준 = 고정 seed 평가 (eval.every iteration 마다, main_mc 와 같은 seed 설정, 모든 네트워크 argmax) 의 구조율 최대,
           같으면 에피소드 길이가 짧은 쪽 (training/fixed_seed_eval.py, training/callbacks.py). 평가는 학습 중인 모델만 실행하고,
@@ -71,7 +67,7 @@ from training.catalog import register_all
 from eval_common.checkpoint_policy import resolve_checkpoint, restore_or_explain
 from eval_common.model_loader import (COMPONENT_KEYS, COMPONENT_MODES, PREFIXES, IncompatibleModel, UnifiedTaskModel, abs_path,
                                       check_modes, components_from_meta, combo_name, describe_components, inspect_model,
-                                      load_model, load_prefixes, needs_model, rel, RULE_ROLES)
+                                      load_model, load_prefixes, needs_model, rel)
 from training.config_loader import load_config, reward_settings_line
 from training.role.ppo import RolePPOTrainer
 from training.reward_plot import PREV_PROGRESS, read_progress, save_figures
@@ -242,8 +238,8 @@ def main():
 
 
 def _read_components(config, args):
-    """config components (RLlib 이 모르는 키 — config 에서 뺀다) + 명령줄 --<k> / --<k>_path -> {구성요소: {mode, path}}.
-    role 이 llf / cbba (규칙 role) 면 rescue = role (yaml 의 rescue 모드는 쓰지 않음, 명령줄 --rescue 가 다르면 SystemExit)."""
+    """config components (RLlib 이 모르는 키 — config 에서 뺀다) + 명령줄 --<k> / --<k>_path -> {구성요소: {mode, path}}
+    (조합 검사는 check_components)."""
     raw = config.pop("components", None) or {}
     out = {}
     for k in COMPONENT_KEYS:
@@ -253,11 +249,6 @@ def _read_components(config, args):
         if mode not in COMPONENT_MODES[k]:
             raise SystemExit(f"[train] components.{k}.mode {mode!r} — {COMPONENT_MODES[k]}")
         out[k] = {"mode": mode, "path": path or None}
-    role = out["role"]["mode"]
-    if role in RULE_ROLES:
-        if args.rescue is not None and args.rescue != role:
-            raise SystemExit(f"[train] role {role} 이면 rescue 할당기도 {role} (rescue = role) — --rescue {args.rescue} 를 빼세요")
-        out["rescue"] = {"mode": role, "path": None}
     return out
 
 

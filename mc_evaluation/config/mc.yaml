@@ -7,8 +7,8 @@
 # methods: name = 조합 이름 — role learn: learn_<rescue>_<explore>[_nomem] (rescue: learn | llf | cbba, explore: learn | utility |
 #   minpos), 규칙 role (할당기가 역할까지 정함): <role>_<explore>[_nomem] (role = rescue 할당기: llf | cbba — 예 cbba_utility, llf_minpos;
 #   cbba_cbba_utility 처럼 세 마디로 쓰면 에러). _nomem = 메모리 노드 없이 학습한 모델. models = 학습 seed 별 모델 경로 (best 모델 폴더
-#   marl_models/best_model/<이름>/model_vXX 또는 학습 체크포인트) — learn 구성요소가 있는 조합만 필요. learn 이 없는 조합 (llf_utility ·
-#   llf_minpos · cbba_utility · cbba_minpos) 은 모델 없이 실행하고 models 를 적으면 에러 (memory 는 env 기본값 — 메모리 노드는 GNN
+#   marl_models/best_model/<이름>/model_vXX 또는 학습 체크포인트) — learn 구성요소가 있는 조합만 필요. learn 이 없는 조합 (llf_minpos ·
+#   cbba_utility) 은 모델 없이 실행하고 models 를 적으면 에러 (memory 는 env 기본값 — 메모리 노드는 GNN
 #   입력이라 행동과 무관, 이름에 _nomem 없음). 모델 폴더에서 판별한 구성요소가 name 과 다르면 에러, 없거나 로드할 수 없는 경로는 경고하고
 #   건너뜀 (남은 모델이 없으면 그 방법을 건너뛰고 비교 · 짝 · 스윕에서도 뺌). label = 논문 표기 (표 · 그림 범례). 표 · 그림 순서 = 비교의
 #   methods 순서, 색 · 선 · 빗금 = style.

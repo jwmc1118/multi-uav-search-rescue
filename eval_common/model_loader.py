@@ -4,29 +4,32 @@
 구성요소 role / rescue / explore, 모드 (COMPONENT_MODES):
     role     learn (역할 네트워크 — 그룹 안 UAV 번호 오름차순으로 결정) | llf | cbba (규칙 role — 할당기가 역할까지 정한다:
              재결정 UAV 중 용량 0 은 RETURN, 나머지는 전부 구조 할당에 참여해 배정받으면 RESCUE, 못 받으면 EXPLORE (탐색할 곳이 없으면
-             RETURN). rescue 할당기 = role 과 같은 모드, 따로 고르지 않음 — env/role/simulation.py _decide)
+             RETURN). rescue 할당기 = role 과 같은 모드 — env/role/simulation.py _decide)
     rescue   learn (구조 네트워크) | llf (LLF 매칭) | cbba (CBBA 번들) — llf / cbba 는 역할 단계 뒤 env 가 할당
-             (policies/rescue_assign.py, 네트워크 호출 · 학습 없음). role 이 llf / cbba 면 rescue = role
+             (policies/rescue_assign.py, 네트워크 호출 · 학습 없음)
     explore  learn (탐색 네트워크) | utility (점수 규칙) | minpos (MinPos) — policies/role_rules.py, 네트워크 호출 · 학습 없음
     learn 은 path 가 있으면 그 가중치에서 시작 — 저장된 모델에서는 그 run 이 학습한 구성요소.
-조합 (check_modes — config 로드 · 명령줄 · GUI 공통): role learn 은 learn_<rescue>_<explore> 9 가지, role llf / cbba 는
-<role>_<explore> 6 가지 (rescue = role). learn 구성요소가 없는 조합 (llf_utility · llf_minpos · cbba_utility · cbba_minpos) 은
-모델 없이 실행한다 (needs_model False — 메모리 노드는 GNN 입력이라 행동과 무관, 이름에 _nomem 꼬리 없음, memory 는 env 기본값).
+조합 (check_modes — config 로드 · 명령줄 · GUI 공통): COMBOS 5 가지만 (role / rescue / explore)
+    llf_minpos (llf / llf / minpos), cbba_utility (cbba / cbba / utility)          모델 없이 실행 (needs_model False — 메모리 노드는
+                                                                                   GNN 입력이라 행동과 무관, _nomem 꼬리 없음)
+    learn_llf_minpos (learn / llf / minpos), learn_cbba_utility (learn / cbba / utility)   role 만 학습
+    learn_learn_learn (learn / learn / learn)                                       세 네트워크 (memory off 면 learn_learn_learn_nomem)
+    탐색 모드는 rescue 모드로 정해진다 (EXPLORE_OF: llf -> minpos, cbba -> utility, learn -> learn). 그 밖의 조합은 ValueError.
 
     spec = load_model(path)        path = best 모델 폴더 (best_model/<이름>/model_vXX), 학습 체크포인트 폴더
                                    (<run>/checkpoints/checkpoint_XXXXXX 또는 checkpoints/best) 또는 checkpoint-* 파일
     spec.components                {"role" | "rescue" | "explore": {"mode": 모드, "path": 시작 가중치 모델 | None}}
     spec.modes                     {구성요소: 모드}
     spec.weights                   {파라미터 이름: numpy}
-    spec.combo                     이름 "learn_<rescue 모드>_<explore 모드>[_nomem]" / "<role 모드>_learn[_nomem]" (예: learn_cbba_minpos,
-                                   cbba_learn)
-    spec.describe()                "role learn(from best_model/learn_llf_utility/model_v01) · rescue cbba · explore utility"
+    spec.combo                     이름 "learn_<rescue 모드>_<explore 모드>[_nomem]" (예: learn_cbba_utility, learn_learn_learn_nomem)
+    spec.describe()                "role learn(from best_model/learn_cbba_utility/model_v01) · rescue cbba · explore utility"
     inspect_model(path)            가중치 없이 같은 판정 (목록 · 요약용)
     env_with_components(env, m, memory)  env_config 에 구성요소 모드 · memory.enabled 를 넣은 사본 (learn 이 아닌 결정은 env 가,
                                    memory None = env 의 값 그대로 — 모델 없는 조합)
     combo_name(modes, memory)      {구성요소: 모드} (+ memory) -> 이름 (run 폴더 marl_models/<이름>_<시각>, best_model/<이름>/model_vXX)
     combo_of_name(name)            폴더 이름 (<이름> 또는 <이름>_<YYYYMMDD_HHMMSS>[_smoke]) -> {구성요소: 모드} 또는 None
-                                   (cbba_cbba_utility 처럼 role 규칙 조합을 세 마디로 쓰면 None, 모델 없는 조합의 _nomem 도 None)
+                                   (COMBOS 밖의 조합, cbba_cbba_utility 처럼 role 규칙 조합을 세 마디로 쓰면 None, 모델 없는 조합의
+                                   _nomem 도 None)
     memory_of_name(name)           폴더 이름의 메모리 꼬리 _nomem -> False, 없으면 True
     needs_model(modes)             learn 구성요소가 있는가 (없으면 모델 없이 실행)
     spec.memory_enabled            학습 때 env_config.memory.enabled (메타데이터 memory.enabled), 메타데이터에 없으면 None
@@ -43,7 +46,8 @@ _<YYYYMMDD_HHMMSS>[_smoke]). _nomem = 메모리 노드 없이 학습 (env_config
 메타데이터 (run 폴더 run_meta.json · best 모델 폴더 meta.json, training/train.py 가 저장): memory {"enabled": bool}. 모델을 실행할 때
 env 의 memory.enabled 는 이 값 하나로 정한다 (env_with_components — 평가 · GUI yaml 에는 memory.enabled 가 없다). 메타데이터에 memory 가
 없는 모델은 실행할 수 없다 (MissingMemory, spec.combo = None).
-로드 불가 (IncompatibleModel, GUI 목록에서는 "(cannot load)"): 모드 이름이 지금 규칙이 아님 (COMPONENT_MODES 밖의 예전 모드 이름), learn 구성요소의 U 노드 입력 차원이 지금 그래프
+로드 불가 (IncompatibleModel, GUI 목록에서는 "(cannot load)"): 모드 · 조합이 지금 규칙이 아님 (COMPONENT_MODES 밖의 예전 모드 이름,
+COMBOS 밖의 조합), learn 구성요소의 U 노드 입력 차원이 지금 그래프
 (env/role/graph_obs.py FU) 와 다름 (κ 추가 전 12 차원 모델) — 새로 학습해야 한다.
 rescue / explore 를 하나로 쓰던 예전 통합 task 네트워크 (net.task_net.*) 로 학습된 모델도 로드 불가 (UnifiedTaskModel).
 """
@@ -57,6 +61,9 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COMPONENT_KEYS = ("role", "rescue", "explore")
 COMPONENT_MODES = {"role": ("learn", "llf", "cbba"), "rescue": ("learn", "llf", "cbba"), "explore": ("learn", "utility", "minpos")}
 RULE_ROLES = ("llf", "cbba")                                                     # 규칙 role (할당기가 역할까지, rescue = role)
+EXPLORE_OF = {"llf": "minpos", "cbba": "utility", "learn": "learn"}               # rescue 모드 -> 탐색 모드 (조합 규칙)
+COMBOS = (("llf", "llf", "minpos"), ("cbba", "cbba", "utility"), ("learn", "llf", "minpos"), ("learn", "cbba", "utility"),
+          ("learn", "learn", "learn"))                                           # 허용 조합 (role, rescue, explore)
 COMBO_RE = re.compile(r"^(?:learn_(learn|llf|cbba)|(llf|cbba))_(learn|utility|minpos)(_nomem)?(?:_s\d+)?(?:_\d{8}_\d{6})?(?:_smoke)?$")
 NOMEM = "_nomem"                                                                 # 메모리 노드 없이 (memory.enabled false) 이름 꼬리
 ROLE_PREFIXES = ("net.role_net.", "net.critic_role.", "net.value_norm_role.")    # role 부분 (actor · critic · ValueNorm)
@@ -81,13 +88,13 @@ class MissingMemory(IncompatibleModel):
 
 
 def check_modes(m):
-    """{구성요소: 모드} 검사 — 키 = COMPONENT_KEYS, 값 = COMPONENT_MODES, role 이 llf / cbba 면 rescue = role (learn_* 9 가지 +
-    <role>_<explore> 6 가지). 어기면 ValueError."""
+    """{구성요소: 모드} 검사 — 키 = COMPONENT_KEYS, 값 = COMPONENT_MODES, (role, rescue, explore) 가 COMBOS 중 하나. 어기면
+    ValueError."""
     m = dict(m)
     if set(m) != set(COMPONENT_KEYS) or any(m[k] not in COMPONENT_MODES[k] for k in COMPONENT_KEYS):
         raise ValueError(f"components {m} — 키 {COMPONENT_KEYS}, 값 {COMPONENT_MODES}")
-    if m["role"] in RULE_ROLES and m["rescue"] != m["role"]:
-        raise ValueError(f"components {m} — role {m['role']} 이면 rescue 할당기도 {m['role']} (rescue = role)")
+    if tuple(m[k] for k in COMPONENT_KEYS) not in COMBOS:
+        raise ValueError(f"components {m} — 허용 조합 (role, rescue, explore) {COMBOS} 이 아님")
     return m
 
 
@@ -110,7 +117,7 @@ def combo_name(modes, memory=True):
 
 
 def combo_of_name(name):
-    """폴더 이름 -> {구성요소: 모드} (이름 · <이름>_<YYYYMMDD_HHMMSS>[_smoke] 가 아니거나 조합 규칙에 안 맞으면 None)."""
+    """폴더 이름 -> {구성요소: 모드} (이름 · <이름>_<YYYYMMDD_HHMMSS>[_smoke] 가 아니거나 COMBOS 밖이면 None)."""
     mt = COMBO_RE.match(name or "")
     if not mt:
         return None
@@ -119,7 +126,10 @@ def combo_of_name(name):
         {"role": role, "rescue": role, "explore": explore}
     if nomem and not needs_model(m):
         return None                                          # 모델 없는 조합에는 _nomem 꼬리가 없다
-    return check_modes(m)
+    try:
+        return check_modes(m)
+    except ValueError:
+        return None
 
 
 def memory_of_name(name):
@@ -149,7 +159,7 @@ def modes_from_params(train_cfg):
 
 
 def describe_components(components):
-    """{구성요소: {mode, path}} -> "role learn(from best_model/learn_llf_utility/model_v01) · rescue learn · explore utility"
+    """{구성요소: {mode, path}} -> "role learn(from best_model/learn_cbba_utility/model_v01) · rescue cbba · explore utility"
     (learn 인데 path 에서 시작했으면 "learn(from ...)")."""
     out = []
     for k in COMPONENT_KEYS:
@@ -291,7 +301,7 @@ def inspect_model(path, with_weights=False, use=COMPONENT_KEYS):
     try:
         comp = components_from_meta(meta, ck, train_cfg)
     except ValueError as e:
-        raise IncompatibleModel(f"cannot load: {rel(path)} — 지금 모드 이름 · 조합 규칙 ({COMPONENT_MODES}) 이 아닌 예전 모델 "
+        raise IncompatibleModel(f"cannot load: {rel(path)} — 지금 모드 이름 · 허용 조합 ({COMBOS}) 이 아닌 모델 "
                                 f"({str(e).splitlines()[0]}) — 새로 학습하세요") from None
     cmc = (train_cfg.get("model") or {}).get("custom_model_config") or {}
     task_net = any(comp[k]["mode"] == "learn" for k in ("rescue", "explore") if k in use)

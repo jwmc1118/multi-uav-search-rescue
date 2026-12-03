@@ -314,8 +314,6 @@ class CheckpointPolicy:
         cfg["explore"] = False
         cfg["num_gpus"] = 0            # 추론은 CPU (학습 때 num_gpus: 1 이어도)
         cfg["env_config"] = copy.deepcopy(env_config)
-        from training.config_loader import sync_cbba
-        sync_cbba(env_config, cfg.setdefault("model", {}).setdefault("custom_model_config", {}))   # CBBA 설정 = env 값
         if env_config.get("s_max") is not None:        # S 노드 수는 env_config.s_max = model.gnn.s_max (RoleNet 이 확인). 가중치는 무관
             mc = cfg.setdefault("model", {}).setdefault("custom_model_config", {})
             mc["gnn"] = dict(mc.get("gnn") or {}, s_max=int(env_config["s_max"]))

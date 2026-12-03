@@ -104,12 +104,9 @@ env_config:
   # ---- CBBA 구조 할당 (policies/cbba.py, policies/rescue_assign.py cbba_assign — rescue cbba 조합) ----
   #   경로 점수 S_i(p) = Σ_{j ∈ p} λ^(τ_ij(p) - t) 1[τ_ij(p) <= τ_j] (τ_ij = 현재 위치에서 p 순서대로 BFS 이동한 도착 시각),
   #   삽입 후 경로의 어느 생존자라도 마감을 넘기면 불가, 번들 최대 길이 = 남은 용량. 그룹 안 동기 라운드 (번들 -> 합의), 동률은
-  #   번호 작은 UAV. 참여 = 이번에 RESCUE 를 고른 UAV ∪ 재결정하지 않는 RESCUE UAV (실행 중인 첫 항목만 유지, 나머지 다시 입찰).
-  #   이벤트 "2" (구조 완료) 로 다시 RESCUE 를 고르면 남은 번들을 전부 내려놓고 다시 입찰 — 그 UAV 들만 재결정이면 다른 RESCUE UAV 는
-  #   참여하지 않고 (번들 그대로) 경매 대상에서 그 번들의 생존자를 뺀다. RESCUE 가 아닌 역할을 고르면 번들 전부 해제. 번들 해제로
+  #   번호 작은 UAV. 재결정 때 (주기 · 모든 이벤트 공통) 참여 = 이번에 RESCUE 를 고른 UAV (번들을 전부 내려놓고 다시 입찰) ∪
+  #   재결정하지 않는 RESCUE UAV (실행 중인 첫 항목만 유지, 나머지 다시 입찰). RESCUE 가 아닌 역할을 고르면 번들 전부 해제. 번들 해제로
   #   풀린 생존자가 있으면 같은 step 에 그룹의 RESCUE UAV 전원 (첫 항목 유지) 으로 한 번 더 합의
   cbba:
     lambda: 0.99                # 시간 할인 λ
-    n_reset: all_but_first      # 재계획 때 번들 앞쪽 len(b) - n_reset 개 유지 — 정수 또는 all_but_first (첫 항목만). 주기 ·
-                                #   이벤트 "1" · "3" · "4" 에만 적용 (이벤트 "2" 는 번들을 전부 내려놓음)
     max_rounds_factor: 1.0      # 합의 라운드 상한 = 계수 x N_t (입찰 대상 수) x D (그룹 통신 그래프 지름)

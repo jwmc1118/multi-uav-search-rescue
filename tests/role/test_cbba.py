@@ -6,8 +6,9 @@
 [2] 마감 순서: A 에서 생존자 1 (τ 25), 2 (τ 100) 둘 다 거리 20, 1–2 사이 20, t = 0 -> 번들 [1, 2] (반대 순서는 1 이 마감을 넘김)
 [3] 충돌: A, B 가 같은 생존자 X 에 입찰 -> 점수 높은 A 가 갖고, 진 B 는 X 와 번들에서 그 뒤 항목 Y 까지 내려놓음 (첫 합의 직후),
     다음 라운드에 B 가 Y 를 다시 가져감 (수렴 결과)
-[4] env 재계획 (learn_cbba_utility, 주기 재결정에서 다시 RESCUE): n_reset = all_but_first 면 실행 중인 첫 항목 v1 유지 (뒤에 v2 를 끼움),
-    앞을 모두 비우면 (n_reset 99) 더 나은 경로 [v2, v1] 로 바뀜. 통계 cbba_calls · cbba_bundle_len 기록
+[4] env 재계획 (learn_cbba_utility): (a) 주기 재결정에서 다시 RESCUE 를 고른 UAV 는 직전 번들 [v1] 의 첫 항목에 묶이지 않고 더 나은
+    경로 [v2, v1] 로 바뀜 (통계 cbba_calls · cbba_bundle_len 기록). (b) 재결정하지 않는 RESCUE UAV (keeper) 는 결정 UAV 에게 더
+    가까운 생존자를 맡고 있어도 실행 중인 첫 항목 (assigned_target) 그대로
 [5] learn_cbba_utility: RESCUE 마스크 |A_g| > n^res_<i (env role_mask = 모델 r_mask), 번들이 빈 RESCUE UAV 는 EXPLORE 로
     (rescue_fallback 1, role 학습 표본은 모델이 고른 RESCUE 그대로, 역할 전환 판정은 실제 실행 역할)
 """
@@ -53,8 +54,8 @@ def check_conflict():
           f"converged {final} ({info['rounds']} rounds)")
 
 
-def scene_reset(n_reset):
-    sim = fresh(1, components=CBBAU, cbba={"n_reset": n_reset})
+def scene_replan():
+    sim = fresh(1, components=CBBAU)
     place(sim, [(15, 10)])
     set_front(sim, line(2, 2, 6))
     v1 = add_victim(sim, (15, 20), deadline=200)                      # d 10, 여유 큼
@@ -68,15 +69,36 @@ def scene_reset(n_reset):
     return sim, v1, v2
 
 
+def scene_keeper():
+    sim = fresh(2, components=CBBAU)
+    place(sim, [(15, 10), (15, 30)])
+    connect(sim, [[0, 1]])
+    set_front(sim, line(2, 2, 6))
+    v1 = add_victim(sim, (15, 20), deadline=200)                      # UAV 0 직전 번들
+    v2 = add_victim(sim, (15, 12), deadline=30)                       # UAV 0 d 2, 급함
+    v3 = add_victim(sim, (15, 14), deadline=200)                      # UAV 1 실행 중 — UAV 0 에게 더 가까움 (d 4 < 16)
+    tick(sim)
+    sim._assign_rescue(0, v1)
+    sim._assign_rescue(1, v3)
+    sim.bundle[0], sim.bundle[1] = [v1], [v3]
+    sim.events = [{"periodic"}, set()]
+    sim._set_decide_order()
+    sim.step(RuleDecider())
+    return sim, v1, v2, v3
+
+
 def check_replan():
-    sim, v1, v2 = scene_reset("all_but_first")
-    assert sim.agents[0].assigned_target == v1 and sim.bundle[0] == [v1, v2], (sim.agents[0].assigned_target, sim.bundle[0])
+    sim, v1, v2 = scene_replan()
+    assert sim.agents[0].assigned_target == v2 and sim.bundle[0] == [v2, v1], (sim.agents[0].assigned_target, sim.bundle[0])
     st = sim.ev_stats
-    assert st["cbba_calls"] == 1 and st["cbba_bundle_len"] == [2]
-    sim2, _, _ = scene_reset(99)
-    assert sim2.agents[0].assigned_target == v2 and sim2.bundle[0] == [v2, v1], sim2.bundle[0]
-    print(f"[4] re-plan: n_reset all_but_first keeps the executing first item -> bundle {sim.bundle[0]} (target v1); "
-          f"full reset -> {sim2.bundle[0]} (target v2); cbba_calls 1, bundle len 2")
+    assert st["cbba_calls"] == 1 and st["cbba_bundle_len"] == [2], (st["cbba_calls"], st["cbba_bundle_len"])
+    sim2, w1, w2, w3 = scene_keeper()
+    assert sim2.agents[1].mode is Mode.RESCUE and sim2.agents[1].assigned_target == w3 and sim2.bundle[1][0] == w3, \
+        (sim2.agents[1].mode, sim2.bundle)
+    assert w3 not in sim2.bundle[0] and sim2.agents[0].assigned_target == w2, sim2.bundle
+    print(f"[4] re-plan: (a) deciding UAV re-picks RESCUE -> previous bundle [v1] dropped, better path {sim.bundle[0]} "
+          f"(target v2; cbba_calls 1, bundle len 2); (b) keeper UAV 1 keeps executing T{w3} (bundle {sim2.bundle[1]}) "
+          f"although nearer to UAV 0 (UAV 0 bundle {sim2.bundle[0]})")
 
 
 def _model(sim):

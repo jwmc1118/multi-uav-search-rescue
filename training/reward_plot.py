@@ -1,6 +1,6 @@
 """학습 그래프 (논문용) — result.json / progress(_prev).csv 와 학습 모델의 평가 기록 (eval_latest.json) 으로 그림 6 개
 (논문용 5 개 + 진단 1 개). 기준선 정책은 실행하지 않는다 — 기준선 구조율은 env.yaml eval.baselines 의 숫자
-(조합 이름 learn_<rescue>_<explore> — role learn 9 조합, null 은 표시 안 함,
+(조합 이름 learn_<rescue>_<explore> — 모델 조합 learn_learn_learn · learn_llf_minpos · learn_cbba_utility, null 은 표시 안 함,
 색 · 선 스타일 = training/behavior.py BASELINES).
 
     fig_training_performance  (a) 고정 seed 평가 구조율 (평균 ± std, 기준선 수평선, best) (b) 학습 에피소드 구조 · 만료 · 발견율

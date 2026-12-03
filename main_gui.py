@@ -1,9 +1,9 @@
 """탐색/구조 시뮬레이션 GUI 실행 진입점 (UAV, 고정 고도 2D 격자).
 
     python main_gui.py                                                            # gui config main: 의 시작 조합 (기본 learn_learn_learn)
-    python main_gui.py --combo learn_cbba_minpos                                   # 그 폴더의 최신 모델 (없으면 모델 없이)
+    python main_gui.py --combo learn_cbba_utility                                  # 그 폴더의 최신 모델 (없으면 모델 없이)
     python main_gui.py --source saved --combo learn_cbba_utility --model model_v01  # Saved · best_model/learn_cbba_utility/model_v01
-    python main_gui.py --source saved --combo learn_llf_utility                  # Saved · 그 폴더의 최신 버전
+    python main_gui.py --source saved --combo learn_llf_minpos                   # Saved · 그 폴더의 최신 버전
     python main_gui.py --source training --run learn_cbba_utility_20261111_220048 --checkpoint best
 
 - 설정은 gui_evaluation/config/ 의 GUI 전용 yaml (env_gui.yaml + role_gui.yaml + task_gui.yaml, 학습과 같은 순서로 합침) 만
@@ -12,8 +12,9 @@
   (gui/model_library.py):
     Source  Saved models (marl_models/best_model) | Training (marl_models/ 아래 run 의 체크포인트)
     모드    맨 위 Memory [on][off], (Saved) Role [learn][llf][cbba] · Rescue [learn][llf][cbba] · Explore [learn][utility][minpos]
-            (Role 이 llf / cbba 면 Rescue 음영 — 값 = Role) -> best_model/<이름>/model_vXX 목록 + 모델 없이 실행 (role learn 이면
-            역할 = 대체 규칙 rule_role). learn 구성요소가 없는 조합 (cbba_utility 등) 은 모델 없이만 (Memory 음영 — env 기본값)
+            — 허용 조합 (eval_common/model_loader.py COMBOS) 만 고를 수 있음 (Role 이 llf / cbba 면 Rescue 음영 — 값 = Role, Explore 는
+            rescue 모드로 정해짐) -> best_model/<이름>/model_vXX 목록 + 모델 없이 실행 (role learn 이면 역할 = 대체 규칙 rule_role).
+            learn 구성요소가 없는 조합 (llf_minpos · cbba_utility) 은 모델 없이만 (Memory 음영 — env 기본값)
     Run     (Training) marl_models/<이름>_<시각> run 목록 (조합 이름 표시) -> 체크포인트 (best, checkpoint_* 최신 순)
   모델의 조합 (role / rescue / explore 모드 · memory) 은 모델 경로 하나로 정해진다 (eval_common/model_loader.py: meta.json /
   run_meta.json -> 폴더 이름 -> params.json). 메모리 노드 사용 여부 (env memory.enabled) 는 GUI yaml 에 없고 Memory 선택이 기준이며,

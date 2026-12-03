@@ -7,7 +7,7 @@
     memory on 이면 그룹 밖 UAV 가 메모리 노드 (ℓ 0) 로 들어감
 [3] 할당 충돌 판정 (_check_dup): memory on 이면 그룹 밖 UAV 의 메모리 기록 (같은 생존자를 더 가까이에서 쫓음) 도 충돌, off 면 현재 그룹
     멤버만 보므로 충돌 아님
-[4] 메모리 기록은 관측 · 충돌 보상에만 쓰이므로 모델 없는 규칙 에피소드 (learn_llf_utility, 역할 = 대체 규칙) 는 on / off 가
+[4] 메모리 기록은 관측 · 충돌 보상에만 쓰이므로 모델 없는 규칙 에피소드 (learn_llf_minpos, 역할 = 대체 규칙) 는 on / off 가
     같은 궤적 · 같은 평가 지표 (구조 · 동시 추격 · 헛걸음)
 """
 import numpy as np
@@ -99,7 +99,7 @@ def check_conflict():
 
 
 class _Rules:
-    """모델 없는 실행 (역할 = 대체 규칙 rule_role, learn_llf_utility 기본 조합의 할당 · 규칙) — run_episode_detailed 인터페이스."""
+    """모델 없는 실행 (역할 = 대체 규칙 rule_role, learn_llf_minpos 기본 조합의 할당 · 규칙) — run_episode_detailed 인터페이스."""
     name = "rules"
 
     def __init__(self, decider):
@@ -124,7 +124,7 @@ def check_same_episode():
         m, ts, _ = run_episode_detailed(sim, _Rules(RuleDecider()), 3)
         out[mem] = ({k: m[k] for k in keys}, [r["cum_rescue_rate"] for r in ts])
     assert out[True] == out[False], out
-    print(f"[4] rule episode (learn_llf_utility, fallback role rule) identical with memory on / off: {out[True][0]}")
+    print(f"[4] rule episode (learn_llf_minpos, fallback role rule) identical with memory on / off: {out[True][0]}")
 
 
 if __name__ == "__main__":

@@ -29,10 +29,11 @@ Controls
 
 결정 정책 (Model 창 / M 키, gui/model_library.py): Source = Saved models (marl_models/best_model) / Training (marl_models/ 의 run).
 Model 창 맨 위 Memory [on][off], Source, Saved: Role [learn][llf][cbba] / Rescue [learn][llf][cbba] / Explore [learn][utility][minpos]
-(role learn 은 9 조합, role llf / cbba 는 Rescue 가 음영 (고를 수 없음, 값 = Role) — 6 조합 <role>_<explore>) -> learn 구성요소가
+(허용 조합 COMBOS 만 — role llf / cbba 면 Rescue 음영 (값 = Role), Explore 는 rescue 모드로 정해짐 (llf -> minpos, cbba -> utility,
+learn -> learn, 나머지 음영): llf_minpos · cbba_utility · learn_llf_minpos · learn_cbba_utility · learn_learn_learn) -> learn 구성요소가
 있으면 그 조합의 best_model/<이름>/model_vXX 목록 + "run <조합> (no model)" (모델 없이: role learn 이면 역할 = 대체 규칙
 policies/role_rules.py rule_role, 구조 · 탐색 = 그 조합의 할당 / 규칙 — learn 인 구조 · 탐색은 대체 규칙 rule_rescue / rule_explore),
-learn 구성요소가 없으면 (llf_utility · cbba_minpos 등) "run <조합> (no model)" 하나 (Memory 음영 — env 기본값, 행동과 무관).
+learn 구성요소가 없으면 (llf_minpos · cbba_utility) "run <조합> (no model)" 하나 (Memory 음영 — env 기본값, 행동과 무관).
 Training: run (marl_models/<이름>_<시각>) -> 체크포인트 (best + 최근).
 모델의 조합 (구성요소 모드 · memory) 은 모델 경로 하나로 정해진다 (eval_common/model_loader.py: meta.json / run_meta.json, 없으면 fallback).
 CBBA 번들 경로 (rescue cbba 조합 — role cbba 포함, L 토글 — 이 조합으로 바꾸면 켜짐): UAV -> 번들[0] (실행 중, 할당 실선) -> 번들[1] -> ... 을 같은
@@ -54,7 +55,7 @@ from env.role.simulation import RoleSimulation
 from env.core.modes import Mode
 from env.core.knowledge import frontier_map
 from gui import style
-from eval_common.model_loader import (COMPONENT_KEYS, COMPONENT_MODES, RULE_ROLES, combo_name, combo_of_name, memory_of_name,
+from eval_common.model_loader import (COMPONENT_KEYS, COMPONENT_MODES, EXPLORE_OF, RULE_ROLES, combo_name, combo_of_name, memory_of_name,
                                       needs_model)
 from gui.model_library import (RunEntry, check_entry, run_checkpoints, saved_combos, saved_models,
                                saved_models_for, summary, training_runs)
@@ -384,10 +385,11 @@ class GridMap:
             self._fill_model_items()
 
     def _sel_modes(self):
-        """Model 창 선택 -> {구성요소: 모드} (Role 이 llf / cbba 면 rescue = role)."""
+        """Model 창 선택 -> {구성요소: 모드} (허용 조합 COMBOS: Role 이 llf / cbba 면 rescue = role, explore = EXPLORE_OF[rescue])."""
         m = {k: self.sel[k] for k in COMPONENT_KEYS}
         if m["role"] in RULE_ROLES:
             m["rescue"] = m["role"]
+        m["explore"] = EXPLORE_OF[m["rescue"]]
         return m
 
     def _fill_model_items(self):
@@ -492,8 +494,8 @@ class GridMap:
         src, entry = start.get("source") or "saved", None
         combo = start.get("combo") or FREE_DEFAULT
         if combo_of_name(combo) is None:
-            print(f"[gui] start: {combo!r} is not a combination name (learn_<rescue>_<explore>[_nomem] / "
-                  f"<llf|cbba>_<explore>[_nomem]) -> {FREE_DEFAULT}")
+            print(f"[gui] start: {combo!r} is not an allowed combination (llf_minpos / cbba_utility / learn_llf_minpos / "
+                  f"learn_cbba_utility / learn_learn_learn[_nomem]) -> {FREE_DEFAULT}")
             combo = FREE_DEFAULT
         if src == "saved":
             models = saved_models(combo) if needs_model(combo_of_name(combo)) else []
@@ -1321,9 +1323,9 @@ class GridMap:
                             ("Training", ("source", "training"), not saved)], iy)
         if saved:
             rule = modes["role"] in RULE_ROLES
-            for comp in COMPONENT_KEYS:                          # Role -> Rescue -> Explore
-                en = not (rule and comp == "rescue")              # 규칙 role: Rescue 음영 (값 = Role)
-                iy = row(comp.capitalize(), [(m, (comp, m), modes[comp] == m, en) for m in COMPONENT_MODES[comp]], iy)
+            for comp in COMPONENT_KEYS:                          # Role -> Rescue -> Explore (허용 조합 COMBOS 만 고를 수 있음)
+                en = lambda m: not (rule and comp == "rescue") and (comp != "explore" or m == modes["explore"])
+                iy = row(comp.capitalize(), [(m, (comp, m), modes[comp] == m, en(m)) for m in COMPONENT_MODES[comp]], iy)
             name = combo_name(modes, memory=sel["memory"])
             hint = f"best_model/{name}/model_vXX  (* = current)" if needs_model(modes) else \
                 f"{name}: no learn component -> runs without a model (memory = env default)"

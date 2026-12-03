@@ -9,8 +9,6 @@
 합친 뒤 model.custom_model_config.gnn.s_max (그래프 S 노드 수 = 할당 행동의 생존자 슬롯 수) 를 env_config.s_max 로 넣는다 (한 곳에서만 설정).
 최상위 role_gamma (role SMDP 할인 γ_r) 는 model.custom_model_config.role_gamma 로 복사한다 (RLlib 이 모르는 최상위 키라
 train.py 가 빼므로, training/role/ppo.py 가 policy config 의 이 값으로 role advantage 를 계산). 최상위 gamma 는 task SMDP 할인 · RLlib 설정.
-env_config.cbba (CBBA 설정, env 기본값 위에) 는 model.custom_model_config.cbba 로 복사한다 (sync_cbba — rescue cbba 조합에서 모델이
-탐색 단계 그래프 · fallback 을 재현할 때 env 와 같은 CBBA 를 돌리게, policies/rescue_assign.py).
 """
 import copy
 import os
@@ -66,8 +64,6 @@ def load_config(paths=None):
     s_max = (((cfg.get("model") or {}).get("custom_model_config") or {}).get("gnn") or {}).get("s_max")
     if s_max is not None and isinstance(cfg.get("env_config"), dict):
         cfg["env_config"]["s_max"] = int(s_max)
-    if isinstance(cfg.get("env_config"), dict):
-        sync_cbba(cfg["env_config"], cfg.setdefault("model", {}).setdefault("custom_model_config", {}))
     if cfg.get("role_gamma") is not None:
         cfg.setdefault("model", {}).setdefault("custom_model_config", {})["role_gamma"] = float(cfg["role_gamma"])
     check_task_rewards(cfg)
@@ -80,10 +76,3 @@ def check_task_rewards(cfg):
     if "w_x" in tk and "w_q" in tk and float(tk["w_x"]) <= float(tk["w_q"]):
         print(f"[config] warning: rewards.task w_x={tk['w_x']} <= w_q={tk['w_q']} — 만료로 대기 패널티를 피하는 쪽이 유리해질 수 있음")
 
-
-def sync_cbba(env_config, model_config):
-    """모델의 CBBA 설정 = env 의 값 (env/role/simulation.py CBBA_DEFAULTS 위에 env_config.cbba, model_config =
-    custom_model_config, 제자리 수정)."""
-    from env.role.simulation import CBBA_DEFAULTS
-    model_config["cbba"] = dict(CBBA_DEFAULTS, **((env_config or {}).get("cbba") or {}))
-    return model_config
