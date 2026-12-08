@@ -324,9 +324,9 @@ def fig_rewards(logdir, rows, x, window):
 # ---------------------------------------------------------------- 그림 3
 
 def _modes(logdir):
-    """run 의 구성요소 모드 {role, rescue: llf | cbba | learn, explore: utility | minpos | learn} (run_meta.json -> 폴더 이름 -> params.json)."""
+    """run 의 구성요소 모드 {role, rescue: llf | cbba | learn, explore: utility | minpos | learn} (run_meta.json — 없으면 MissingMetadata)."""
     from eval_common.model_loader import components_from_meta
-    comp = components_from_meta(_load_json(logdir, "run_meta.json"), logdir, _load_json(logdir, "params.json"))
+    comp = components_from_meta(_load_json(logdir, "run_meta.json"), logdir)
     return {k: v["mode"] for k, v in comp.items()}
 
 

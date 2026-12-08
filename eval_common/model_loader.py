@@ -39,8 +39,8 @@
     load_prefixes(model, weights, prefixes)  접두어로 고른 파라미터를 strict 로드 (이름 · shape 불일치는 에러)
     actor_prefixes(modes)          실행에 쓰는 actor 네트워크 접두어 (learn 인 구성요소)
 네트워크 단위 (접두어 PREFIXES): role · rescue · explore — 로드 · 고정 · 시작 가중치 모두.
-구성요소 판정 순서: 모델 폴더의 meta.json -> run 폴더의 run_meta.json -> 폴더 이름 (best_model/<이름>/model_vXX,
-marl_models/<이름>_<시각>) -> 학습 config (params.json) 에 저장된 구성요소 (env_config.components) -> 전부 learn.
+구성요소: 모델 폴더의 meta.json -> run 폴더의 run_meta.json 의 components (training/train.py 가 저장). 둘 다 없거나 components 가
+없으면 메타데이터가 없는 옛 모델이라 지원하지 않음 (MissingMetadata).
 이름: role learn = learn_<rescue>_<explore>[_nomem], role llf / cbba = <role>_<explore>[_nomem] (run 폴더는 뒤에
 _<YYYYMMDD_HHMMSS>[_smoke]). _nomem = 메모리 노드 없이 학습 (env_config.memory.enabled false) — learn 구성요소가 있는 조합만.
 메타데이터 (run 폴더 run_meta.json · best 모델 폴더 meta.json, training/train.py 가 저장): memory {"enabled": bool}. 모델을 실행할 때
@@ -49,7 +49,6 @@ env 의 memory.enabled 는 이 값 하나로 정한다 (env_with_components — 
 로드 불가 (IncompatibleModel, GUI 목록에서는 "(cannot load)"): 모드 · 조합이 지금 규칙이 아님 (COMPONENT_MODES 밖의 예전 모드 이름,
 COMBOS 밖의 조합), learn 구성요소의 U 노드 입력 차원이 메타데이터 memory.enabled 의 지금 그래프 (env/role/graph_obs.py fu —
 memory on 13 / off 11) 와 다름 (κ 추가 전 12 차원 모델, linked · age 를 빼기 전 13 차원 _nomem 모델) — 새로 학습해야 한다.
-rescue / explore 를 하나로 쓰던 예전 통합 task 네트워크 (net.task_net.*) 로 학습된 모델도 로드 불가 (UnifiedTaskModel).
 """
 import json
 import os
@@ -71,16 +70,15 @@ RESCUE_PREFIXES = ("net.rescue_net.", "net.critic_rescue.", "net.value_norm_resc
 EXPLORE_PREFIXES = ("net.explore_net.", "net.critic_explore.", "net.value_norm_explore.")   # explore 네트워크
 PREFIXES = {"role": ROLE_PREFIXES, "rescue": RESCUE_PREFIXES, "explore": EXPLORE_PREFIXES}   # 구성요소 -> 접두어
 ACTOR = {"role": "net.role_net.", "rescue": "net.rescue_net.", "explore": "net.explore_net."}
-UNIFIED_TASK = "net.task_net."                                                   # 예전 통합 task 네트워크 (로드 불가)
 META, RUN_META = "meta.json", "run_meta.json"
-
-
-class UnifiedTaskModel(RuntimeError):
-    """rescue / explore 분리 전 통합 task 네트워크로 학습된 모델 (rescue / explore 가 learn)."""
 
 
 class IncompatibleModel(RuntimeError):
     """지금 코드로 로드할 수 없는 모델 — COMPONENT_MODES 밖의 예전 모드 이름 또는 U 노드 입력 차원이 다름 (κ 추가 전)."""
+
+
+class MissingMetadata(IncompatibleModel):
+    """메타데이터 (meta.json / run_meta.json) 에 구성요소 (components) 가 없는 옛 모델 — 지원하지 않음."""
 
 
 class MissingMemory(IncompatibleModel):
@@ -138,26 +136,6 @@ def memory_of_name(name):
     return not (mt and mt.group(4))
 
 
-def combo_of_path(path, levels=4):
-    """path 와 그 위 폴더들 (levels 단계) 중 처음 나오는 조합 이름 폴더의 {구성요소: 모드} (없으면 None)."""
-    d = os.path.abspath(path)
-    for _ in range(levels):
-        m = combo_of_name(os.path.basename(d))
-        if m:
-            return m
-        d = os.path.dirname(d)
-    return None
-
-
-def modes_from_params(train_cfg):
-    """학습 config (params.json) 에 저장된 구성요소 모드 (env_config.components). 없으면 None."""
-    env = (train_cfg or {}).get("env_config") or {}
-    c = env.get("components")
-    if isinstance(c, dict) and set(c) == set(COMPONENT_KEYS):
-        return modes_of(c)
-    return None
-
-
 def describe_components(components):
     """{구성요소: {mode, path}} -> "role learn(from best_model/learn_cbba_utility/model_v01) · rescue cbba · explore utility"
     (learn 인데 path 에서 시작했으면 "learn(from ...)")."""
@@ -170,15 +148,14 @@ def describe_components(components):
     return " · ".join(out)
 
 
-def components_from_meta(meta, path=None, train_cfg=None):
-    """meta.json / run_meta.json -> {구성요소: {mode, path}}. 구성요소 정보가 없으면 path 의 폴더 이름
-    (combo_of_path) -> train_cfg (params.json) 에 저장된 구성요소 -> 전부 learn."""
+def components_from_meta(meta, path=None):
+    """meta.json / run_meta.json -> {구성요소: {mode, path}}. 메타데이터나 그 components 가 없으면 MissingMetadata (path = 에러 문구의
+    모델 / run 경로), 모드 · 조합이 지금 규칙이 아니면 ValueError (check_modes)."""
     comp = (meta or {}).get("components")
-    if isinstance(comp, dict) and set(comp) == set(COMPONENT_KEYS) and all(isinstance(v, dict) for v in comp.values()):
-        out = {k: {"mode": comp[k]["mode"], "path": comp[k].get("path")} for k in COMPONENT_KEYS}
-    else:
-        m = (combo_of_path(path) if path else None) or modes_from_params(train_cfg) or {k: "learn" for k in COMPONENT_KEYS}
-        out = {k: {"mode": m[k], "path": None} for k in COMPONENT_KEYS}
+    if not (isinstance(comp, dict) and set(comp) == set(COMPONENT_KEYS) and all(isinstance(v, dict) for v in comp.values())):
+        raise MissingMetadata(f"cannot load: {rel(path) if path else '(path 없음)'} — 메타데이터 (meta.json / run_meta.json) 에 "
+                              f"구성요소 (components) 가 없는 옛 모델이라 지원하지 않음 — 새로 학습하세요")
+    out = {k: {"mode": comp[k]["mode"], "path": comp[k].get("path")} for k in COMPONENT_KEYS}
     check_modes({k: v["mode"] for k, v in out.items()})
     return out
 
@@ -289,9 +266,9 @@ class ModelSpec:
 
 def inspect_model(path, with_weights=False, use=COMPONENT_KEYS):
     """모델 경로 -> ModelSpec. with_weights=False 면 가중치를 읽지 않는다 (조합 요약 · 목록용). 구성요소: meta.json -> run_meta.json
-    -> 폴더 이름 -> params.json (components_from_meta). 모드 이름이 지금 규칙이 아니면 IncompatibleModel, with_weights 면 learn
+    (components_from_meta — 없으면 MissingMetadata). 모드 이름이 지금 규칙이 아니면 IncompatibleModel, with_weights 면 learn
     구성요소 (use 중) 의 U 노드 입력 차원도 확인 (다르면 IncompatibleModel). use = 쓸 구성요소 (학습의 path 로드는 그 구성요소
-    하나) — 그중 rescue / explore 가 learn 인데 통합 task 네트워크 구조면 UnifiedTaskModel."""
+    하나)."""
     ck = find_checkpoint(path)
     meta, kind, _ = find_meta(ck)
     pj = find_params_json(ck)
@@ -299,21 +276,13 @@ def inspect_model(path, with_weights=False, use=COMPONENT_KEYS):
     if train_cfg is None:
         raise FileNotFoundError(f"params.json (학습 config) 을 찾지 못함: {ck}")
     try:
-        comp = components_from_meta(meta, ck, train_cfg)
+        comp = components_from_meta(meta, path)
     except ValueError as e:
         raise IncompatibleModel(f"cannot load: {rel(path)} — 지금 모드 이름 · 허용 조합 ({COMBOS}) 이 아닌 모델 "
                                 f"({str(e).splitlines()[0]}) — 새로 학습하세요") from None
-    cmc = (train_cfg.get("model") or {}).get("custom_model_config") or {}
-    task_net = any(comp[k]["mode"] == "learn" for k in ("rescue", "explore") if k in use)
-    if task_net and not {"rescue", "explore"} <= set(cmc):
-        raise UnifiedTaskModel(f"structure mismatch: {rel(path)} 은 예전 통합 task 네트워크 (rescue / explore 분리 전) 로 학습된 "
-                               f"모델 — 지금 코드 (rescue / explore 네트워크 분리) 로는 로드할 수 없습니다 (새로 학습하세요)")
     weights = None
     if with_weights:
         weights = read_weights(ck)
-        if task_net and any(k.startswith(UNIFIED_TASK) for k in weights):
-            raise UnifiedTaskModel(f"structure mismatch: {rel(path)} 의 가중치가 예전 통합 task 네트워크 ({UNIFIED_TASK}*) — "
-                                   f"rescue / explore 분리 구조로는 로드할 수 없습니다 (새로 학습하세요)")
         from env.role.graph_obs import fu
         mem = memory_of_meta(meta)
         want = None if mem is None else fu(mem)                  # memory 메타데이터가 없으면 require_memory 가 MissingMemory

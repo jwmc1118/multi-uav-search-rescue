@@ -92,10 +92,6 @@ class StageTimer:
         """구간 (창 밖이면 아무것도 안 함)."""
         return _Sec(self, stage, False) if self.stack else _NULL
 
-    @property
-    def armed(self):
-        return bool(self.stack)
-
 
 def timed(stage):
     """메서드 데코레이터: self.tm (StageTimer) 의 stage 구간 (창 밖이면 그냥 실행)."""

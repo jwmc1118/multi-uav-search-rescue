@@ -65,7 +65,7 @@ from ray.tune.logger import UnifiedLogger
 from training.callbacks import RoleCallbacks
 from training.catalog import register_all
 from eval_common.checkpoint_policy import resolve_checkpoint, restore_or_explain
-from eval_common.model_loader import (COMPONENT_KEYS, COMPONENT_MODES, PREFIXES, IncompatibleModel, UnifiedTaskModel, abs_path,
+from eval_common.model_loader import (COMPONENT_KEYS, COMPONENT_MODES, PREFIXES, IncompatibleModel, abs_path,
                                       check_modes, components_from_meta, combo_name, describe_components, inspect_model,
                                       load_model, load_prefixes, needs_model, rel)
 from training.config_loader import load_config, reward_settings_line
@@ -269,7 +269,7 @@ def check_components(comps):
                 raise SystemExit(f"[train] components.{k}: path {c['path']} 가 없습니다")
             try:
                 spec = inspect_model(p, use=(k,))
-            except (UnifiedTaskModel, IncompatibleModel, FileNotFoundError, ValueError) as err:
+            except (IncompatibleModel, FileNotFoundError, ValueError) as err:
                 raise SystemExit(f"[train] components.{k}: path {c['path']} 를 쓸 수 없음 — {err}")
             if spec.modes[k] != "learn":
                 raise SystemExit(f"[train] components.{k}: path {c['path']} 모델의 {k} 는 {spec.modes[k]} ({spec.describe()}) — 가중치가 없습니다")

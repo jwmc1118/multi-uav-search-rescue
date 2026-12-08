@@ -14,6 +14,8 @@ memory on 은 체크포인트를 심볼릭 링크로, memory false 는 체크포
 [5] methods 의 memory 키는 ValueError (없앤 설정)
 [6] 메모리를 쓰는 모델의 학습 T_age · max_nodes 가 평가 env memory 값과 다르거나 (max_nodes) 없으면 ValueError (memory false 모델은
     비교 안 함)
+[0] 구성요소 메타데이터가 없으면 (옛 모델 · run) MissingMetadata (IncompatibleModel) — 폴더 이름 · params.json 으로 추측하지 않음,
+    GUI run 목록은 그 run 을 "unsupported (no metadata)" 로 표시 (모델 없이 점검 — best 모델이 없어도 실행)
 [7] memory false 가짜 모델 = U 11 차원 가중치 (load_model 의 차원 검사 통과), LightPolicy 로 env 에서 한 step 실행
 """
 import glob
@@ -101,9 +103,31 @@ def _raises(fn, text):
     raise AssertionError(f"ValueError ({text}) 가 나지 않음")
 
 
+def check_missing_metadata():
+    from eval_common.model_loader import IncompatibleModel, MissingMetadata, components_from_meta
+    from gui.model_library import RunEntry
+    try:
+        components_from_meta(None, "marl_models/learn_llf_minpos_20260101_000000")
+        raise AssertionError("MissingMetadata 가 나지 않음")
+    except MissingMetadata as e:
+        assert isinstance(e, IncompatibleModel) and "지원하지 않음" in str(e), e
+    tmp = tempfile.mkdtemp(prefix="mc_meta_")
+    try:
+        old = os.path.join(tmp, "learn_llf_minpos_20260101_000000")       # 조합 이름 폴더 + params.json, run_meta.json 없음
+        os.makedirs(os.path.join(old, "checkpoints"))
+        json.dump({"env_config": {"components": {"role": "learn", "rescue": "llf", "explore": "minpos"}}},
+                  open(os.path.join(old, "params.json"), "w"))
+        label = RunEntry(old).label()
+        assert "unsupported (no metadata)" in label, label
+    finally:
+        shutil.rmtree(tmp)
+    print(f"[0] no component metadata -> MissingMetadata (not guessed from folder name / params.json); GUI run list: {label}")
+
+
 def main():
     from eval_common.model_loader import MissingMemory, load_model, require_memory
     from mc_evaluation import compare
+    check_missing_metadata()
     src, meta = _source()
     if src is None:
         print("test_mc_memory: skipped (memory 메타데이터가 있는 learn_learn_learn 모델 없음)")

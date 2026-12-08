@@ -189,13 +189,6 @@ def read_weights(checkpoint_path):
     return {k: v for k, v in state.items() if k.startswith("net.")}
 
 
-def critic_only_mismatch(target, weights, actor_prefixes):
-    """actor 파라미터 이름 · shape 가 모두 같고 다른 건 critic / value_norm 뿐인가."""
-    a_t = {k: tuple(v.shape) for k, v in target.items() if k.startswith(actor_prefixes)}
-    a_w = {k: tuple(np.shape(v)) for k, v in weights.items() if k.startswith(actor_prefixes)}
-    return a_t == a_w
-
-
 def load_weights(model, weights, actor_prefixes):
     """체크포인트 가중치(state_dict)를 다른 UAV 수로 만든 model 에 싣는다.
     actor_prefixes (실행에 쓰는 actor — model_loader.actor_prefixes(components)) 는 이름·shape 가 전부 일치해야 하며
@@ -259,7 +252,7 @@ class CheckpointPolicy:
         register_all()
 
         from eval_common.model_loader import actor_prefixes, inspect_model, require_memory
-        spec = inspect_model(checkpoint_path, with_weights=True)        # 예전 모델 · 통합 task 구조 · U 차원 불일치면 여기서 에러
+        spec = inspect_model(checkpoint_path, with_weights=True)        # 예전 모델 · 메타데이터 없음 · U 차원 불일치면 여기서 에러
         self.components, self.memory_enabled = spec.modes, require_memory(spec)   # memory 메타데이터가 없으면 MissingMemory
         prefixes = actor_prefixes(self.components)
         train_cfg = components_config(train_cfg, self.components)
@@ -280,18 +273,14 @@ class CheckpointPolicy:
         self.running_n = len(run_env.get("agents", []))
         self.env_config = run_env
 
-        # 1) 체크포인트 config 그대로 원래 trainer 복원 -> 가중치. critic 입력 차원만 바뀐 체크포인트 (예: critic_team 열 정리 전)
-        #    는 복원이 실패하므로 체크포인트 파일에서 가중치만 읽는다 (actor 는 아래 load_weights 가 전부 일치하는지 확인)
+        # 1) 체크포인트 config 그대로 원래 trainer 복원 -> 가중치
         src = self._make_trainer(train_cfg, train_env)
         try:
             restore_or_explain(src, checkpoint_path)
-            weights = src.get_policy().model.state_dict()
-        except RuntimeError as e:
-            weights = read_weights(checkpoint_path)
-            if not critic_only_mismatch(src.get_policy().model.state_dict(), weights, prefixes):
-                src.stop()
-                raise e
-            print("[checkpoint] critic 입력 차원 / learn 이 아닌 구성요소 네트워크가 지금 코드와 달라 실행에 쓰는 actor 가중치만 불러옴")
+        except RuntimeError:
+            src.stop()
+            raise
+        weights = src.get_policy().model.state_dict()
         # 2) 실행용 env_config 로 trainer 를 만들고 가중치 이식 (UAV 수가 같아도 같은 경로 — 결과는 원래 trainer 와 동일)
         self.trainer = self._make_trainer(train_cfg, run_env)
         self.skipped = load_weights(self.trainer.get_policy().model, weights, prefixes)
