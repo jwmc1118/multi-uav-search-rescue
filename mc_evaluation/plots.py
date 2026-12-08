@@ -15,9 +15,8 @@ figures/<비교 id>/ 에 그 비교의 figures 를 그린다. 방법 색 · 선 
     fig_sweep      스윕: param 마다 sweep.params metrics 지표별 패널 (한 줄), x = param 값, y = 평균 ± 95% bootstrap CI 음영, 방법별
                    곡선, 학습 조건 값 (모델 메타데이터 env) = 세로 점선 / 범위면 옅은 음영 (figures/fig_sweep_<param>)
     fig_sweep_combined   sweep.combined: 지정 param 들의 같은 지표를 한 줄 패널로 (y 축 공유, 범례 하나 — 논문용, figures/<name>)
-    fig_scale      --scale: x = 면적 배율 k (범주 축 — 배율 순서), 패널 = 구조율 · rescue_over_ub · 만료 수 (SCALE_FIG), 평균 ±
-                   95% CI 음영, 색 = style, 학습 조건 k = 1 은 세로 점선
-    fig_scale_trunc   --scale: 배율별 trunc_frac_S · trunc_frac_K · dist_clip_frac (SCALE_TRUNC_FIG, 학습 조합만)
+    fig_scale      --scale: mc.yaml scale.figures 의 그림마다 (figures/<name>) 패널 = 그 그림의 metrics (한 줄), x = 면적 배율 k
+                   (범주 축 — 배율 순서), 평균 ± 95% CI 음영, 색 = style, 학습 조건 k = 1 은 세로 점선
     fig_compute_breakdown   --timing: 방법마다 가로 누적 막대 = 단계별 결정 시간 (ms / 이벤트, env/role/stage_timer.py STAGES —
                    평가 seed 평균), 막대 끝에 합 (decision_ms)
 """
@@ -322,11 +321,8 @@ def fig_compute_breakdown(rows, methods, out, width="single", dpi=300):
     return ps.save(fig, os.path.join(out, "fig_compute_breakdown"), data, dpi)
 
 
-SCALE_FIG = ("rescue_rate", "rescue_over_ub", "expired")                  # fig_scale 패널
-SCALE_TRUNC_FIG = ("trunc_frac_S", "trunc_frac_K", "dist_clip_frac")      # fig_scale_trunc 패널 (학습 조합만)
-
-
-def _scale_fig(by_k, methods, metrics, sty, out, fname, boot, dpi):
+def fig_scale(by_k, methods, metrics, sty, out, fname, boot, dpi=300):
+    """figures/<fname> — by_k = {배율: (방법 · 평가 seed 행, 정책 행)}, 패널 = metrics (한 줄), 곡선 = methods."""
     from eval_common.stats import bootstrap_ci
     ks = sorted(by_k)
     fig, axes = ps.figure("double", 2.4, ncols=len(metrics), squeeze=False)
@@ -358,13 +354,3 @@ def _scale_fig(by_k, methods, metrics, sty, out, fname, boot, dpi):
     _legend(fig, axes[0])
     return ps.save(fig, os.path.join(out, fname), data, dpi)
 
-
-def fig_scale(by_k, methods, sty, out, boot, dpi=300):
-    """figures/fig_scale — by_k = {배율: (방법 · 평가 seed 행, 정책 행)}."""
-    return _scale_fig(by_k, methods, SCALE_FIG, sty, out, "fig_scale", boot, dpi)
-
-
-def fig_scale_trunc(by_k, methods, sty, out, boot, dpi=300):
-    """figures/fig_scale_trunc — 학습 조합 (모델 있는 방법) 만."""
-    learned = [m for m in methods if not m["no_model"]]
-    return _scale_fig(by_k, learned, SCALE_TRUNC_FIG, sty, out, "fig_scale_trunc", boot, dpi) if learned else []

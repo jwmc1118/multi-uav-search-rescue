@@ -137,8 +137,9 @@ comm_range · sensor_range · capacity · s_max · k_max · T_age · d_max · n_
 UAV 는 첫 UAV 설정 복제 후 comm_range · sensor_range. s_max · k_max 는 모델 파라미터와 무관 (S · F 노드는 attention 집계 + 포인터,
 K 크기의 층이 없음 — `cluster.k_max` 도 FREE_KEYS). 거리 특징 d / d_max 는 1 에서 잘린다 (`dist_clip_frac`).
 결과: `scale_values.md` (배율별 실제 값 · 규칙), `table_scale` (방법 x 배율 x 지표, 평균 [95% CI] + 학습 seed std),
-`table_scale_pairs` (배율마다 짝 비교), `figures/fig_scale` (구조율 · rescue_over_ub · 만료 수, 범주 축, 학습 조건 k = 1 점선),
-`figures/fig_scale_trunc` (trunc_frac_S · _K · dist_clip_frac, 학습 조합만), config.yaml `scale_resolved` (rules · 실제 값 · 실행 env).
+`table_scale_pairs` (배율마다 짝 비교), `figures/<name>` (mc.yaml `scale.figures` 의 그림마다 — 패널 = 그 그림의 `metrics`, 곡선 =
+`methods` (null 전부 / learned 학습 조합만 / 이름 목록), 범주 축, 학습 조건 k = 1 점선 — `--replot` 으로 다시 그림),
+config.yaml `scale_resolved` (rules · 실제 값 · 실행 env · figures).
 `--replot <scale 결과 폴더>` 로 그림 · 표만 다시.
 `--sweep` · `--timing` · `--scale` · `--replot` 은 하나만 쓴다.
 
@@ -312,7 +313,7 @@ results/
 │                                                   (comparisons 구성 이전의 결과 폴더는 --replot 할 수 없음)
 ├── mc_evaluation/<YYYYMMDD_HHMMSS>_<tag>_sweep/   ← main_mc.py --sweep: table_sweep_<param>.{csv,md} (값 x 지표 x 방법),
 │                                                   figures/fig_sweep_<param>.* (지표별 패널), figures/<combined name>.*
-├── mc_evaluation/<YYYYMMDD_HHMMSS>_<tag>_scale/   ← main_mc.py --scale: table_scale(_pairs).{csv,md,tex}, figures/fig_scale(_trunc).*,
+├── mc_evaluation/<YYYYMMDD_HHMMSS>_<tag>_scale/   ← main_mc.py --scale: table_scale(_pairs).{csv,md,tex}, figures/<scale.figures name>.*,
 │                                                   per_seed.csv (scale 열 — --replot), config.yaml (배율별 env), meta.json (배율별 시간)
 ├── mc_evaluation/<YYYYMMDD_HHMMSS>_<tag>_timing/  ← main_mc.py --timing: timing_per_event.csv, per_seed.csv, tables/compute.{csv,md,tex},
 │                                                   figures/fig_compute_breakdown.*, meta.json (하드웨어 · 버전 · 단계 합 점검)

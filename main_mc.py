@@ -30,7 +30,7 @@ S 노드 수 (FREE_KEYS = rows, cols, max_targets, max_episode_len, s_max) 는 �
       figures/fig_sweep_<param>.* (sweep.params metrics 마다 패널, 학습 조건 값 = 점선 / 범위 음영), figures/<sweep.combined name>.*
       (param 들의 같은 지표 한 줄 묶음), sweep_<param>.csv (값 · 정책 · seed 원자료)
       --scale: results/mc_evaluation/<YYYYMMDD_HHMMSS>_<tag>_scale/  table_scale.{csv,md,tex} (방법 x 배율 x 지표),
-      table_scale_pairs.{csv,md,tex}, figures/fig_scale.* · fig_scale_trunc.*, per_seed.csv (scale 열 — --replot 입력),
+      table_scale_pairs.{csv,md,tex}, figures/<scale.figures 의 name>.*, per_seed.csv (scale 열 — --replot 입력),
       config.yaml (scale_resolved: 배율별 실제 env 값), meta.json (배율별 실행 시간)
       --timing: results/mc_evaluation/<YYYYMMDD_HHMMSS>_<tag>_timing/  timing_per_event.csv (재결정 이벤트마다 단계별 ms · 이벤트
       크기), per_seed.csv, tables/compute.{csv,md,tex}, figures/fig_compute_breakdown.*, meta.json (CPU · 버전 · 다른 python
@@ -299,13 +299,15 @@ def run_sweep(cfg, methods, policies, declared, workers, boot):
     print(f"[mc] sweep saved {os.path.relpath(out, ROOT)}" + (f"  ({len(warn)} warnings)" if warn else ""))
 
 
-SCALE_KEYS = ("n_seeds", "values", "rules", "methods", "metrics", "pairs")   # mc.yaml scale 키
+SCALE_KEYS = ("n_seeds", "values", "rules", "methods", "metrics", "pairs", "figures")   # mc.yaml scale 키
+SCALE_FIG_KEYS = ("name", "metrics", "methods")                                         # scale.figures 항목 키
 
 
 def scale_settings(sc, declared, methods):
-    """mc.yaml scale -> (n_seeds, 배율 목록, rules, 방법 이름 목록 (실행된 방법만), 지표, 짝 [(A, B)], 경고). ValueError: 모르는 키 ·
-    rules (compare.check_scale_rules — 빠진 · 모르는 항목, 모르는 규칙, n_hop 밖의 max) · 배율이 양수가 아님 / 중복 · methods 에 없는
-    이름 · 지표 사전 (paper_style.LABEL) 에 없는 지표 · 짝이 scale.methods 밖. 실행하지 않은 방법 (모델 없음) 은 경고하고 뺀다."""
+    """mc.yaml scale -> (n_seeds, 배율 목록, rules, 방법 이름 목록 (실행된 방법만), 지표, 짝 [(A, B)], 그림 목록, 경고). ValueError:
+    모르는 키 · rules (compare.check_scale_rules — 빠진 · 모르는 항목, 모르는 규칙, n_hop 밖의 max) · 배율이 양수가 아님 / 중복 ·
+    methods 에 없는 이름 · 지표 사전 (paper_style.LABEL) 에 없는 지표 · 짝이 scale.methods 밖 · 그림 항목 오류 (scale_figures).
+    실행하지 않은 방법 (모델 없음) 은 경고하고 뺀다."""
     from eval_common.paper_style import LABEL
     from mc_evaluation.compare import check_scale_rules
     sc = sc or {}
@@ -328,33 +330,77 @@ def scale_settings(sc, declared, methods):
     out_pairs = [pr for pr in pairs if len(pr) != 2 or not set(pr) <= set(names)]
     if out_pairs:
         raise ValueError(f"scale.pairs: [A, B] 이고 scale.methods 안의 이름이어야 함 — {out_pairs}")
+    figures = scale_figures(sc.get("figures"), names)
     ran = {m["name"] for m in methods}
     warn = [f"scale: 실행하지 않은 방법 {[n for n in names if n not in ran]} 을 뺌"] if any(n not in ran for n in names) else []
+    figures = [dict(f, methods=[n for n in f["methods"] if n in ran] if isinstance(f["methods"], list) else f["methods"])
+               for f in figures]
     return (int(sc.get("n_seeds", 30)), values, rules, [n for n in names if n in ran], metrics,
-            [pr for pr in pairs if set(pr) <= ran], warn)
+            [pr for pr in pairs if set(pr) <= ran], figures, warn)
 
 
-def _scale_metrics(metrics):
-    """per_seed 에 남길 지표: scale.metrics + 그림 지표 (plots.SCALE_FIG · SCALE_TRUNC_FIG)."""
-    from mc_evaluation.plots import SCALE_FIG, SCALE_TRUNC_FIG
-    return list(dict.fromkeys(list(metrics) + list(SCALE_FIG) + list(SCALE_TRUNC_FIG)))
+def scale_figures(figs, names):
+    """mc.yaml scale.figures -> [{name, metrics, methods}] (없으면 [] — 그림 없음). methods = null (scale.methods 전부) |
+    learned (모델 있는 방법만) | scale.methods 안의 이름 목록. ValueError: 항목이 dict 가 아님 · 모르는 키 · name 이 비었거나 중복 ·
+    파일 이름에 못 쓰는 글자 · metrics 가 비었거나 지표 사전 (paper_style.LABEL) 에 없음 · methods 가 scale.methods 밖."""
+    from eval_common.paper_style import LABEL
+    out, seen = [], set()
+    for f in figs or []:
+        if not isinstance(f, dict):
+            raise ValueError(f"scale.figures: 항목은 {{name, metrics, methods}} — {f!r}")
+        bad = sorted(set(f) - set(SCALE_FIG_KEYS))
+        if bad:
+            raise ValueError(f"scale.figures: 모르는 키 {bad} — {list(SCALE_FIG_KEYS)}")
+        name = str(f.get("name") or "")
+        if not name or name in seen or not all(c.isalnum() or c in "_-" for c in name):
+            raise ValueError(f"scale.figures: name {name!r} — 비었거나 중복이거나 파일 이름에 못 쓰는 글자")
+        seen.add(name)
+        mets = [str(k) for k in f.get("metrics") or []]
+        nolab = [k for k in mets if k not in LABEL]
+        if not mets or nolab:
+            raise ValueError(f"scale.figures {name}: metrics 가 비었거나 지표 사전 (eval_common/paper_style.py LABEL) 에 없는 "
+                             f"지표 {nolab}")
+        meth = f.get("methods")
+        if meth is not None and meth != "learned":
+            meth = [str(n) for n in meth]
+            outside = [n for n in meth if n not in names]
+            if not meth or outside:
+                raise ValueError(f"scale.figures {name}: methods 는 null | learned | scale.methods 안의 이름 — {outside or meth}")
+        out.append({"name": name, "metrics": mets, "methods": meth})
+    return out
 
 
-def build_scale_outputs(out, cfg, methods, policies, per, values, metrics, pairs, boot, figures=True):
-    """table_scale · table_scale_pairs · figures/fig_scale · fig_scale_trunc (per_seed 만으로 — --replot 도 같은 함수). 반환 파일."""
+def _scale_metrics(metrics, figures):
+    """per_seed 에 남길 지표: scale.metrics + 그림 지표 (scale.figures)."""
+    return list(dict.fromkeys(list(metrics) + [k for f in figures for k in f["metrics"]]))
+
+
+def _fig_methods(methods, sel):
+    """그림 하나의 곡선 방법: sel = None (전부) | learned (모델 있는 방법) | 이름 목록 (그 순서가 아니라 methods 순서)."""
+    if sel is None:
+        return list(methods)
+    if sel == "learned":
+        return [m for m in methods if not m["no_model"]]
+    return [m for m in methods if m["name"] in sel]
+
+
+def build_scale_outputs(out, cfg, methods, policies, per, values, metrics, pairs, figs, boot, figures=True):
+    """table_scale · table_scale_pairs · figures/<scale.figures name> (per_seed 만으로 — --replot 도 같은 함수). 반환 파일."""
     from eval_common.paper_style import method_styles
     from mc_evaluation import compare, plots, tables
     by_k = {}
     for k in values:
         pk = [r for r in per if abs(float(r["scale"]) - k) < 1e-9]
-        by_k[k] = (compare.aggregate(pk, policies, _scale_metrics(metrics)), pk)
+        by_k[k] = (compare.aggregate(pk, policies, _scale_metrics(metrics, figs)), pk)
     files = tables.scale_table(by_k, methods, policies, metrics, boot, out)
     files += tables.scale_pairs(by_k, pairs, methods, policies, metrics, boot, out)
     if figures:
         sty = method_styles([m["name"] for m in methods], cfg.get("style"))
         dpi = int((cfg.get("figures") or {}).get("dpi", 300))
-        files += plots.fig_scale(by_k, methods, sty, os.path.join(out, "figures"), boot, dpi)
-        files += plots.fig_scale_trunc(by_k, methods, sty, os.path.join(out, "figures"), boot, dpi)
+        for f in figs:
+            fm = _fig_methods(methods, f["methods"])
+            if fm:
+                files += plots.fig_scale(by_k, fm, f["metrics"], sty, os.path.join(out, "figures"), f["name"], boot, dpi)
     return files
 
 
@@ -371,12 +417,12 @@ def _env_table(vals, rules):
 
 def run_scale(cfg, methods, policies, declared, workers, boot, figures=True):
     """mc.yaml scale: 면적 배율 k 마다 scale_env (mc_evaluation/compare.py, scale.rules) 로 scale.methods 를 실행 (zero-shot) ->
-    per_seed.csv (scale 열), table_scale · table_scale_pairs, figures/fig_scale · fig_scale_trunc, config.yaml (배율별 실제 값 전체 +
+    per_seed.csv (scale 열), table_scale · table_scale_pairs, figures/<scale.figures name>, config.yaml (배율별 실제 값 전체 +
     rules). 메모리 모델의 T_age 검사는 학습 T_age x 규칙 값과 비교."""
     from eval_common.io import git_info, make_run_dir, write_csv, write_json
     from mc_evaluation import compare
     try:
-        n_seeds, values, rules, names, metrics, pairs, warn = scale_settings(cfg.get("scale"), declared, methods)
+        n_seeds, values, rules, names, metrics, pairs, figs, warn = scale_settings(cfg.get("scale"), declared, methods)
     except ValueError as e:
         raise SystemExit(f"[mc] {e}")
     if not names:
@@ -399,7 +445,7 @@ def run_scale(cfg, methods, policies, declared, workers, boot, figures=True):
     print("\n".join("       " + ln for ln in _env_table(vals, rules)))
     for w in warn:
         print(f"[mc] warning: {w}")
-    metrics_all = _scale_metrics(metrics)
+    metrics_all = _scale_metrics(metrics, figs)
     pinfo = {p["label"]: p for p in pols}
     order = {p["label"]: k for k, p in enumerate(pols)}
     per_seed, elapsed = [], {}
@@ -414,14 +460,14 @@ def run_scale(cfg, methods, policies, declared, workers, boot, figures=True):
         elapsed[k] = time.time() - t0
         missing = [x for x in metrics_all if x not in per[0]]
         if missing:
-            raise SystemExit(f"[mc] scale.metrics: 에피소드 지표에 없는 이름 {missing} (eval_common/episode.py)")
+            raise SystemExit(f"[mc] scale.metrics / figures: 에피소드 지표에 없는 이름 {missing} (eval_common/episode.py)")
         per_seed += [{"scale": k, "seed": r["seed"], "policy": r["policy"], "method": pinfo[r["policy"]]["method"],
                       "model_index": pinfo[r["policy"]]["model_index"], "train_seed": pinfo[r["policy"]]["train_seed"],
                       "n_targets": r["n_targets"], **{x: r[x] for x in metrics_all}} for r in per]
     per_seed.sort(key=lambda r: (r["scale"], r["seed"], order[r["policy"]]))
     write_csv(os.path.join(out, "per_seed.csv"), per_seed)
     cfg = dict(cfg, scale_resolved={"values": values, "rules": rules, "methods": names, "metrics": metrics,
-                                    "pairs": [list(p) for p in pairs], "n_seeds": n_seeds, "bases_from_models": bases,
+                                    "pairs": [list(p) for p in pairs], "figures": figs, "n_seeds": n_seeds, "bases_from_models": bases,
                                     "values_used": {f"{k:g}": vals[k] for k in values},
                                     "env_config_used": {f"{k:g}": envs[k] for k in values}},
                methods_resolved=[{x: m[x] for x in ("name", "label", "no_model", "memory", "models", "train_seeds")} for m in sel])
@@ -429,7 +475,7 @@ def run_scale(cfg, methods, policies, declared, workers, boot, figures=True):
         yaml.safe_dump(cfg, f, allow_unicode=True, sort_keys=False)
     with open(os.path.join(out, "scale_values.md"), "w") as f:
         f.write("\n".join(_env_table(vals, rules)) + "\n")
-    files = build_scale_outputs(out, cfg, sel, pols, per_seed, values, metrics, pairs, boot, figures)
+    files = build_scale_outputs(out, cfg, sel, pols, per_seed, values, metrics, pairs, figs, boot, figures)
     with open(os.path.join(out, "command.txt"), "w") as f:
         f.write(f"cd {shlex.quote(_CALLER_CWD)}\n{shlex.join([os.path.basename(sys.executable), *sys.argv])}\n")
     n_eps = len(seeds) * len(pols)
@@ -445,7 +491,8 @@ def run_scale(cfg, methods, policies, declared, workers, boot, figures=True):
 
 
 def _replot_scale(out, saved, current, per, args):
-    """--replot 의 scale 결과 폴더: 저장된 per_seed (방법 · 배율) + 지금 mc.yaml 의 scale.metrics · pairs · style · label."""
+    """--replot 의 scale 결과 폴더: 저장된 per_seed (방법 · 배율) + 지금 mc.yaml 의 scale.metrics · pairs · figures · style · label
+    (그림 지표가 저장된 per_seed.csv 에 없으면 에러 — 다시 실행)."""
     from eval_common.model_loader import combo_of_name
     sr = saved["scale_resolved"]
     pols = {}
@@ -458,17 +505,17 @@ def _replot_scale(out, saved, current, per, args):
     declared = list(dict.fromkeys([m["name"] for m in methods] + list(labels)))
     sc = dict(current.get("scale") or {}, values=sr["values"], rules=sr["rules"])
     try:
-        _, values, _, _, metrics, pairs, warn = scale_settings(sc, declared, methods)
+        _, values, _, _, metrics, pairs, figs, warn = scale_settings(sc, declared, methods)
     except ValueError as e:
         raise SystemExit(f"[mc] replot: 지금 mc.yaml scale — {e}")
-    missing = [x for x in _scale_metrics(metrics) if per and x not in per[0]]
+    missing = [x for x in _scale_metrics(metrics, figs) if per and x not in per[0]]
     if missing:
         raise SystemExit(f"[mc] replot: 저장된 per_seed.csv 에 없는 지표 {missing} — 다시 실행하세요")
     names = {m["name"] for m in methods}
     pairs = [p for p in pairs if set(p) <= names]
     boot = dict(saved["bootstrap"], **({"n": args.n_boot} if args.n_boot else {}))
     cfg = dict(saved, style=current.get("style"), figures=current.get("figures", saved.get("figures")))
-    build_scale_outputs(out, cfg, methods, policies, per, values, metrics, pairs, boot, not args.no_figs)
+    build_scale_outputs(out, cfg, methods, policies, per, values, metrics, pairs, figs, boot, not args.no_figs)
     with open(os.path.join(out, "table_scale.md")) as f:
         print(f.read())
     print(f"[mc] replot (scale) {os.path.relpath(out, ROOT)} (no simulation)" + (f"  warnings: {warn}" if warn else ""))

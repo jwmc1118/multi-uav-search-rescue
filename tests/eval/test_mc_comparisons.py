@@ -11,7 +11,8 @@
 [6] --timing 설정: timing.workers · torch_threads · CLI --workers 가 1 이 아니면 ValueError (무시하지 않음), 모르는 키 · methods 에 없는
     이름 ValueError, 기본 = n_seeds 20 · methods 전부
 [7] scale: scale_settings (모르는 키 · rules 빠짐 / 모르는 항목 / 모르는 규칙 / n_hop 밖의 max · 0 이하 / 중복 배율 · methods 에
-    없는 이름 · 지표 사전에 없는 지표 · 짝이 scale.methods 밖 -> ValueError, 실행하지 않은 방법은 경고하고 뺌), scale_env (k = 1 은
+    없는 이름 · 지표 사전에 없는 지표 · 짝이 scale.methods 밖 · scale.figures 항목 오류 -> ValueError, 실행하지 않은 방법은 경고하고
+    뺌 (그림 methods 에서도), per_seed 지표 = metrics ∪ 그림 지표, figures 없으면 그림 없음), scale_env (k = 1 은
     평가 env 값 그대로, k = 4 는 mc.yaml rules 대로 — n_hop max = n_uav - 1, capacity · sensor_range · comm_range sqrt 도 적용)
 [8] 학습 seed: env_seed (워커 · env 번호끼리 겹치지 않음, env 0 = seed + 워커 = RLlib 규칙), seed_text (기록 / null / 미기록)
 """
@@ -103,16 +104,29 @@ def main():
     rules = yaml.safe_load(open(os.path.join(main_mc.ROOT, "mc_evaluation", "config", "mc.yaml")))["scale"]["rules"]
     ss = main_mc.scale_settings
     ms = [{"name": "x"}, {"name": "y"}]
-    n, vals, rl, names, mets, prs, w = ss({"values": [1, 4], "rules": rules, "methods": ["x", "y", "z"],
-                                           "metrics": ["rescue_rate"], "pairs": [["x", "y"], ["x", "z"]]}, ["x", "y", "z"], ms)
+    figs_in = [{"name": "f1", "metrics": ["discover_rate", "expired"]}, {"name": "f2", "metrics": ["trunc_frac_S"], "methods": "learned"},
+               {"name": "f3", "metrics": ["rescue_rate"], "methods": ["y", "z"]}]
+    n, vals, rl, names, mets, prs, figs, w = ss({"values": [1, 4], "rules": rules, "methods": ["x", "y", "z"],
+                                                 "metrics": ["rescue_rate"], "pairs": [["x", "y"], ["x", "z"]],
+                                                 "figures": figs_in}, ["x", "y", "z"], ms)
     assert (n, vals, names, prs) == (30, [1.0, 4.0], ["x", "y"], [("x", "y")]) and w, (n, vals, names, prs, w)
+    assert [f["methods"] for f in figs] == [None, "learned", ["y"]] and figs[0]["metrics"] == ["discover_rate", "expired"], figs
+    assert main_mc._scale_metrics(mets, figs) == ["rescue_rate", "discover_rate", "expired", "trunc_frac_S"]
+    assert ss({"values": [1], "rules": rules, "methods": ["x"]}, ["x"], ms)[6] == []        # figures 없음 -> 그림 없음
     ok = {"values": [1], "rules": rules, "methods": ["x"]}
     for bad, text in ((dict(ok, seeds=2), "모르는 키"), (dict(ok, values=[0, 1]), "양수"), (dict(ok, values=[1, 1]), "양수"),
                       (dict(ok, methods=["q"]), "없는 이름"), (dict(ok, metrics=["foo"]), "지표 사전"),
                       (dict(ok, methods=["x"], pairs=[["x", "y"]]), "scale.pairs"),
                       (dict(ok, rules={k: v for k, v in rules.items() if k != "d_max"}), "빠진 항목"),
                       (dict(ok, rules=dict(rules, foo="k")), "모르는 항목"), (dict(ok, rules=dict(rules, rows="cube")), "모르는 규칙"),
-                      (dict(ok, rules=dict(rules, s_max="max")), "n_hop 전용")):
+                      (dict(ok, rules=dict(rules, s_max="max")), "n_hop 전용"),
+                      (dict(ok, figures=[{"name": "a", "metrics": ["foo"]}]), "지표 사전"),
+                      (dict(ok, figures=[{"name": "a", "metrics": []}]), "metrics 가 비었"),
+                      (dict(ok, figures=[{"name": "a", "metrics": ["expired"]}, {"name": "a", "metrics": ["expired"]}]), "중복"),
+                      (dict(ok, figures=[{"name": "a/b", "metrics": ["expired"]}]), "파일 이름"),
+                      (dict(ok, figures=[{"name": "a", "metrics": ["expired"], "methods": ["q"]}]), "methods"),
+                      (dict(ok, figures=[{"name": "a", "metrics": ["expired"], "panel": 1}]), "모르는 키"),
+                      (dict(ok, figures=["fig_scale"]), "항목은")):
         _raises(lambda: ss(bad, ["x", "y", "z"], ms), ValueError, text)
     base = compare.eval_env_config()
     bases = {"d_max": 100, "T_age": 400}
@@ -133,7 +147,7 @@ def main():
     assert (v9["capacity"], v9["sensor_range"], v9["comm_range"]) == (2 * base["capacity"], 2 * base["agents"][0]["sensor_range"],
                                                                       2 * base["agents"][0]["comm_range"])
     assert e9["agents"][0]["sensor_range"] == v9["sensor_range"] and e9["capacity"] == v9["capacity"]
-    print(f"[7] scale settings / rules checked; k=1 == eval env; k=4: {v4}")
+    print(f"[7] scale settings / rules / figures checked; k=1 == eval env; k=4: {v4}")
 
     from eval_common.model_loader import seed_text
     from training.seeding import env_seed

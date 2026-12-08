@@ -32,35 +32,35 @@ methods:
   - name: learn_learn_learn
     label: Proposed
     models:
-      # - marl_models/best_model/learn_learn_learn/model_v01
+      - marl_models/best_model/learn_learn_learn/model_v01
       - marl_models/best_model/learn_learn_learn/model_v02
-      - marl_models/best_model/learn_learn_learn/model_v03
-      - marl_models/best_model/learn_learn_learn/model_v04
-      - marl_models/best_model/learn_learn_learn/model_v05
+      # - marl_models/best_model/learn_learn_learn/model_v03
+      # - marl_models/best_model/learn_learn_learn/model_v04
+      # - marl_models/best_model/learn_learn_learn/model_v05
   - name: learn_cbba_utility
     label: L-Role + CBBA + Utility
     models:
-      # - marl_models/best_model/learn_cbba_utility/model_v01
-      - marl_models/best_model/learn_cbba_utility/model_v02
-      - marl_models/best_model/learn_cbba_utility/model_v03
-      - marl_models/best_model/learn_cbba_utility/model_v04
-      - marl_models/best_model/learn_cbba_utility/model_v05
+      - marl_models/best_model/learn_cbba_utility/model_v01
+      # - marl_models/best_model/learn_cbba_utility/model_v02
+      # - marl_models/best_model/learn_cbba_utility/model_v03
+      # - marl_models/best_model/learn_cbba_utility/model_v04
+      # - marl_models/best_model/learn_cbba_utility/model_v05
   - name: learn_llf_minpos
     label: L-Role + LLF + MinPos
     models:
-      # - marl_models/best_model/learn_llf_minpos/model_v01
+      - marl_models/best_model/learn_llf_minpos/model_v01
       - marl_models/best_model/learn_llf_minpos/model_v02
-      - marl_models/best_model/learn_llf_minpos/model_v03
-      - marl_models/best_model/learn_llf_minpos/model_v04
-      - marl_models/best_model/learn_llf_minpos/model_v05
+      # - marl_models/best_model/learn_llf_minpos/model_v03
+      # - marl_models/best_model/learn_llf_minpos/model_v04
+      # - marl_models/best_model/learn_llf_minpos/model_v05
   - name: learn_learn_learn_nomem
     label: Proposed w/o memory
     models:
-      # - marl_models/best_model/learn_learn_learn_nomem/model_v01
+      - marl_models/best_model/learn_learn_learn_nomem/model_v01
       - marl_models/best_model/learn_learn_learn_nomem/model_v02
       # - marl_models/best_model/learn_learn_learn_nomem/model_v03
-      - marl_models/best_model/learn_learn_learn_nomem/model_v04
-      - marl_models/best_model/learn_learn_learn_nomem/model_v05
+      # - marl_models/best_model/learn_learn_learn_nomem/model_v04
+      # - marl_models/best_model/learn_learn_learn_nomem/model_v05
   - name: cbba_utility                  # 모델 없음 (규칙 role: CBBA 가 역할까지)
     label: CBBA + Utility
   - name: llf_minpos                    # 모델 없음 (규칙 role: LLF 가 역할까지)
@@ -206,12 +206,12 @@ sweep:                          # 시나리오 스윕 (python main_mc.py --sweep
     n_survivors:       {values: [50, 70, 100, 120, 150],                         # num_targets (+ max_targets), 학습 [20, 50]
                         methods: [learn_learn_learn, learn_cbba_utility, learn_llf_minpos],
                         metrics: [rescue_rate, discover_rate]}
-    n_uav:             {values: [2, 3, 4, 5],                             # agents 목록 길이 (첫 UAV 복제), 학습 5
+    n_uav:             {values: [3, 4, 5, 6, 7],                             # agents 목록 길이 (첫 UAV 복제), 학습 5
                         methods: [learn_learn_learn, learn_cbba_utility, learn_llf_minpos],
                         metrics: [rescue_rate]}
-    comm_range:        {values: [5, 10, 30, 50],                        # agents[*].comm_range, 학습 10
+    comm_range:        {values: [5, 7, 10, 20, 30, 50, 70],                        # agents[*].comm_range, 학습 10
                         methods: [learn_learn_learn, learn_learn_learn_nomem],
-                        metrics: [rescue_rate, expire_unassigned_rate]}
+                        metrics: [rescue_rate, discover_rate, expire_unassigned_rate]}
   combined:                     # 논문용 묶음 그림 figures/<name>: params 의 같은 metric 을 한 줄 패널로 (범례 하나, 색 = style) —
                                 #   metric 은 각 param 의 metrics 에 있어야 함
     - {name: c2_sweep, params: [golden_time_scale, n_survivors, n_uav], metric: rescue_rate}
@@ -247,10 +247,17 @@ scale:                          # 규모 확장 평가 (python main_mc.py --scal
     n_hop: max                  # 통신 hop 수
   methods: [learn_learn_learn, learn_learn_learn_nomem, learn_cbba_utility, learn_llf_minpos,
             cbba_utility, llf_minpos]
-  metrics: [rescue_rate, rescue_over_ub, expired, discover_rate,          # table_scale 열 · table_scale_pairs 지표 (그림 지표
-            expire_undiscovered_rate, expire_unassigned_rate,             #   rescue_rate · rescue_over_ub · expired · trunc_frac_S ·
-            trunc_frac_S, trunc_frac_K, dropped_urgent_S, best_dropped_S,  #   trunc_frac_K · dist_clip_frac 는 함께 저장)
+  metrics: [rescue_rate, rescue_over_ub, expired, discover_rate,          # table_scale 열 · table_scale_pairs 지표 (그림 지표는
+            expire_undiscovered_rate, expire_unassigned_rate,             #   아래 figures — 둘의 합집합을 per_seed.csv 에 저장)
+            trunc_frac_S, trunc_frac_K, dropped_urgent_S, best_dropped_S,
             decision_ms]
+  figures:                      # 그림 figures/<name>.{png,pdf,csv} — 그림마다 패널 = metrics (한 줄, 지표 사전 paper_style.LABEL 의
+                                #   이름), methods = null (scale.methods 전부) | learned (모델 있는 방법만) | 이름 목록. 없으면 그림 없음.
+                                #   바꾼 뒤 python main_mc.py --replot <결과 폴더> 로 다시 그림 (지표가 per_seed.csv 에 있어야 함)
+    - {name: fig_scale, metrics: [rescue_rate, rescue_over_ub, expired]}
+    - {name: fig_scale_discover, metrics: [discover_rate, expire_undiscovered_rate, expire_unassigned_rate]}
+    - {name: fig_scale_trunc, metrics: [trunc_frac_S, trunc_frac_K, dist_clip_frac], methods: learned}
+    - {name: fig_scale_drop, metrics: [dropped_urgent_S, best_dropped_S, decision_ms]}
   pairs: [[learn_learn_learn, learn_cbba_utility], [learn_learn_learn, learn_llf_minpos],
           [learn_learn_learn, cbba_utility], [learn_learn_learn, llf_minpos],
           [learn_learn_learn, learn_learn_learn_nomem]]
