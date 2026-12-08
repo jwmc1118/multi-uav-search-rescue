@@ -236,6 +236,9 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
             raise ValueError(f"events.period={self.period} — 1 이상")
         self.k_max = int(self.cluster_cfg["k_max"])
         self.n_sub_max = int(self.explore_cfg["n_sub_max"])
+        sr = self.explore_cfg["size_ref"]
+        if sr is not None and (isinstance(sr, bool) or not isinstance(sr, (int, float)) or sr <= 0):
+            raise ValueError(f"explore.size_ref = {sr!r} — 양수 또는 null (null = rows + cols)")
         options["events"] = self.events_cfg                       # BaseSimulation 이 comm_hysteresis 를 읽는다
         self.s_max = int(options.get("s_max") or 16)             # 그래프 S 노드 = rescue 행동 슬롯 수 (model.gnn.s_max 와 같은 값)
         self.cbba_cfg = _merge(CBBA_DEFAULTS, options.get("cbba"))
@@ -271,9 +274,15 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         """거리 정규화 분모 = 최대 BFS 거리 (env_config.d_max, 없으면 rows + cols)."""
         return float(self.cfg.get("d_max") or (self.rows + self.cols))
 
+    @property
+    def size_ref(self):
+        """크기 특징 정규화 기준 C_ref (explore.size_ref, 없으면 H + W = rows + cols — d_max 와 같은 방식)."""
+        return float(self.explore_cfg["size_ref"] or (self.rows + self.cols))
+
     def size_feat(self, n):
-        """셀 수 n 의 크기 특징 min(1, log(1 + n) / log(1 + explore.size_ref)) (env/role/graph_obs.py size_feat)."""
-        return size_feat(n, float(self.explore_cfg["size_ref"]))
+        """셀 수 n 의 크기 특징 min(1, log(1 + n) / log(1 + C_ref)) (env/role/graph_obs.py size_feat, C_ref = size_ref) — GNN F 노드
+        k_size · critic largest_cluster_size 공통."""
+        return size_feat(n, self.size_ref)
 
     def _nd(self, d):
         if d is None or d < 0 or d >= 10 ** 9 or not np.isfinite(d):

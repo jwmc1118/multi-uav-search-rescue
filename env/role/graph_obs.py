@@ -18,7 +18,7 @@ depot 은 노드가 아니다 (U 노드의 depot BFS 특징 · σ 의 depot 경�
               U 노드 = 현재 그룹 (linked 1) + 그룹 밖 UAV 기록 중 t_last 최근 순 상위 memory.max_nodes 개 (linked 0, 메모리 노드 —
               동률이면 UAV 번호 순, env/role/simulation.py memory_nodes)
     S (생존자, s_max)  x, y, 골든타임 경과 비율 min(t / τ, 1)                                                      = 3
-    F (frontier 덩어리, k_max)  p^f_m = c* 의 x, y, size_feat(셀 수)                                                = 3
+    F (frontier 덩어리, k_max)  p^f_m = c* 의 x, y, size_feat(셀 수) (C_ref = H + W)                                                = 3
               c* = argmin_{c ∈ 덩어리 m 의 도달 가능 셀} BFS(i → c) — i = 이 그래프를 만드는 결정 UAV, BFS · 셀은 U–F 거리와
               같은 장 (i 의 BFS 장, 추정 담당 셀을 뺀 덩어리 셀). 동률이면 셀 인덱스가 작은 쪽. 도달 가능 셀이 없으면 셀 평균
               (fallback, info fpos_fallback). UAV 마다 자기 기준으로 계산하므로 같은 덩어리라도 UAV 마다 위치가 다르다
@@ -55,12 +55,12 @@ import math
 FS, FF, FC = 3, 3, 4
 EUU, EUS, EUF, ESS, EFF, ESF = 4, 3, 2, 3, 3, 3
 DIST_CLIP = 4.0                  # U–U 거리 / R_c 상한
-SIZE_REF = 100                   # 크기 특징 기준 셀 수 기본값 (explore.size_ref)
 
 
-def size_feat(n, c_ref=SIZE_REF):
+def size_feat(n, c_ref):
     """덩어리 / 구간 / frontier 셀 수 특징 = min(1, log(1 + n) / log(1 + C_ref)) — GNN F 노드 · critic largest_cluster_size
-    공통 (작은 덩어리 차이는 살리고 큰 덩어리는 완만하게)."""
+    공통 (작은 덩어리 차이는 살리고 큰 덩어리는 완만하게). C_ref = explore.size_ref (null 이면 H + W = rows + cols,
+    env/role/simulation.py size_ref)."""
     return min(1.0, math.log1p(max(0.0, float(n))) / math.log1p(float(c_ref)))
 
 

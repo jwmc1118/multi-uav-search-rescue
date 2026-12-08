@@ -90,7 +90,8 @@ env_config:
   # ---- 1 단계 점수 · 2 단계 (env/role/explore.py): 덩어리 선택 -> 같은 덩어리 m 대면 측지 k-medoids 로 구간 분할 -> 구간 배정 ----
   explore:
     n_sub_max: 5                # 2 단계 구간 슬롯 수 = 한 덩어리를 나누는 구간 수 상한 (넘는 담당자는 구간 공유). 기본 = UAV 수
-    size_ref: 100               # 덩어리 / 구간 크기 특징 정규화: min(1, log(1+|C|) / log(1+size_ref)). GNN F 노드 · critic 공통
+    size_ref: null              # 덩어리 / 구간 크기 특징 정규화: min(1, log(1+|C|) / log(1+C_ref)). GNN F 노드 · critic 공통.
+                                #   null = C_ref = H + W (rows + cols, 40 x 60 맵이면 100 — d_max 와 같은 방식)
     match_dilate: 1             # step 간 덩어리 대응: 이전 덩어리 셀을 이 칸만큼 넓혀 겹침 판정 (frontier 1 칸 후퇴 흡수)
     track_margin: 2             # 소속 덩어리가 사라졌을 때 직전 구간 셀에서 (센서 범위 + 이 값) 이내의 새 덩어리로 이어 붙임
     kmedoids_iters: 10          # 구간 분할 k-medoids 반복 상한

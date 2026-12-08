@@ -75,7 +75,7 @@ def main(seed=0, steps=120):
     vals, n_graph = collect(env, model, prep, steps)
     ag = env.observation_space["agents"][0].spaces
     print(f"정규화: 좌표 (x / W, y / H), 거리 BFS / d_max (d_max = {sim.d_max:.0f}), U–U 거리 / R_c (상한 4), "
-          f"시간 / T (T = {sim.cfg['max_episode_len']}), 크기 = min(1, log(1+n) / log(1+{sim.explore_cfg['size_ref']})), 배정 수 / N (N = {sim.n_agents})")
+          f"시간 / T (T = {sim.cfg['max_episode_len']}), 크기 = min(1, log(1+n) / log(1+{sim.size_ref:g})), 배정 수 / N (N = {sim.n_agents})")
     print(f"그래프 크기: U = N {sim.n_agents} (연결 + 메모리 노드), S = s_max {sim.s_max}, F = k_max {sim.k_max}.  "
           f"결정 그래프 수 {n_graph} (role = 역할 선택, rescue = rescue 네트워크, s1 = explore 네트워크)")
     print("== per-agent keys ==")

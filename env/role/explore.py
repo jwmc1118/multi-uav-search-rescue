@@ -33,7 +33,8 @@ GRAPH_KEY = "graph"             # 지도별 표 안의 격자 그래프 항목 (
 
 EXPLORE_DEFAULTS = {
     "n_sub_max": 5,             # 2 단계 구간 슬롯 최대 수 (구간 수 상한, 기본 = UAV 수)
-    "size_ref": 100,            # 크기 특징 min(1, log(1 + |C|) / log(1 + size_ref)) (env/role/graph_obs.py size_feat)
+    "size_ref": None,           # 크기 특징 min(1, log(1 + |C|) / log(1 + C_ref)) 의 C_ref (env/role/graph_obs.py size_feat).
+                                #   None = H + W (rows + cols, d_max 와 같은 방식)
     "match_dilate": 1,          # A-2 대응: 이전 덩어리 셀을 이만큼 (Chebyshev) 넓혀 겹침 판정 (frontier 1 칸 후퇴 흡수)
     "track_margin": 2,          # 소속 덩어리가 사라졌을 때 직전 구간에서 r_s + track_margin 안의 새 덩어리로 이어 붙임
     "kmedoids_iters": 10,       # k-medoids 반복 상한

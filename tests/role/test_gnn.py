@@ -13,7 +13,8 @@
 [4] 그룹 연결도 ω^g_i = (|U_i| - 1) / (|U| - 1) (U_i = 통신 그룹): 그룹 {3, 2} -> 3 쪽 0.5, 2 쪽 0.25
 [6] 삭제된 / 모르는 모델 옵션은 에러 없이 무시
 [7] kNN 동률 (S–S / F–F / S–F): k 번째 이웃과 거리가 같은 이웃은 모두 포함, 노드 순서를 섞어도 인접 · GNN 출력이 같음
-[8] 크기 특징 size_feat(n) = min(1, log(1 + n) / log(1 + 100))
+[8] 크기 특징 size_feat(n) = min(1, log(1 + n) / log(1 + C_ref)), C_ref = explore.size_ref (null = H + W): 40 x 60 맵이면 100 (이전 고정값과
+    같음), critic largest_cluster_size (role_group) 도 같은 함수, size_ref 를 숫자로 주면 그 값, 잘못된 값은 에러
 [9] 세 네트워크는 파라미터를 공유하지 않고, 각 네트워크 loss 는 자기 네트워크에만 gradient 를 준다
 """
 import copy
@@ -325,8 +326,30 @@ def check_size_feat():
     got = {n: size_feat(n, 100) for n in want}
     assert all(abs(got[n] - w) < 1e-3 for n, w in want.items()), got
     env, _, _ = make()
-    assert env.sim.explore_cfg["size_ref"] == 100 and abs(env.sim.size_feat(26) - 0.714) < 1e-3
-    print("[8] size_feat: " + ", ".join(f"{n} -> {v:.3f}" for n, v in got.items()))
+    sim = env.sim
+    assert sim.explore_cfg["size_ref"] is None and (sim.rows, sim.cols) == (40, 60) and sim.size_ref == 100.0
+    assert abs(sim.size_feat(26) - 0.714) < 1e-3
+    for _ in range(5):
+        env.step({"role": [0] * sim.n_agents, "task": [0] * sim.n_agents})
+    ob = sim.rl_observation()
+    for i in range(sim.n_agents):                                   # critic role_group[10] = size_feat(가장 큰 덩어리 셀 수)
+        want_c = sim.size_feat(sim.map_features(i)["largest_cluster_size"])
+        assert abs(float(ob["agents"][i]["role_group"][10]) - want_c) < 1e-6, (i, ob["agents"][i]["role_group"][10], want_c)
+    import copy as _copy
+    from env.role.simulation import RoleSimulation
+    ec = _copy.deepcopy(load_config()["env_config"])
+    s50 = RoleSimulation(dict(ec, explore=dict(ec["explore"], size_ref=50)))
+    s50.reset()
+    assert s50.size_ref == 50.0 and abs(s50.size_feat(50) - 1.0) < 1e-12
+    for bad in (0, -1, "100", True):
+        try:
+            RoleSimulation(dict(ec, explore=dict(ec["explore"], size_ref=bad)))
+            raise AssertionError(f"size_ref={bad!r} 가 통과함")
+        except ValueError:
+            pass
+    print("[8] size_feat: " + ", ".join(f"{n} -> {v:.3f}" for n, v in got.items())
+          + f"; size_ref null -> C_ref = H + W = {sim.size_ref:g} (40 x 60), critic largest_cluster_size same function, "
+            f"size_ref 50 -> 50, invalid -> ValueError")
 
 
 def check_removed_options():
