@@ -426,9 +426,10 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         return d if d >= 0 else 10 ** 9
 
     def _assignable(self, i, ti):
-        """발견 · 미구조 (내가 아는 한) · 미만료 · d <= τ - t. (같은 step 의 중복 선택은 결정 순서 마스크로 막는다.)"""
+        """미구조 (i 의 belief — beliefs.rescued[i]) · 미만료 · d <= τ - t. 전역 구조 상태 (rescued_at) 는 보지 않는다 — 다른 그룹이
+        구조한 생존자는 i 가 알기 전까지 후보로 남는다. (같은 step 의 중복 선택은 결정 순서 마스크로 막는다.)"""
         t = self.targets[ti]
-        if t.rescued_at is not None or t.expired_at is not None or self.beliefs.is_done(i, self, ti):
+        if t.expired_at is not None or self.beliefs.is_done(i, self, ti):
             return False
         d = int(self.fields[i][t.pos])
         return 0 <= d <= _deadline(t) - self.time
@@ -450,8 +451,10 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         return self.group_clusters[self.comp[i]]
 
     def _known_victims(self, i):
+        """UAV i 가 아는 미구조 생존자 (논문 M): i 의 지도 (known_free[i]) 에 들어온 발견 생존자 중 구조됨을 모르고 (beliefs.rescued[i])
+        만료되지 않은 것. 전역 구조 상태 (rescued_at · active) 는 보지 않는다."""
         return {ti for ti, t in enumerate(self.targets)
-                if t.active and t.discovered and self.knowledge.known_free[i][t.pos] and not self.beliefs.is_done(i, self, ti)}
+                if t.discovered and self.knowledge.known_free[i][t.pos] and not self.beliefs.is_done(i, self, ti)}
 
     # ================================================================ 마스크
 
@@ -1602,12 +1605,15 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         return pair_connectivity([self.agents[l].pos for l in G], [self.agents[l].comm_range for l in G])
 
     def group_discovered(self, g):
-        """그룹 g 의 belief 발견 수: 멤버 지도 (known_free) 에 들어온 발견된 생존자 수 (구조 / 만료 포함, step 내 캐시)."""
+        """그룹 g 의 belief 발견 수 |D_g|, D_i = {m : known_free[i][m.pos]} ∪ beliefs.rescued[i] — 멤버 지도에 들어온 생존자 (구조 ·
+        만료 포함, 미발견 상태로 만료된 생존자도 그 칸을 보면 센다) 또는 구조됨을 아는 생존자 (step 내 캐시). 전역 발견
+        (Target.discovered) 은 보지 않는다."""
         key = ("discovered", g)
         if key not in self._pair_cache:
             members = self.groups[g]
-            self._pair_cache[key] = sum(1 for ti, t in enumerate(self.targets) if t.discovered and (
-                any(self.knowledge.known_free[j][t.pos] for j in members) or any(ti in self.beliefs.rescued[j] for j in members)))
+            self._pair_cache[key] = sum(1 for ti, t in enumerate(self.targets) if
+                                        any(self.knowledge.known_free[j][t.pos] for j in members) or
+                                        any(ti in self.beliefs.rescued[j] for j in members))
         return self._pair_cache[key]
 
     def exploration_complete(self, g):
@@ -1965,7 +1971,8 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
 
     def uav_beliefs(self):
         """UAV 노드의 belief 요약 (UAV 마다 자기 n-hop 병합 지식):
-        team_rho  ρ = (N_T - |D_l|) / N_T  미발견 생존자 비율 (|D_l| = 발견 · l 의 지도에 있거나 구조됨을 앎)
+        team_rho  ρ = (N_T - |D_l|) / N_T  미발견 생존자 비율 (D_l = l 의 지도에 있거나 구조됨을 앎 — group_discovered 와 같은 기준,
+                  전역 발견 Target.discovered 는 보지 않음)
         team_eta  η = 1 - (|K_l^free| + |K_l^obs|) / (N_r · N_c)  미관측 비율 — l 의 그룹 지식이 아직 관측하지 않은 셀 (알려진 free 도
                   장애물도 아닌 셀, env/core/knowledge.py unexplored 와 같은 기준) / 맵 전체 셀 수 (실제 free 셀 수를 쓰지 않음)
         team_nu   ν = |N_l^s| / N_T  발견했지만 아직 구조되지 않은 생존자 비율 (_known_victims)
@@ -1975,7 +1982,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         rho, eta, nu = (np.zeros(self.n_agents, np.float32) for _ in range(3))
         for l in range(self.n_agents):
             d_known = sum(1 for ti, t in enumerate(self.targets)
-                          if t.discovered and (self.knowledge.known_free[l][t.pos] or ti in self.beliefs.rescued[l]))
+                          if self.knowledge.known_free[l][t.pos] or ti in self.beliefs.rescued[l])
             rho[l] = _clip((len(self.targets) - d_known) / n_t, 0, 1)
             seen = np.count_nonzero(self.knowledge.known_free[l] | self.knowledge.known_obstacle[l])
             eta[l] = _clip(1.0 - seen / n_cells, 0, 1)

@@ -269,14 +269,19 @@ def check_explore_mask():
     a = sim.agents[0]
     a.capacity = a.capacity_max
     for t in sim.targets:
-        t.rescued_at = 0
+        t.rescued_at = 0                                          # 전역으로는 모두 구조 — 그룹 A 는 아직 모름 (belief)
+    tick(sim)
+    assert sim.role_mask(0).tolist() == [False, True, False], "모르는 구조는 할당 후보로 남음 (RESCUE 허용)"
+    for j in sim.groups[gA]:                                      # 그룹 A 가 구조됨을 앎 (센서 / 병합)
+        sim.beliefs.rescued[j] |= set(range(len(sim.targets)))
     tick(sim)
     m = sim.role_mask(0)
     assert m.tolist() == [False, False, True] and sim._mask_flags == (True, True), (m, sim._mask_flags)
     from policies.role_rules import rule_role
     assert rule_role(sim, 0, m) == Mode.RETURN.value
     print("[24] EXPLORE mask: group belief 2/3 (all found globally) -> EXPLORE allowed; 3/3 -> masked + event 4 "
-          "(exploration complete) for the group's EXPLORE UAV once; all roles masked -> RETURN (forced)")
+          "(exploration complete) for the group's EXPLORE UAV once; all survivors rescued but unknown to the group -> RESCUE still "
+          "allowed; once the group knows -> all roles masked -> RETURN (forced)")
 
 
 if __name__ == "__main__":

@@ -35,8 +35,8 @@ def blank_sim(n=3, **over):
     sim = RoleSimulation(cfg)
     sim.random_state = np.random.RandomState(0)
     sim.reset()
-    for t in sim.targets:
-        t.discovered_at = None
+    sim.targets = []                  # 시나리오 생존자는 테스트가 직접 둔다 — 지도를 전부 알게 한 뒤 무작위 생존자가 남으면 그룹 발견
+                                      #   수 (지도 기준) 가 N_T 가 되어 exploration complete 로 EXPLORE 가 막힌다
     K = sim.knowledge
     for i in range(n):
         K.known_free[i][:] = True

@@ -146,7 +146,9 @@ def cbba_scene():
     sim._assign_rescue(0, v1)
     sim._assign_rescue(1, v3)
     sim.bundle[0], sim.bundle[1] = [v1, v2], [v3, v4]
-    sim.targets[v1].rescued_at = sim.time                 # v1 구조 완료
+    sim.targets[v1].rescued_at = sim.time                 # v1 구조 완료 — UAV 0 이 구조, 같은 그룹 UAV 1 도 병합으로 앎 (belief)
+    for j in (0, 1):
+        sim.beliefs.rescued[j].add(v1)
     sim.agents[0].assigned_target = None
     sim.agents[0].capacity = 2
     tick(sim)

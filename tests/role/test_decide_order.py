@@ -255,6 +255,8 @@ def check_back_to_explore():
     a1 = sim.agents[1]
     a1.pos = sim.targets[v].pos                                        # 구조 완료
     sim.targets[v].rescued_at = sim.time
+    for j in sim.groups[sim.comp[1]]:                                  # R1 이 구조 (belief), 같은 그룹은 병합으로 앎
+        sim.beliefs.rescued[j].add(v)
     a1.assigned_target = None
     tick(sim)
     _, s1 = run_decide(sim, role={1: E}, ev="2", parties=[1])

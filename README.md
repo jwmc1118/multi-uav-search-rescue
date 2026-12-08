@@ -211,6 +211,7 @@ python -m tests.role.test_rescue_assign   # LLF 매칭 · RESCUE 마스크 · fa
 python -m tests.role.test_explore_order   # MinPos · utility 점수 · 2 단계 Hungarian
 python -m tests.role.test_cbba            # CBBA (용량 · 마감 순서 · 충돌 · 재계획) · learn_cbba_utility 마스크 / fallback
 python -m tests.role.test_kappa           # U 노드 κ (세 네트워크 공통 정의, 한 대 재결정)
+python -m tests.role.test_belief_rescue   # 결정의 구조 상태 = belief (모르는 그룹은 후보 유지 · 센서 / 연결로 알면 "4")
 python -m tests.role.gui_bundle_check     # GUI CBBA 번들 경로 (헤드리스, results/gui_check/cbba_bundle.png)
 python -m tests.role.test_fast_paths      # 결정 시간 최적화가 값을 안 바꾸는지 (BFS 장 캐시 · 무효화, GNN 추론 경로 = 원래 계산)
 python -m tests.role.test_stage_timer     # 결정 시간 단계 (배타 구간 · 단계 합 = 창 시간) · 모델 없는 조합은 관측 없이 같은 할당 입력
@@ -231,6 +232,13 @@ python -m tests.role.test_stage_timer     # 결정 시간 단계 (배타 구간 
 | "2" 구조 완료 | 그 UAV 가 구조 | 그 UAV | 꺼짐 |
 | "3" Return 완료 | depot 도착 · 충전 | 그 UAV | 꺼짐 |
 | "4" 목표 무효 | RESCUE: conflict / 다른 UAV 구조 / 만료 / 도달 불가, EXPLORE: 덩어리 소멸 / 구간 없음 / exploration complete | 그 UAV | 꺼짐 |
+
+- 결정은 전역 구조 상태 (`rescued_at`) 를 보지 않는다 (env/core/beliefs.py): 할당 후보 · 아는 생존자 (`_assignable` · `_known_victims`) 의
+  "미구조" = UAV 의 belief `beliefs.rescued[i]` (직접 구조 / 그 칸을 센서로 봄 / n-hop 병합). 다른 그룹이 구조한 생존자는 알기 전까지
+  후보로 남고, 쫓던 UAV 는 그 칸을 보거나 구조한 그룹과 연결되는 step 에 "4" (다른 UAV 구조) 로 재결정한다. 이미 구조된 칸에 도착해도
+  구조 · 용량 소모는 없다 (물리 판정 `Target.active`). 만료는 마감 시각으로 각자 계산 가능하므로 전역 `expired_at` 을 쓴다.
+- 그룹의 발견 수 (exploration complete · ρ) 도 belief: D_i = {m : known_free[i][m.pos]} ∪ beliefs.rescued[i] — 미발견 상태로 만료된
+  생존자도 그 칸을 보면 센다 (전역 발견 `Target.discovered` 는 보상 · 평가 · critic 입력에만).
 
 - 재결정하면 역할부터 하위 할당까지 다시 한다 (RESCUE: 자기 현재 목표도 후보, EXPLORE: 지금 덩어리도 후보로 1 단계 → 구간 분할 → 2 단계).
 - 같은 생존자 / 덩어리를 다시 고르면 학습 표본이 아니다 (rescue / explore valid 0).
