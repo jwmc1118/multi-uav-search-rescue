@@ -18,8 +18,8 @@
      rw_stats discovered / discovered_timely, 모든 UAV 같은 값. r_sen = discover_margin null -> 센서 범위 (지금 설정 5 = 이전 T_m 5),
      숫자를 주면 그 값, sensor_range 가 서로 다르면 (동종 UAV 가정 위반) ValueError
 [29] 한 에피소드 (llf_minpos, seed 0-2) role 보상 합 (전환 penalty 제외) = (1 + w_x)/N_T · (|R_T| + η |F'_T| / N_T) - w_x,
-     η = w_d / (1 + w_x), F'_T = t > 0 에 처음 발견되고 그때 남은 골든타임 > r_sen 인 생존자 수 (reset 때 보인 생존자는 발견 보상 없음).
-     load_config 경고: w_d >= 1 + w_x 면 "구조 우선 조건 위반"
+     η = w_d / (1 + w_x) = 2.7 / 3 = 0.9, F'_T = t > 0 에 처음 발견되고 그때 남은 골든타임 > r_sen 인 생존자 수 (reset 때 보인 생존자는 발견 보상 없음).
+     load_config 경고: w_d >= 1 + w_x 면 "구조 우선 조건 위반" (w_d 2.7 은 경고 없음, 3 은 경고)
 (task 보상 항목은 tests/role/test_task_reward.py)
 """
 import numpy as np
@@ -291,6 +291,7 @@ def check_episode_sum(seeds=(0, 1, 2)):
                   and deadline(t) - t.discovered_at > margin)
         assert f_t == sim.rw_stats["discovered_timely"], (f_t, sim.rw_stats["discovered_timely"])
         eta = w_d / (1.0 + w_x)
+        assert abs(eta - 0.9) < 1e-12, (w_d, w_x, eta)                              # w_d 2.7, w_x 2 -> η 0.9
         want = (1.0 + w_x) / n_t * (n_r + eta * f_t / n_t) - w_x
         assert abs(got - want) < 1e-9, (seed, got, want)
         rows.append((seed, n_t, n_r, f_t, round(got, 6)))
@@ -298,14 +299,14 @@ def check_episode_sum(seeds=(0, 1, 2)):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         from training.config_loader import check_role_rewards
-        check_role_rewards(cfg)                                                     # w_d 1.5 < 1 + w_x 3 -> 경고 없음
+        check_role_rewards(cfg)                                                     # w_d 2.7 < 1 + w_x 3 -> 경고 없음
         bad = dict(cfg, env_config=dict(cfg["env_config"], rewards=dict(cfg["env_config"]["rewards"], role=dict(
             cfg["env_config"]["rewards"]["role"], w_d=3.0))))
         check_role_rewards(bad)
     lines = out.getvalue().strip().splitlines()
     assert len(lines) == 1 and "구조 우선 조건 위반" in lines[0], lines
     print(f"[29] episode role-reward sum (switch penalty excluded) == (1 + w_x)/N_T (|R| + eta |F'|/N_T) - w_x, eta = w_d/(1 + w_x) "
-          f"= {w_d / (1 + w_x):.3f}: (seed, N_T, |R|, |F'|, sum) {rows}; w_d 3 >= 1 + w_x -> warning")
+          f"= {w_d / (1 + w_x):.3f}: (seed, N_T, |R|, |F'|, sum) {rows}; w_d 2.7 -> no warning, w_d 3 >= 1 + w_x -> warning")
 
 
 def check_explore_mask():

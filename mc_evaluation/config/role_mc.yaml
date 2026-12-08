@@ -54,7 +54,7 @@ env_config:
     role:
       w_x: 2.0                  # 만료 1 명당 (팀 공유, / N_T)
       terminal_unrescued_as_expired: true   # 에피소드가 끝날 때 아직 구조되지 않은 생존자 = 마지막 step 의 만료 X
-      w_d: 1.5                  # 늦지 않은 발견 1 명당 (팀 공유, / N_T²) — w_d < 1 + w_x (구조 우선)
+      w_d: 2.7                  # 늦지 않은 발견 1 명당 (팀 공유, / N_T²) — w_d < 1 + w_x (구조 우선)
       discover_margin: null     # r_sen (step): 발견 시점에 남은 골든타임 τ_k - t 가 이보다 클 때만 발견 보상.
                                 #   null = UAV 센서 범위 (agents[*].sensor_range — 동종 UAV, 다르면 에러)
       w_sw: 0.2                 # 자발적 역할 전환 penalty (/ N_T, 전환한 UAV 만)

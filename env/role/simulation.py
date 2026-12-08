@@ -185,7 +185,7 @@ CLUSTER_DEFAULTS = {
 REWARDS_DEFAULTS = {         # env_config.rewards
     "role": {"w_x": 2.0,               # 만료 1 명당 (/ N_T)
              "terminal_unrescued_as_expired": True,    # 끝날 때 미구조 생존자 = 마지막 step 의 만료
-             "w_d": 1.5,                       # 늦지 않은 발견 1 명당 (/ N_T², 팀 공통) — w_d < 1 + w_x (구조 우선)
+             "w_d": 2.7,                       # 늦지 않은 발견 1 명당 (/ N_T², 팀 공통) — w_d < 1 + w_x (구조 우선)
              "discover_margin": None,          # r_sen: 발견 시점에 남은 골든타임 τ - t 가 이보다 클 때만 발견 보상 (step).
                                                #   None = UAV 센서 범위 (agents[*].sensor_range, 모두 같아야 함 — 동종 UAV)
              "w_sw": 0.1},                     # 자발적 역할 전환 penalty (/ N_T, 전환한 UAV 만)
