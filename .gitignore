@@ -36,11 +36,8 @@ tmp/
 paper/
 docs/paper/
 
-# 테스트 출력 (tests/role/smoke_role_gui.py 등의 GUI 프레임 PNG)
-tests/out/
-
-# 분석 그래프 (GUI 임무 할당 그래프 예전 위치)
-figures/
-
 # 평가 · 분석 결과 (main_mc / upper_bound / GUI)
 results/
+
+# 정리 대기 (cleanup/paper — 지우기 전 옮겨 둔 미추적 폴더 · 파일, 확인 후 직접 삭제)
+_to_delete/

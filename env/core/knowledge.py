@@ -1,6 +1,6 @@
 """에이전트별 사적 지식 + comm_range 게이팅된 통신 병합 + 관측 텐서 생성.
 
-관측 채널 (docs/research_pipeline_summary.md §3, Role-selection 논문 §V-A-2):
+관측 채널 (Role-selection 논문 §V-A-2):
     0 obstacle : 알려진 장애물 = 1 (미탐색은 0 으로 마스킹, local 크롭의 맵 밖 = 1)
     1 explored : 알려진 셀(free|obstacle) = 1, 단조증가
     2 frontier : 알려진 free 이면서 상하좌우에 미탐색 칸이 있는 셀 = 1
