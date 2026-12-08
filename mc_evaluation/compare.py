@@ -66,6 +66,7 @@ def resolve_methods(items):
     run_env_config 가 평가 값과 비교 — 없으면 None).
     모델 없는 조합 (needs_model False): models 키가 있으면 ValueError, 정책 하나 {label "<name>#0", path None, rule True,
     memory None} — memory 는 실행 env 값 (행동과 무관), 방법의 memory 도 None."""
+    from env.role.simulation import t_age_of
     from eval_common.model_loader import (combo_name, combo_of_name, describe_components, load_model, memory_of_name,
                                           needs_model, rel)
     methods, policies, warnings = [], [], []
@@ -113,7 +114,8 @@ def resolve_methods(items):
             pols.append({"label": f"{name}#{k}", "method": name, "model_index": k, "train_seed": spec.train_seed,
                          "seed_recorded": spec.seed_recorded, "seed_label": spec.seed_label, "path": p,
                          "memory": spec.memory_enabled, "combo": spec.combo, "describe": spec.describe(), "model": rel(p),
-                         "iteration": spec.iteration, "t_age": mem_cfg.get("T_age") if spec.memory_enabled else None,
+                         "iteration": spec.iteration,
+                         "t_age": t_age_of(spec.train_cfg.get("env_config") or {}) if spec.memory_enabled else None,
                          "max_nodes": mem_cfg.get("max_nodes") if spec.memory_enabled else None})
         if not pols:
             warnings.append(f"{name}: 쓸 수 있는 모델이 없어 이 방법을 건너뜀")
@@ -182,9 +184,9 @@ def check_memory_cfg(policies, env, t_age_rule=None):
         T_age      메모리 노드 age 특징의 정규화. t_age_rule (scale) = 학습 T_age -> 기대값 (기준값 x 규칙) — 그 값과 비교
                    (일반 평가는 None = 학습 값 그대로)
         max_nodes  그래프 메모리 노드 상한 (학습 때 본 메모리 노드 수와 같아야 함 — 상한 도입 전 모델은 값이 없어 에러)."""
-    from env.role.simulation import MEMORY_DEFAULTS
+    from env.role.simulation import MEMORY_DEFAULTS, t_age_of
     mem = env.get("memory") or {}
-    t_eval = mem.get("T_age", MEMORY_DEFAULTS["T_age"])
+    t_eval = t_age_of(env)
     n_eval = mem.get("max_nodes", MEMORY_DEFAULTS["max_nodes"])
     rule = t_age_rule or (lambda t: t)
     used = [p for p in policies if p.get("memory")]
@@ -535,7 +537,7 @@ def scale_bases(policies):
     """학습 모델 메타데이터의 기준값 {d_max, T_age} — d_max = 학습 env_config.d_max (null 이면 학습 rows + cols, 모든 모델),
     T_age = 학습 memory.T_age (메모리를 쓰는 모델). 모델끼리 다르면 ValueError, 해당 모델이 없으면 None."""
     from eval_common.model_loader import load_model
-    from env.role.simulation import MEMORY_DEFAULTS
+    from env.role.simulation import t_age_of
     d, t = {}, {}
     for p in policies:
         if p["path"] is None:
@@ -543,7 +545,7 @@ def scale_bases(policies):
         e = load_model(p["path"]).train_cfg.get("env_config") or {}
         d.setdefault(int(e.get("d_max") or (int(e["rows"]) + int(e["cols"]))), []).append(p["model"])
         if p.get("memory"):
-            t.setdefault(int((e.get("memory") or {}).get("T_age", MEMORY_DEFAULTS["T_age"])), []).append(p["model"])
+            t.setdefault(int(t_age_of(e)), []).append(p["model"])
     for name, v in (("d_max", d), ("T_age", t)):
         if len(v) > 1:
             raise ValueError(f"scale: 학습 모델끼리 {name} 가 다름 — {v}")
@@ -555,7 +557,7 @@ def scale_env(base, k, rules, bases):
     기준값 = 평가 env (base), 단 d_max · T_age 는 학습 모델 메타데이터 (bases, 없으면 평가 env 값). UAV = 첫 UAV 설정 복제 (sweep
     n_uav 와 같음) 후 comm_range · sensor_range. 골든타임 최댓값 > max_episode_len 이면 SkipValue, max_targets 는 num_targets 상한 이상.
     반환 (env, 실제 값 {항목: 값})."""
-    from env.role.simulation import CLUSTER_DEFAULTS, MEMORY_DEFAULTS
+    from env.role.simulation import CLUSTER_DEFAULTS, t_age_of
     if float(k) <= 0:
         raise SkipValue(f"scale {k} <= 0")
     f = {it: None if rules[it] == "max" else scale_factor(rules[it], k) for it in SCALE_ITEMS}
@@ -566,7 +568,7 @@ def scale_env(base, k, rules, bases):
            "max_episode_len": int(base["max_episode_len"]), "comm_range": a0["comm_range"], "sensor_range": a0["sensor_range"],
            "capacity": base["capacity"], "s_max": int(base.get("s_max") or 16),
            "k_max": int(cl.get("k_max", CLUSTER_DEFAULTS["k_max"])),
-           "T_age": bases.get("T_age") or int(mem.get("T_age", MEMORY_DEFAULTS["T_age"])),
+           "T_age": bases.get("T_age") or int(t_age_of(base)),
            "d_max": bases.get("d_max") or int(base.get("d_max") or (base["rows"] + base["cols"])), "n_hop": int(base["n_hop"])}
     val = {it: scale_value(ref[it], f[it]) for it in SCALE_ITEMS if it != "n_hop"}
     val["n_hop"] = max(1, val["n_uav"] - 1) if rules["n_hop"] == "max" else scale_value(ref["n_hop"], f["n_hop"])
@@ -581,6 +583,7 @@ def scale_env(base, k, rules, bases):
                "d_max", "n_hop"):
         env[it] = val[it]
     env["cluster"] = dict(cl, k_max=val["k_max"])
-    env["memory"] = dict(mem, T_age=val["T_age"])
+    same = mem.get("T_age") is None and val["T_age"] == val["max_episode_len"]   # null 이 풀리는 값과 같으면 null 유지 (k = 1 == 평가 env)
+    env["memory"] = dict(mem, T_age=None if same else val["T_age"])
     return env, val
 

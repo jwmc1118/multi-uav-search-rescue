@@ -172,9 +172,15 @@ CBBA_DEFAULTS = {            # env_config.cbba (policies/cbba.py, rescue cbba �
     "lambda": 0.99,            # 시간 할인 λ: 경로 점수 Σ λ^(τ_ij - t)
     "max_rounds_factor": 1.0,  # 합의 라운드 상한 = 계수 x N_t (입찰 대상 수) x D (그룹 통신 그래프 지름)
 }
+def t_age_of(env_config):
+    """메모리 노드 age 정규화 T_age (env_config.memory.T_age, 없으면 max_episode_len) — env · 평가 검사 공통."""
+    t = (env_config.get("memory") or {}).get("T_age", MEMORY_DEFAULTS["T_age"])
+    return float(t if t is not None else env_config["max_episode_len"])
+
+
 MEMORY_DEFAULTS = {
     "enabled": True,           # 그룹 밖 UAV 의 마지막 기록을 메모리 노드로 (false = 현재 그룹만)
-    "T_age": 400,              # 메모리 노드 age = min(1, (t - t_last) / T_age)
+    "T_age": None,             # 메모리 노드 age = min(1, (t - t_last) / T_age). None = max_episode_len (t_age_of)
     "max_nodes": 3,            # 그래프 메모리 노드 상한 (t_last 최근 순, 동률이면 UAV 번호 순) — GNN 입력에만 (기록 · 충돌 판정은 전체)
 }
 CLUSTER_DEFAULTS = {
@@ -249,6 +255,9 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         self.set_components(options.get("components") or COMPONENTS_DEFAULT)
         options["components"] = self.components
         self.memory_cfg = _merge(MEMORY_DEFAULTS, options.get("memory"))
+        t_age = self.memory_cfg["T_age"]
+        if t_age is not None and (isinstance(t_age, bool) or not isinstance(t_age, (int, float)) or t_age <= 0):
+            raise ValueError(f"memory.T_age = {t_age!r} — 양수 또는 null (null = max_episode_len)")
         if not isinstance(self.memory_cfg["max_nodes"], int) or isinstance(self.memory_cfg["max_nodes"], bool) \
                 or self.memory_cfg["max_nodes"] < 0:
             raise ValueError(f"memory.max_nodes = {self.memory_cfg['max_nodes']!r} — 0 이상 정수")
@@ -292,6 +301,11 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
     def d_max(self):
         """거리 정규화 분모 = 최대 BFS 거리 (env_config.d_max, 없으면 rows + cols)."""
         return float(self.cfg.get("d_max") or (self.rows + self.cols))
+
+    @property
+    def t_age(self):
+        """메모리 노드 age 정규화 T_age (memory.T_age, 없으면 max_episode_len)."""
+        return float(self.memory_cfg["T_age"] or self.cfg["max_episode_len"])
 
     @property
     def size_ref(self):
@@ -1873,7 +1887,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         """결정 UAV 들의 그래프 메모리 노드 (상한 max_nodes 적용 후, memory_nodes) 수 평균, 메모리 노드 평균 age (결정자 없으면 nan, 메모리 노드 없으면 age nan)."""
         if not deciders:
             return float("nan"), float("nan")
-        T_age = float(self.memory_cfg["T_age"])
+        T_age = self.t_age
         cnt, ages = [], []
         for i in deciders:
             mem = self.memory_nodes(i)
@@ -2077,7 +2091,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
             m_valid, m_age, m_cap, m_role, m_depot, m_omega = (np.zeros(n, np.float32) for _ in range(6))
             m_pos, m_goal = np.zeros((n, 2), np.float32), np.zeros((n, 2), np.float32)
             m_target = np.full(n, -1.0, np.float32)
-            T_age = float(self.memory_cfg["T_age"])
+            T_age = self.t_age
             for k in mem:
                 rec = self.memory[i][k]
                 m_valid[k] = 1.0

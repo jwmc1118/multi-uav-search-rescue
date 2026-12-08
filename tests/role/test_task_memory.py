@@ -80,7 +80,8 @@ def check_memory():
     at(10, [[0, 2], [1]], [(10, 5), (25, 30), (10, 11)])                  # 0 · 1 끊김 (2 는 0 쪽)
     ob = sim.rl_observation()["agents"]
     assert ob[0]["mem_valid"][1] == 1 and ob[1]["mem_valid"][0] == 1 and ob[0]["mem_valid"][2] == 0
-    T = float(sim.memory_cfg["T_age"])                                    # 메모리 노드 age 분모 (env memory.T_age)
+    T = sim.t_age                                                         # 메모리 노드 age 분모 (memory.T_age, null = max_episode_len)
+    assert sim.memory_cfg["T_age"] is None and T == float(sim.cfg["max_episode_len"]), (sim.memory_cfg["T_age"], T)
     assert abs(ob[0]["mem_age"][1] - 5 / T) < 1e-6 and abs(ob[1]["mem_age"][0] - 5 / T) < 1e-6
     at(20, [[0], [1, 2]], [(10, 5), (25, 31), (24, 30)])                  # 2 가 1 쪽으로: 1 의 지금 기록 (t 20) 을 가짐
     assert sim.memory[2][1]["t"] == 20 and sim.memory[0][1]["t"] == 5

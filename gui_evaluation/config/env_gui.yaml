@@ -43,7 +43,7 @@ env_config:
                                 #   기록 중 가장 최근 것을 공유 (중계). 그래프 U 노드 = 현재 그룹 + 그룹 밖 기록 (GNN 입력 전용 —
                                 #   마스크 · 결정 순서 · ω^g · 보상 · 이벤트에는 안 씀, 위치 추정 없음)
                                 #   사용 여부 (memory.enabled) 는 여기 두지 않는다 — Model 창 Memory 선택 (모델을 고르면 그 모델의 메타데이터 값으로)
-    T_age: 400                  # 메모리 노드 age = min(1, (t - t_last) / T_age)
+    T_age: null                 # 메모리 노드 age = min(1, (t - t_last) / T_age). null = max_episode_len
     max_nodes: 3                # 그래프 메모리 노드 상한: 그룹 밖 기록 중 t_last 최근 순 (동률 UAV 번호 순) 상위 개수 — GNN 입력에만
                                 #   (나머지는 mem_valid 0, 할당 충돌 판정 _check_dup · 기록 공유는 기록 전체)
 

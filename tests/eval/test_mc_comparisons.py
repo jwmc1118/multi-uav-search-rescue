@@ -142,7 +142,10 @@ def main():
                                                                4 * base["cluster"]["k_max"], 800, 200, 4 * len(base["agents"]) - 1,
                                                                base["agents"][0]["comm_range"], base["capacity"]), v4
     assert e4["num_targets"] == [4 * x for x in base["num_targets"]] and e4["cluster"]["k_max"] == v4["k_max"]
-    assert e4["memory"]["T_age"] == 800 and len(e4["agents"]) == v4["n_uav"]
+    from env.role.simulation import t_age_of
+    assert t_age_of(e4) == 800 and len(e4["agents"]) == v4["n_uav"]                 # 실제 T_age (null 이면 max_episode_len 800)
+    e5, _ = compare.scale_env(base, 4, dict(rules, T_age="none"), bases)            # 규칙 none -> 400 (!= max_episode_len 800) 명시
+    assert e5["memory"]["T_age"] == 400 and t_age_of(e5) == 400
     e9, v9 = compare.scale_env(base, 4, dict(rules, capacity="sqrt", sensor_range="sqrt", comm_range="sqrt"), bases)
     assert (v9["capacity"], v9["sensor_range"], v9["comm_range"]) == (2 * base["capacity"], 2 * base["agents"][0]["sensor_range"],
                                                                       2 * base["agents"][0]["comm_range"])

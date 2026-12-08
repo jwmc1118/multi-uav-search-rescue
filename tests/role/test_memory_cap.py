@@ -6,6 +6,8 @@
 [2] memory on, UAV 5 대 (UAV 0 혼자, 그룹 밖 1 ~ 4): 메모리 노드 = t_last 최근 순 상위 3 개 — 가장 오래전에 끊긴 UAV 가 빠지고,
     t_last 동률이면 번호 작은 쪽이 남는다. 관측 mem_valid · 모델 그래프 U 마스크 · _memory_stats 가 같은 3 개 (관측 shape 그대로)
 [3] UAV 10 대 (통신 반경을 줄여 그룹이 잘게 끊김): 관측 생성 · 모델 forward 가 돌고, 모든 결정 그래프의 메모리 노드 ≤ 3
+[5] memory.T_age: null = max_episode_len (지금 400 = 이전 값), 숫자면 그 값, 문자열 · 0 이하 ValueError, 평가 검사 (check_memory_cfg)
+    는 학습 · 평가 모두 같은 규칙으로 풀어 비교 (학습 null + T 400 == 평가 null + T 400, 평가 T 300 이면 에러)
 [4] 할당 충돌 판정 (_check_dup): 그래프에서 빠진 (가장 오래된) 기록이 더 가까운 추격자여도 판정함 — 상한 3 과 상한 없음 결과가 같음
 """
 import copy
@@ -81,7 +83,8 @@ def check_cap():
         assert g["mask"]["U"][r].tolist() == [True, True, True, False, True], g["mask"]["U"][r]
         assert g["x"]["U"][r, :, 10].tolist() == [1.0, 0.0, 0.0, 0.0, 0.0]      # linked: 메모리 노드 0 (빠진 UAV 3 은 패딩)
     cnt, age = sim._memory_stats([0])
-    want_age = np.mean([min(1.0, (sim.time - t) / sim.memory_cfg["T_age"]) for t in (30, 40, 40)])
+    want_age = np.mean([min(1.0, (sim.time - t) / sim.t_age) for t in (30, 40, 40)])
+    assert sim.memory_cfg["T_age"] is None and sim.t_age == float(sim.cfg["max_episode_len"])   # null = max_episode_len
     assert cnt == 3 and abs(age - want_age) < 1e-12, (cnt, age, want_age)
     sim = cap_scene({1: 40, 2: 20, 3: 20, 4: 20})                 # 2 · 3 · 4 동률 -> 번호 작은 2 · 3 이 남음
     assert sim.memory_nodes(0) == [1, 2, 3], sim.memory_nodes(0)
@@ -146,11 +149,37 @@ def check_dup():
           f"and without cap alike {out[3]}")
 
 
+def check_t_age():
+    from env.role.simulation import RoleSimulation, t_age_of
+    from mc_evaluation import compare
+    from training.config_loader import load_config
+    ec = load_config()["env_config"]
+    sim = RoleSimulation(ec)
+    assert ec["memory"]["T_age"] is None and sim.t_age == float(ec["max_episode_len"]) == 400.0
+    assert RoleSimulation(dict(ec, memory=dict(ec["memory"], T_age=200))).t_age == 200.0
+    for bad in ("max_episode_len", 0, -5, True):
+        try:
+            RoleSimulation(dict(ec, memory=dict(ec["memory"], T_age=bad)))
+            raise AssertionError(f"T_age={bad!r} 가 통과함")
+        except ValueError:
+            pass
+    pol = [{"label": "x#0", "model": "x", "memory": True, "t_age": t_age_of(ec), "max_nodes": 3}]
+    compare.check_memory_cfg(pol, ec)                                   # 학습 null (400) == 평가 null (400)
+    try:
+        compare.check_memory_cfg(pol, dict(ec, max_episode_len=300))     # 평가 null -> 300
+        raise AssertionError("T_age 400 vs 300 이 통과함")
+    except ValueError:
+        pass
+    print("[5] T_age null -> max_episode_len 400 (= previous value), 200 -> 200, string / <= 0 -> ValueError; eval check resolves "
+          "null on both sides (400 == 400 ok, eval max_episode_len 300 -> ValueError)")
+
+
 def main():
     check_memory_off()
     check_cap()
     check_ten()
     check_dup()
+    check_t_age()
     print("test_memory_cap: all ok")
 
 

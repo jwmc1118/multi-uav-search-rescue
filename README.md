@@ -149,7 +149,7 @@ mc.yaml `methods`: name (조합 이름 `learn_<rescue>_<explore>[_nomem]` / `<ll
 평가 seed 마다 학습 seed 평균을 그 방법의 값으로). learn 구성요소가 없는 조합 (`cbba_utility` 등) 은 모델 없이 실행하고 models 를 적으면
 에러. 없거나 로드할 수 없는 모델은 경고하고 건너뛴다 (모델이 하나도 없는 방법은 비교 · 짝 · 스윕에서 뺀다). 메모리 노드 사용 여부는 모델 메타데이터
 `memory.enabled` 로만 정한다 — 메타데이터에 없음 · 학습 seed 모델끼리 다름 · name 의 `_nomem` 꼬리와 다름은 에러 (sweep 도 같음). 메모리를
-쓰는 모델의 학습 `T_age` · `max_nodes` (params.json) 가 `env_mc.yaml memory.T_age` · `memory.max_nodes` 와 다르거나 없으면 에러
+쓰는 모델의 학습 `T_age` · `max_nodes` (params.json, `T_age` null = `max_episode_len`) 가 `env_mc.yaml memory.T_age` · `memory.max_nodes` 와 다르거나 없으면 에러
 (`max_nodes` 도입 전 모델은 값이 없어 평가할 수 없음 — 재학습).
 `style` = 방법별 고정 스타일 (color · linestyle · hatch · marker, `eval_common/paper_style.py method_styles` — 모든 그림에서 같음, 같은 할당기
 짝은 같은 색 계열). `comparisons` = 논문 비교 (id · title · methods · pairs · table · figures) — methods 에 없는 이름은 에러, 모든 비교의

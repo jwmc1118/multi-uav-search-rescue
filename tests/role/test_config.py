@@ -15,7 +15,7 @@
     w_dup / w_ts (task.yaml), events period (env.yaml 에는 rewards 없음). role_gamma 는
     load_config 가 model.custom_model_config.role_gamma 로 넣는다 (role 보상 키는 정확히 이 다섯 개)
 [4] 구조: 학습 구성요소 키 (components) 는 학습용 env.yaml 에만, policy_mode 없음, 네트워크 설정은 role.yaml / task.yaml 에만, env.yaml env_config.memory,
-    (학습용 {enabled, T_age}, GUI · 평가 사본 {T_age}), task 보상 값 = 코드 기본값 (w_u 1 · w_q 1 · w_x 2 · w_dup 0.5 · w_ts 0.2),
+    (학습용 {enabled, T_age null = max_episode_len, max_nodes}, GUI · 평가 사본 {T_age null, max_nodes}), task 보상 값 = 코드 기본값 (w_u 1 · w_q 1 · w_x 2 · w_dup 0.5 · w_ts 0.2),
     eval every 25 · n_seeds 10
 """
 import os
@@ -137,8 +137,8 @@ def check_restored_values():
         assert set(mc["loss"]) == {"lambda_role", "lambda_rescue", "lambda_explore"}
         for k in ("rescue", "explore"):
             assert {"lr", "clip_param", "entropy_coeff", "pointer_clip", "value_norm", "critic"} == set(mc[k]), mc[k]
-        assert e["memory"] == ({"enabled": True, "T_age": 400, "max_nodes": 3} if files is None
-                               else {"T_age": 400, "max_nodes": 3}), e["memory"]
+        assert e["memory"] == ({"enabled": True, "T_age": None, "max_nodes": 3} if files is None
+                               else {"T_age": None, "max_nodes": 3}), e["memory"]
         assert e["rewards"]["task"] == {"w_u": 1.0, "w_q": 1.0, "w_x": 2.0, "w_dup": 0.5, "w_ts": 0.2}, e["rewards"]["task"]
         if files is None:
             assert set(cfg["eval"]) == {"every", "n_seeds", "baselines"} and cfg["eval"]["every"] == 25 and cfg["eval"]["n_seeds"] == 10, cfg["eval"]
@@ -147,9 +147,9 @@ def check_restored_values():
         else:
             assert not {"eval", "plot", "gamma", "role_gamma", "lr", "num_workers"} & set(cfg), "GUI 사본에 학습 전용 키"
     from env.role.simulation import REWARDS_DEFAULTS
-    assert load_config(MC_FILES)["env_config"]["memory"] == {"T_age": 400, "max_nodes": 3}   # 평가 env: memory.enabled 없음 (모델 메타데이터)
+    assert load_config(MC_FILES)["env_config"]["memory"] == {"T_age": None, "max_nodes": 3}   # 평가 env: memory.enabled 없음 (모델 메타데이터)
     assert REWARDS_DEFAULTS["task"] == {"w_u": 1.0, "w_q": 1.0, "w_x": 2.0, "w_dup": 0.5, "w_ts": 0.2} and set(REWARDS_DEFAULTS) == {"role", "task"}
-    print(f"[4] structure: components {load_config()['components']}, files env / role / task, memory {{enabled, T_age 400, max_nodes 3}} (GUI · mc 사본 {{T_age 400, max_nodes 3}}); task rewards {e['rewards']['task']}, eval every 25 / n_seeds 10 (GUI 사본에는 없음); "
+    print(f"[4] structure: components {load_config()['components']}, files env / role / task, memory {{enabled, T_age null (= max_episode_len), max_nodes 3}} (GUI · mc 사본 {{T_age null, max_nodes 3}}); task rewards {e['rewards']['task']}, eval every 25 / n_seeds 10 (GUI 사본에는 없음); "
           f"code defaults match")
 
 

@@ -15,7 +15,8 @@
 #   학습 seed 가 여러 개면 평가 seed 마다 학습 seed 평균을 그 방법의 값으로 쓴다 (표에 학습 seed 간 표준편차 열, 짝 비교에 학습 seed
 #   단위 Welch t CI).
 #   메모리 노드 사용 여부 (env memory.enabled) 는 모델이 있는 방법이면 모델 메타데이터 memory.enabled 하나로 정한다 — 메타데이터에 없거나, 학습 seed
-#   모델끼리 다르거나, name 의 _nomem 꼬리와 다르면 에러. 메모리를 쓰는 모델의 학습 T_age 가 env_mc.yaml memory.T_age 와 다르면 에러.
+#   모델끼리 다르거나, name 의 _nomem 꼬리와 다르면 에러. 메모리를 쓰는 모델의 학습 T_age (null = max_episode_len) 가 env_mc.yaml
+#   memory.T_age (같은 규칙) 와 다르면 에러.
 # 평가 env 조건은 같은 폴더의 env_mc.yaml -> role_mc.yaml -> task_mc.yaml 을 합친 값 (모든 방법에 같은 env, training/config 와 같은 값으로
 #   유지 — tests/role/test_config.py, memory.enabled 는 평가 yaml 에 없음). 모델은 가중치 · 구성요소 모드 · memory.enabled 와 관측 shape
 #   키 (SHAPE_KEYS + cluster.k_max, FREE_KEYS 제외) 에만 쓰고, 다르면 모델 값으로 고정. FREE_KEYS (rows · cols · max_targets ·

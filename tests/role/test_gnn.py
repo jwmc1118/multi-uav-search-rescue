@@ -100,7 +100,7 @@ def check_graph(steps=200):
                         rec = sim.memory[i][l]
                         n_mem += 1
                         assert np.allclose(xU[l, 0:2], sim.frame.normalized(rec["pos"]), atol=1e-6)
-                        assert abs(xU[l, U_AGE] - min(1.0, (sim.time - rec["t"]) / sim.memory_cfg["T_age"])) < 1e-6
+                        assert abs(xU[l, U_AGE] - min(1.0, (sim.time - rec["t"]) / sim.t_age)) < 1e-6
                         assert int(role_now[l]) == rec["role"] and abs(xU[l, U_OMEGA] - rec["omega"]) < 1e-6
                 sid = [int(x) for x in ob["agents"][i]["s_ids"] if x >= 0]
                 assert set(sid) <= set(sim._group_known(sim.comp[i])), "그룹이 모르는 생존자"
