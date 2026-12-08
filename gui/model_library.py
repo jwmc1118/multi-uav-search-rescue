@@ -16,7 +16,7 @@
     run_checkpoints(run)                -> [ModelEntry] (best 먼저 + 최근 순)
     check_entry(entry, env, model_config)  지금 코드 · GUI 설정으로 로드 가능한지 (이유 문자열 또는 None, 같은 학습 run 은 한 번)
     summary(entry)                      current 줄 ("Saved · learn_cbba_utility · model_v01" / "Training · <run> · checkpoint_000300")
-로드할 수 없는 모델 (지금 모드 이름 (COMPONENT_MODES) 이 아닌 예전 모델 · κ 추가 전 U 차원 · 메타데이터에 memory.enabled 없음 —
+로드할 수 없는 모델 (지금 모드 이름 (COMPONENT_MODES) 이 아닌 예전 모델 · U 차원이 다름 · 메타데이터에 components / memory.enabled 없음 —
 eval_common/model_loader.py IncompatibleModel / MissingMemory / MissingMetadata) 은 "(cannot load)" 로
 표시되고 선택되지 않는다. 모델을 고르면 env 의 memory.enabled 는 그 모델의 메타데이터 값 (Memory 선택도 그 값으로 바뀜).
 """

@@ -8,7 +8,7 @@
     (결정 시간 열 — infer_ms_per_uav · decision_ms · t_<단계>_ms 제외), 행 순서 = 정책 · seed 순
 [2] 경량 정책 (LightPolicy) = ray CheckpointPolicy: seed 0-1 greedy 에서 지표 · 시계열 · 초기 상태 지문이 같다 (--skip-ray 로 생략)
 --checkpoint 를 안 주면 [2] 는 marl_models/best_model 에서 지금 코드로 로드되는 가장 최근 모델. 로드되는 모델이 없으면 건너뛴다
-(κ 추가 전 모델은 로드되지 않음).
+(U 노드 차원이 다르거나 메타데이터가 없는 모델은 로드되지 않음).
 """
 import argparse
 import glob

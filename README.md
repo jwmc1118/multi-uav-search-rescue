@@ -41,8 +41,9 @@ mc_evaluation/        main_mc 설정 · 비교 · 표 · 그림 · 스윕, upper
 gui/, gui_evaluation/ pygame 화면 · 스타일 / GUI 설정 · 임무 할당 분석 그래프
 tests/                점검 스크립트 (python -m tests.role.<name>)
 maps/                 맵 JSON
-marl_models/          학습 run · best 모델 (git 제외 — 학습된 모델은 별도 배포 (링크 TBD)), _archive/ = 보관 (목록에서 무시)
-results/              평가 · 분석 출력 (git 제외)
+marl_models/          학습 run · best 모델 (git 제외 — 학습된 모델은 별도 배포 (링크 TBD)), _archive/ = 보관 (목록에서 무시),
+                      _logs_pre_belief/ = belief 결정 경로 변경 전 학습 run 의 기록 (progress · tfevents · 설정, 체크포인트 없음)
+results/              평가 · 분석 출력 (git 제외), _pre_belief/ = belief 변경 전 main_mc 결과
 ```
 
 ## 학습
@@ -107,10 +108,10 @@ best_model 은 seed 와 상관없이 번호만 올라간다 — 학습 시작 �
 결과 config.yaml 에 표시, 기록하기 전 모델은 "seed 미기록" — 로드는 된다). main_mc 는 한 방법의 models 에 train_seed 가 같은 모델이
 둘 이상이면 경고한다 (미기록끼리는 제외).
 
-모델 경로 하나로 구성요소 · memory 를 정한다 (`eval_common/model_loader.py`): meta.json → run_meta.json → 폴더 이름 → params.json.
-지금 모드 이름 (`COMPONENT_MODES`) 이 아닌 예전 모델과 U 노드 κ 추가 전 (U 12 차원) 모델은 "cannot load" 로 표시되고 로드되지 않는다 (새로 학습).
-`marl_models/best_model/_archive/` 는 옛 모델 보관용 — GUI 목록 · M 키와 평가에서 쓰지 않는다 (조합 이름이 아닌 best_model 하위 폴더도
-GUI 목록에서 빠진다).
+모델 경로 하나로 구성요소 · memory 를 정한다 (`eval_common/model_loader.py`): meta.json → run_meta.json 의 components · memory.
+둘 다 없거나 components 가 없으면 메타데이터가 없는 옛 모델이라 지원하지 않는다 (`MissingMetadata`, 폴더 이름 · params.json 으로 추측하지 않음).
+지금 모드 이름 (`COMPONENT_MODES`) 이 아닌 예전 모델과 U 노드 차원이 다른 모델 (memory on 13 / off 11) 은 "cannot load" 로 표시되고
+로드되지 않는다 (새로 학습). `marl_models/best_model/` 아래 조합 이름이 아닌 폴더 (예: `_archive/`) 는 GUI 목록 · M 키와 평가에서 쓰지 않는다.
 
 ## GUI / 평가
 
@@ -317,7 +318,9 @@ results/
 │                                                   per_seed.csv (scale 열 — --replot), config.yaml (배율별 env), meta.json (배율별 시간)
 ├── mc_evaluation/<YYYYMMDD_HHMMSS>_<tag>_timing/  ← main_mc.py --timing: timing_per_event.csv, per_seed.csv, tables/compute.{csv,md,tex},
 │                                                   figures/fig_compute_breakdown.*, meta.json (하드웨어 · 버전 · 단계 합 점검)
-└── gui_evaluation/                               ← GUI G 키 임무 할당 그래프
+├── gui_evaluation/                               ← GUI G 키 임무 할당 그래프
+├── gui_check/                                    ← tests/role/gui_check.py · gui_bundle_check.py · smoke_role_gui_rule.py 화면
+└── _pre_belief/mc_evaluation/                    ← belief 결정 경로 변경 (b9d6062) 전 main_mc 결과 (보관)
 ```
 
 - 평가 환경 설정: `mc_evaluation/config/{env,role,task}_mc.yaml` 을 env → role → task 순으로 합친 값 (모든 정책에 같은 env,
