@@ -2,8 +2,9 @@
 
     python -m tests.eval.test_parallel_equiv [--checkpoint <모델 폴더 · checkpoint_XXXXXX 폴더 또는 파일>] [--workers 4]
 
-[1] main_mc 경로 (mc_evaluation.compare.run_parallel, marl_models/best_model 에서 로드되는 모델 — 구조 할당 learn / llf / cbba
-    조합을 하나씩 (있으면), (정책 × seed) 작업), seed 0-9: workers = 1 과 workers = W 의 per_episode / timeseries 행이 완전히 같다
+[1] main_mc 경로 (mc_evaluation.compare.run_parallel — 모델 없는 조합 llf_minpos · cbba_utility + marl_models/best_model 에서
+    로드되고 main_mc 메모리 설정 검사 (check_memory_cfg — 학습 T_age · max_nodes = 평가 env) 를 통과하는 모델, 구조 할당 learn /
+    llf / cbba 조합을 하나씩 (있으면), (정책 × seed) 작업), seed 0-9: workers = 1 과 workers = W 의 per_episode / timeseries 행이 완전히 같다
     (결정 시간 열 — infer_ms_per_uav · decision_ms · t_<단계>_ms 제외), 행 순서 = 정책 · seed 순
 [2] 경량 정책 (LightPolicy) = ray CheckpointPolicy: seed 0-1 greedy 에서 지표 · 시계열 · 초기 상태 지문이 같다 (--skip-ray 로 생략)
 --checkpoint 를 안 주면 [2] 는 marl_models/best_model 에서 지금 코드로 로드되는 가장 최근 모델. 로드되는 모델이 없으면 건너뛴다
@@ -71,12 +72,17 @@ def main():
         cur = by_rescue.get(spec.modes["rescue"])
         if cur is None or (spec.modes["explore"] == "learn" and inspect_model(cur).modes["explore"] != "learn"):
             by_rescue[spec.modes["rescue"]] = p
-    if not by_rescue:
-        print("[1] skipped (no loadable model)")
-        print("[2] skipped (no loadable model)")
-        print("test_parallel_equiv: all ok")
-        return
-    items = [{"name": inspect_model(p).combo, "models": [p]} for p in by_rescue.values()]
+    base = rc.eval_env_config()
+    items, excluded = [{"name": "llf_minpos"}, {"name": "cbba_utility"}], []
+    for p in by_rescue.values():                                      # main_mc 이 평가할 수 있는 모델만 (메모리 설정 일치)
+        it = {"name": inspect_model(p).combo, "models": [p]}
+        try:
+            rc.check_memory_cfg(rc.resolve_methods([it])[1], base)
+            items.append(it)
+        except ValueError as e:
+            excluded.append(f"{it['name']} ({str(e)[:40]}...)")
+    if excluded:
+        print(f"[1] models excluded (main_mc memory check): {'; '.join(excluded)}")
     _, pols, warn = rc.resolve_methods(items)
     assert not warn, warn
     labels = [p["label"] for p in pols]
@@ -86,8 +92,6 @@ def main():
     assert _same(a[1], b[1]), "timeseries 가 workers 수에 따라 다름"
     assert [(r["policy"], r["seed"]) for r in a[0]] == [(p, s) for p in labels for s in seeds]
     print(f"[1] main_mc path: workers 1 == {args.workers} ({', '.join(labels)}; {len(a[0])} episodes, {len(a[1])} timeseries rows)")
-
-    base = rc.eval_env_config()
 
     if not ckpt:
         print("[2] skipped (no loadable model)")

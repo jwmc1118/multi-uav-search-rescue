@@ -117,6 +117,7 @@ def _model(sim):
     cmc["components"] = dict(sim.components)
     cmc["cbba"] = dict(sim.cbba_cfg)
     cmc["gnn"] = dict(cmc["gnn"], s_max=sim.s_max)
+    cmc["memory"] = bool(sim.memory_cfg["enabled"])                   # U 노드 차원 (13 / 11) = sim 의 memory.enabled
     torch.manual_seed(0)
     return RoleModel(prep.observation_space, env.action_space, 0, mc, "test")
 

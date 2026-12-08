@@ -147,7 +147,8 @@ mc.yaml `methods`: name (조합 이름 `learn_<rescue>_<explore>[_nomem]` / `<ll
 평가 seed 마다 학습 seed 평균을 그 방법의 값으로). learn 구성요소가 없는 조합 (`cbba_utility` 등) 은 모델 없이 실행하고 models 를 적으면
 에러. 없거나 로드할 수 없는 모델은 경고하고 건너뛴다 (모델이 하나도 없는 방법은 비교 · 짝 · 스윕에서 뺀다). 메모리 노드 사용 여부는 모델 메타데이터
 `memory.enabled` 로만 정한다 — 메타데이터에 없음 · 학습 seed 모델끼리 다름 · name 의 `_nomem` 꼬리와 다름은 에러 (sweep 도 같음). 메모리를
-쓰는 모델의 학습 `T_age` (params.json) 가 `env_mc.yaml memory.T_age` 와 다르면 에러.
+쓰는 모델의 학습 `T_age` · `max_nodes` (params.json) 가 `env_mc.yaml memory.T_age` · `memory.max_nodes` 와 다르거나 없으면 에러
+(`max_nodes` 도입 전 모델은 값이 없어 평가할 수 없음 — 재학습).
 `style` = 방법별 고정 스타일 (color · linestyle · hatch · marker, `eval_common/paper_style.py method_styles` — 모든 그림에서 같음, 같은 할당기
 짝은 같은 색 계열). `comparisons` = 논문 비교 (id · title · methods · pairs · table · figures) — methods 에 없는 이름은 에러, 모든 비교의
 방법을 합쳐 한 번만 시뮬레이션한다:
@@ -212,11 +213,12 @@ python -m tests.role.test_explore_order   # MinPos · utility 점수 · 2 단계
 python -m tests.role.test_cbba            # CBBA (용량 · 마감 순서 · 충돌 · 재계획) · learn_cbba_utility 마스크 / fallback
 python -m tests.role.test_kappa           # U 노드 κ (세 네트워크 공통 정의, 한 대 재결정)
 python -m tests.role.test_belief_rescue   # 결정의 구조 상태 = belief (모르는 그룹은 후보 유지 · 센서 / 연결로 알면 "4")
+python -m tests.role.test_memory_cap      # U 노드 13 / 11 차원 (memory on / off) · 메모리 노드 상한 max_nodes
 python -m tests.role.gui_bundle_check     # GUI CBBA 번들 경로 (헤드리스, results/gui_check/cbba_bundle.png)
 python -m tests.role.test_fast_paths      # 결정 시간 최적화가 값을 안 바꾸는지 (BFS 장 캐시 · 무효화, GNN 추론 경로 = 원래 계산)
 python -m tests.role.test_stage_timer     # 결정 시간 단계 (배타 구간 · 단계 합 = 창 시간) · 모델 없는 조합은 관측 없이 같은 할당 입력
 ```
-(그 밖의 점검: `tests/role/test_*.py`, `tests/eval/test_parallel_equiv.py`, `tests/eval/test_mc_memory.py` (main_mc memory · T_age 해석),
+(그 밖의 점검: `tests/role/test_*.py`, `tests/eval/test_parallel_equiv.py`, `tests/eval/test_mc_memory.py` (main_mc memory · T_age · max_nodes 해석),
 `tests/eval/test_mc_comparisons.py` (비교 구성 · 학습 seed 통계 · replot 거부), GUI 헤드리스 `smoke_role_gui*.py` · `gui_check.py`.)
 
 결정 시간 단계 측정은 `python main_mc.py --timing` (위 Monte Carlo 절). 추론 (no_grad) 은 같은 값을 더 적은 계산으로 낸다 — GNN 패딩 자르기 · 마지막 층의 안 쓰는 출력 생략 · 합친 투영
@@ -273,9 +275,12 @@ python -m tests.role.test_stage_timer     # 결정 시간 단계 (배타 구간 
 - 그룹 context c_i = [ρ, η, ν, t/T_max]: η = 1 − (그룹 지식이 관측한 free + 장애물 셀) / (맵 전체 셀 N_r · N_c) — 실제 free 셀 수를
   쓰지 않는다.
 - 메모리 노드 (학습: env.yaml `memory.enabled`, 실행: 모델 메타데이터): 끄면 그래프 U 노드 = 현재 그룹 멤버만, 메모리 기록 갱신 없음,
-  보상의 할당 충돌 판정도 현재 그룹 멤버만 본다 (켜면 그룹 밖 UAV 의 마지막 기록도). GUI 는 Model 창 맨 위 Memory [on][off] 가 기준
+  보상의 할당 충돌 판정도 현재 그룹 멤버만 본다 (켜면 그룹 밖 UAV 의 마지막 기록도). 켜면 그래프 메모리 노드는 그룹 밖 기록 중
+  t_last 최근 순 (동률 UAV 번호 순) 상위 `memory.max_nodes` (기본 3) 개만 (관측 mem_* 의 나머지는 mem_valid 0) — 할당 충돌 판정 ·
+  기록 공유는 상한 없이 기록 전체. U 노드 입력 = 13 차원 (memory on) / 11 차원 (memory off — 상수인 linked · age 를 뺌, 모델 옵션
+  `custom_model_config.memory` = env memory.enabled). linked · age 를 빼기 전의 `_nomem` 모델 (U 13 차원) 은 로드되지 않는다 (재학습). GUI 는 Model 창 맨 위 Memory [on][off] 가 기준
   (모델 목록 = 꼬리 없는 폴더 / `_nomem` 폴더, 모델 없는 실행의 env 값), 모델을 고르면 그 모델의 메타데이터 값으로 바뀐다.
-- U 노드 κ (13 번째 특징, 세 네트워크 공통): 1 = 이번 이벤트에서 재결정하지 않음 또는 앞 차례에 결정을 끝냄 (rescue learn 은 역할 +
+- U 노드 κ (마지막 특징, 세 네트워크 공통): 1 = 이번 이벤트에서 재결정하지 않음 또는 앞 차례에 결정을 끝냄 (rescue learn 은 역할 +
   생존자 / 덩어리까지), 자신 · 메모리 노드 0.
 - CBBA 경로 점수 Σ λ^(τ_ij − t) (마감을 넘기는 삽입 불가), 번들 길이 ≤ 남은 용량, 그룹 안 동기 합의 (동률 = 번호 작은 UAV),
   재결정 UAV 는 번들 전부 재입찰 · 재결정하지 않는 RESCUE UAV 는 실행 중인 첫 항목만 유지, 통신 그룹이 합쳐지면 다시 합의.

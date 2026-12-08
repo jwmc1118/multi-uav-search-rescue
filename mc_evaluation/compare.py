@@ -7,9 +7,9 @@
                                = 모델 메타데이터 memory.enabled 하나로 정한다 — 메타데이터에 없음 · 학습 seed 모델끼리 다름 · name 의
                                _nomem 꼬리와 다름은 ValueError. 모델 폴더에서 판별한 구성요소가 name 과 다르면 ValueError, 없거나
                                로드할 수 없는 경로는 경고하고 건너뜀 (남은 모델이 없으면 그 방법을 건너뜀)
-    check_t_age(policies, env) 메모리를 쓰는 모델의 학습 T_age 가 평가 env memory.T_age 와 다르면 ValueError
+    check_memory_cfg(policies, env) 메모리를 쓰는 모델의 학습 memory.T_age · memory.max_nodes 가 평가 env 값과 다르면 ValueError
     run_env_config(policies)   실행 env_config (평가 yaml + 모델이 고정하는 관측 shape 키, FREE_KEYS 는 yaml 값) + 고정된 키 목록.
-                               평가 env 의 max_targets 가 num_targets 상한보다 작으면 ValueError, check_t_age
+                               평가 env 의 max_targets 가 num_targets 상한보다 작으면 ValueError, check_memory_cfg
     run_parallel(policies, seeds, workers, mode)   (정책 × seed) 작업을 한 워커 풀에서 병렬 실행 (eval_common/parallel.py,
                                경량 정책) -> per 행 (policy = label, 정책 · seed 순), step 별 시계열 행, 실제 env_config, 강제된 키.
                                같은 seed 의 초기 상태 지문 (맵 / depot / 조난자 / 골든타임) 이 정책마다 다르면 AssertionError
@@ -59,10 +59,11 @@ def eval_env_config(files=MC_FILES):
 def resolve_methods(items):
     """mc.yaml methods [{name, label, models}] -> (methods [{name, label, no_model, memory, modes, describe, models,
     n_models}], policies [{label, method, model_index (방법 안 모델 번호), train_seed (모델 메타데이터 학습 seed, 없으면 None),
-    seed_label, path, memory, combo, describe, model, iteration, t_age}], warnings). 한 방법의 models 에 train_seed 가 같은 모델이 둘
+    seed_label, path, memory, combo, describe, model, iteration, t_age, max_nodes}], warnings). 한 방법의 models 에 train_seed 가 같은 모델이 둘
     이상이면 경고 (seed 미기록끼리는 제외).
     memory = 모델 메타데이터 memory.enabled 하나로 정한다 — 메타데이터에 없거나, 학습 seed 모델끼리 다르거나, name 의 _nomem 꼬리와
-    다르면 ValueError. 메모리를 쓰는 모델의 t_age = 학습 때 memory.T_age (params.json env_config, run_env_config 가 평가 값과 비교).
+    다르면 ValueError. 메모리를 쓰는 모델의 t_age · max_nodes = 학습 때 memory.T_age · memory.max_nodes (params.json env_config,
+    run_env_config 가 평가 값과 비교 — 없으면 None).
     모델 없는 조합 (needs_model False): models 키가 있으면 ValueError, 정책 하나 {label "<name>#0", path None, rule True,
     memory None} — memory 는 실행 env 값 (행동과 무관), 방법의 memory 도 None."""
     from eval_common.model_loader import (combo_name, combo_of_name, describe_components, load_model, memory_of_name,
@@ -87,7 +88,7 @@ def resolve_methods(items):
             policies.append({"label": f"{name}#0", "method": name, "model_index": 0, "train_seed": None,
                              "seed_label": "no model", "path": None, "rule": True,
                              "memory": None, "combo": name, "describe": describe + " (no model)", "model": "(no model)",
-                             "iteration": None, "t_age": None})
+                             "iteration": None, "t_age": None, "max_nodes": None})
             methods.append({"name": name, "label": str(m.get("label") or name), "no_model": True,
                             "memory": None, "modes": modes, "describe": describe, "models": ["(no model)"],
                             "train_seeds": ["no model"], "n_models": 1})
@@ -112,7 +113,8 @@ def resolve_methods(items):
             pols.append({"label": f"{name}#{k}", "method": name, "model_index": k, "train_seed": spec.train_seed,
                          "seed_recorded": spec.seed_recorded, "seed_label": spec.seed_label, "path": p,
                          "memory": spec.memory_enabled, "combo": spec.combo, "describe": spec.describe(), "model": rel(p),
-                         "iteration": spec.iteration, "t_age": mem_cfg.get("T_age") if spec.memory_enabled else None})
+                         "iteration": spec.iteration, "t_age": mem_cfg.get("T_age") if spec.memory_enabled else None,
+                         "max_nodes": mem_cfg.get("max_nodes") if spec.memory_enabled else None})
         if not pols:
             warnings.append(f"{name}: 쓸 수 있는 모델이 없어 이 방법을 건너뜀")
             continue
@@ -174,18 +176,28 @@ def resolve_comparisons(items, declared, methods):
     return out, warnings
 
 
-def check_t_age(policies, env, t_age_rule=None):
-    """메모리를 쓰는 정책의 학습 T_age (모델 params.json env_config.memory.T_age) 가 평가 env 의 memory.T_age 와 다르면 ValueError
-    (메모리 노드 age 특징의 정규화가 학습 때와 달라짐). memory false 정책은 T_age 를 쓰지 않으므로 비교하지 않는다.
-    t_age_rule (scale) = 학습 T_age -> 기대값 (기준값 x 규칙) — 그 값과 비교한다 (일반 평가는 None = 학습 값 그대로)."""
+def check_memory_cfg(policies, env, t_age_rule=None):
+    """메모리를 쓰는 정책의 학습 메모리 설정 (모델 params.json env_config.memory) 이 평가 env 와 다르거나 없으면 ValueError.
+    memory false 정책은 메모리 노드가 없으므로 비교하지 않는다.
+        T_age      메모리 노드 age 특징의 정규화. t_age_rule (scale) = 학습 T_age -> 기대값 (기준값 x 규칙) — 그 값과 비교
+                   (일반 평가는 None = 학습 값 그대로)
+        max_nodes  그래프 메모리 노드 상한 (학습 때 본 메모리 노드 수와 같아야 함 — 상한 도입 전 모델은 값이 없어 에러)."""
     from env.role.simulation import MEMORY_DEFAULTS
-    t_eval = (env.get("memory") or {}).get("T_age", MEMORY_DEFAULTS["T_age"])
+    mem = env.get("memory") or {}
+    t_eval = mem.get("T_age", MEMORY_DEFAULTS["T_age"])
+    n_eval = mem.get("max_nodes", MEMORY_DEFAULTS["max_nodes"])
     rule = t_age_rule or (lambda t: t)
-    bad = [f"{p['label']} ({p['model']}) T_age {p['t_age']}" for p in policies
-           if p.get("memory") and (p.get("t_age") is None or float(rule(p["t_age"])) != float(t_eval))]
+    used = [p for p in policies if p.get("memory")]
+    bad = [f"{p['label']} ({p['model']}) T_age {p['t_age']}" for p in used
+           if p.get("t_age") is None or float(rule(p["t_age"])) != float(t_eval)]
     if bad:
         raise ValueError(f"학습 T_age{' (x scale 규칙)' if t_age_rule else ''} 가 평가 env memory.T_age {t_eval} 와 다르거나 없음: "
                          f"{'; '.join(bad)}")
+    bad = [f"{p['label']} ({p['model']}) max_nodes {p.get('max_nodes')}" for p in used
+           if p.get("max_nodes") is None or int(p["max_nodes"]) != int(n_eval)]
+    if bad:
+        raise ValueError(f"학습 memory.max_nodes 가 평가 env memory.max_nodes {n_eval} 와 다르거나 없음 (상한 도입 전 모델은 "
+                         f"새로 학습): {'; '.join(bad)}")
 
 
 def run_env_config(policies, env_config=None, t_age_rule=None):
@@ -202,7 +214,7 @@ def run_env_config(policies, env_config=None, t_age_rule=None):
         raise ValueError(f"max_targets {env['max_targets']} < num_targets 상한 {nt_max} (num_targets {nt}) — 조난자 슬롯이 "
                          f"잘리지 않게 평가 env yaml 의 max_targets 를 {nt_max} 이상으로")
     from eval_common.parallel import strip_policy_keys
-    check_t_age(policies, env, t_age_rule)
+    check_memory_cfg(policies, env, t_age_rule)
     run_env, warnings = None, []
     for p in policies:
         if p["path"] is None:                                  # 모델 없는 조합: 고정할 관측 shape 키 없음
@@ -219,7 +231,7 @@ def run_env_config(policies, env_config=None, t_age_rule=None):
 def run_parallel(policies, seeds, workers, mode="greedy", env_config=None, label="mc", events=False, t_age_rule=None):
     """(정책 × seed) 를 한 풀에서 실행 (env = run_env_config). 반환 (per_episode [policy, seed, 지표...], 시계열 [policy, seed,
     step, 누적 발견 · 구조율, 역할 비율], 실제 env_config, 강제된 키 목록, 이벤트 행 (events = True 면 재결정 이벤트마다 단계별
-    결정 시간 — eval_common/episode.py event_log, 아니면 [])). t_age_rule = check_t_age (scale).
+    결정 시간 — eval_common/episode.py event_log, 아니면 [])). t_age_rule = check_memory_cfg (scale).
     결과는 정책 (목록 순) · seed 순 (workers 수와 무관)."""
     from eval_common.checkpoint_policy import FREE_KEYS
     from eval_common.parallel import Task, run_tasks

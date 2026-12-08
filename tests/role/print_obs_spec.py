@@ -13,7 +13,7 @@ import numpy as np
 import torch
 from ray.rllib.models import ModelCatalog
 
-from env.role.graph_obs import CONTEXT_FEATURES, EDGE_FEATURES, F_FEATURES, S_FEATURES, U_FEATURES
+from env.role.graph_obs import CONTEXT_FEATURES, EDGE_FEATURES, F_FEATURES, S_FEATURES, u_features
 from env.role.gym_env import RoleEnv
 from env.role.simulation import ROLE_GROUP_FEATURES, ROLE_SELF_FEATURES
 from models.role.rllib_model import RoleModel
@@ -88,7 +88,7 @@ def main(seed=0, steps=120):
     print("== action ==")
     for k, sp in env.action_space.spaces.items():
         print(f"  {k:<12} N x Discrete({sp.spaces[0].n})")
-    names = {"U": U_FEATURES, "S": S_FEATURES, "F": F_FEATURES}
+    names = {"U": u_features(model.net.memory), "S": S_FEATURES, "F": F_FEATURES}   # U = memory on 13 / off 11
     for st, title in (("role", "역할 선택 (U · S · F)"), ("rescue", "rescue 네트워크 (U · S · F)"),
                       ("s1", "explore 네트워크 — 1 단계 (U · S · F)")):
         print(f"\n######## {title} ########")

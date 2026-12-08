@@ -64,6 +64,10 @@ def load_config(paths=None):
     s_max = (((cfg.get("model") or {}).get("custom_model_config") or {}).get("gnn") or {}).get("s_max")
     if s_max is not None and isinstance(cfg.get("env_config"), dict):
         cfg["env_config"]["s_max"] = int(s_max)
+    if isinstance(cfg.get("env_config"), dict):                 # 모델 U 노드 차원 (linked · age) = env memory.enabled
+        from env.role.simulation import MEMORY_DEFAULTS
+        mem = (cfg["env_config"].get("memory") or {}).get("enabled", MEMORY_DEFAULTS["enabled"])
+        cfg.setdefault("model", {}).setdefault("custom_model_config", {})["memory"] = bool(mem)
     if cfg.get("role_gamma") is not None:
         cfg.setdefault("model", {}).setdefault("custom_model_config", {})["role_gamma"] = float(cfg["role_gamma"])
     check_task_rewards(cfg)

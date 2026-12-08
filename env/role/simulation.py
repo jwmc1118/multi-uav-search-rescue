@@ -99,7 +99,8 @@ Explore goal latch: 목표 셀은 관측되어 frontier 가 아니게 됨 / 도�
 메모리  memory.enabled: UAV 마다 다른 모든 UAV 의 마지막 기록 (위치, 용량, 역할, 목표 생존자 / 목표 지점, depot BFS, ω^g, t_last).
         reset 때 서로의 초기 상태, 매 step (그룹 갱신 뒤) 현재 그룹 멤버는 지금 상태로, 그룹 밖 UAV 는 멤버들의 기록 중 t_last 가
         가장 최근인 것을 그룹 전원이 공유 (중계). 관측의 메모리 노드 (mem_*, us_d / us_sigma / uk_d 의 그 행) 로만 쓰고 — GNN 입력
-        전용 — 마스크 · 결정 순서 · ω^g · 이벤트에는 쓰지 않는다 (보상은 task 할당 충돌 판정에만). 위치 추정 없음 (마지막 위치 그대로).
+        전용, t_last 최근 순 상위 memory.max_nodes 개 (memory_nodes) — 마스크 · 결정 순서 · ω^g · 이벤트에는 쓰지 않는다 (보상은
+        task 할당 충돌 판정에만, 상한 없이 기록 전체 — memory_others). 위치 추정 없음 (마지막 위치 그대로).
 로깅    이벤트 (step, 종류, 트리거 UAV, 재결정 대상), UAV 별 역할 전환 · 목표 변경, 에피소드 통계 (종류별 횟수, 역할 전환,
         목표 변경, 부분 귀환, 귀환 시작 용량, RESCUE 재결정 원인) -> info["event_stats"]
         (끝 step), events.log_dir 가 있으면 에피소드 로그 JSON.
@@ -171,6 +172,7 @@ CBBA_DEFAULTS = {            # env_config.cbba (policies/cbba.py, rescue cbba �
 MEMORY_DEFAULTS = {
     "enabled": True,           # 그룹 밖 UAV 의 마지막 기록을 메모리 노드로 (false = 현재 그룹만)
     "T_age": 400,              # 메모리 노드 age = min(1, (t - t_last) / T_age)
+    "max_nodes": 3,            # 그래프 메모리 노드 상한 (t_last 최근 순, 동률이면 UAV 번호 순) — GNN 입력에만 (기록 · 충돌 판정은 전체)
 }
 CLUSTER_DEFAULTS = {
     "eps": 1.5,                # DBSCAN 이웃 반경 (1.5 = 8-연결)
@@ -240,6 +242,9 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         self.set_components(options.get("components") or COMPONENTS_DEFAULT)
         options["components"] = self.components
         self.memory_cfg = _merge(MEMORY_DEFAULTS, options.get("memory"))
+        if not isinstance(self.memory_cfg["max_nodes"], int) or isinstance(self.memory_cfg["max_nodes"], bool) \
+                or self.memory_cfg["max_nodes"] < 0:
+            raise ValueError(f"memory.max_nodes = {self.memory_cfg['max_nodes']!r} — 0 이상 정수")
         self._ruled = {h: set() for h in HEADS + ("explore_sub",)}
         self._replaced = {h: set() for h in HEADS + ("explore_sub",)}
         self.episode_tag = None                # 로그 파일 이름 꼬리 (호출자가 seed 등으로 지정)
@@ -1622,7 +1627,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
 
     def _check_dup(self, i):
         """할당 충돌: UAV i 가 고른 생존자를 더 가까운 UAV 가 이미 쫓고 있으면 -w_dup (결정당 1 회, _dup_pending).
-        판정 범위 = i 의 그룹 (지금 목표 · 위치) + 메모리 노드 (그룹 밖 UAV 의 마지막 기록: RESCUE 목표 · 위치, 거리는 그룹 지도
+        판정 범위 = i 의 그룹 (지금 목표 · 위치) + 그룹 밖 UAV 기록 전체 (memory_others — 그래프 상한 max_nodes 없음, 마지막 기록: RESCUE 목표 · 위치, 거리는 그룹 지도
         BFS) — 그룹 밖 실제 정보는 쓰지 않는다."""
         a = self.agents[i]
         if a.mode is not Mode.RESCUE or a.assigned_target is None:
@@ -1637,7 +1642,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                 self._dup_pending[i] = 1.0
                 self.rw_stats["dup_in"] += 1
                 return
-        for k in self.memory_nodes(i):
+        for k in self.memory_others(i):
             rec = self.memory[i][k]
             if rec["role"] == Mode.RESCUE.value and rec["target"] == ti:
                 d = int(self._memory_field(g, rec["pos"])[pos])
@@ -1836,7 +1841,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                     self.memory[m][k] = best
 
     def _memory_stats(self, deciders):
-        """결정 UAV 들의 그래프 메모리 노드 수 평균, 메모리 노드 평균 age (결정자 없으면 nan, 메모리 노드 없으면 age nan)."""
+        """결정 UAV 들의 그래프 메모리 노드 (상한 max_nodes 적용 후, memory_nodes) 수 평균, 메모리 노드 평균 age (결정자 없으면 nan, 메모리 노드 없으면 age nan)."""
         if not deciders:
             return float("nan"), float("nan")
         T_age = float(self.memory_cfg["T_age"])
@@ -1847,13 +1852,20 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
             ages += [min(1.0, (self.time - self.memory[i][k]["t"]) / T_age) for k in mem]
         return float(np.mean(cnt)), float(np.mean(ages)) if ages else float("nan")
 
-    def memory_nodes(self, i):
-        """UAV i 그래프의 메모리 노드 = 기록이 있는 그룹 밖 UAV (memory.enabled false 면 없음). GNN 입력 전용 —
-        마스크 · 결정 순서 · ω^g · 이벤트에는 쓰지 않는다 (보상은 task 할당 충돌 판정 _check_dup 에만)."""
+    def memory_others(self, i):
+        """UAV i 가 기록을 가진 그룹 밖 UAV 전부 (memory.enabled false 면 없음) — 할당 충돌 판정 (_check_dup) 은 이 전체를 본다."""
         if not self.memory_cfg["enabled"] or getattr(self, "memory", None) is None:
             return []
         g = set(self.groups[self.comp[i]])
         return [k for k in range(self.n_agents) if k not in g]
+
+    def memory_nodes(self, i):
+        """UAV i 그래프의 메모리 노드 = memory_others 중 상위 memory.max_nodes 개 (t_last 가 최근인 순 = age 작은 순, 동률이면
+        UAV 번호 작은 순, 결과는 번호 순). GNN 입력 전용 (관측 mem_* — 나머지는 mem_valid 0) — 마스크 · 결정 순서 · ω^g · 이벤트 ·
+        할당 충돌 판정에는 쓰지 않는다."""
+        rec = self.memory[i] if self.memory is not None else None
+        top = sorted(self.memory_others(i), key=lambda k: (-rec[k]["t"], k))[:int(self.memory_cfg["max_nodes"])]
+        return sorted(top)
 
     # ================================================================ 관측
 

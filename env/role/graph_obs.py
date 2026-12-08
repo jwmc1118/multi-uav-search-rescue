@@ -9,13 +9,14 @@ depot 은 노드가 아니다 (U 노드의 depot BFS 특징 · σ 의 depot 경�
 
 노드 (종류별 특징)
     U (UAV)   x, y, c / c_max, 역할 one-hot (3), 목표 위치 (x_g, y_g) (goal_point, 없으면 현재 위치), depot 까지 BFS,
-              그룹 연결도 ω^g = (|U_l| - 1) / (|U| - 1), linked ℓ (1 = 현재 그룹 / 0 = 메모리 노드),
-              age a = min(1, (t - t_last) / T_age) (연결 노드 0),
+              그룹 연결도 ω^g = (|U_l| - 1) / (|U| - 1),
+              [memory.enabled 일 때만] linked ℓ (1 = 현재 그룹 / 0 = 메모리 노드), age a = min(1, (t - t_last) / T_age) (연결 노드 0),
               확정 κ (UAV i 가 결정하는 그래프에서, role · rescue · explore 그래프 공통 — 그룹 안 번호 순):
                 1 = 이번 이벤트에서 재결정하지 않음 (env 관측 team_kappa) 또는 i 보다 먼저 결정을 끝냄 (rescue learn 은 역할 + 생존자 /
                 1 단계 덩어리까지, rescue llf / cbba 는 역할만 — RESCUE 는 목표 없음)
-                i 자신 · 메모리 노드는 0                                                                                 = 13
-              U 노드 = 현재 그룹 (linked 1) + 기록이 있는 그룹 밖 UAV (linked 0, 메모리 노드), 상한 = 전체 UAV 수
+                i 자신 · 메모리 노드는 0                              = 13 (memory on) / 11 (memory off — linked · age 없음)
+              U 노드 = 현재 그룹 (linked 1) + 그룹 밖 UAV 기록 중 t_last 최근 순 상위 memory.max_nodes 개 (linked 0, 메모리 노드 —
+              동률이면 UAV 번호 순, env/role/simulation.py memory_nodes)
     S (생존자, s_max)  x, y, 골든타임 경과 비율 min(t / τ, 1)                                                      = 3
     F (frontier 덩어리, k_max)  p^f_m = c* 의 x, y, size_feat(셀 수)                                                = 3
               c* = argmin_{c ∈ 덩어리 m 의 도달 가능 셀} BFS(i → c) — i = 이 그래프를 만드는 결정 UAV, BFS · 셀은 U–F 거리와
@@ -51,7 +52,7 @@ S 노드 순서 (UAV 마다): i 의 할당 가능 후보 (아직 아무도 맡�
 """
 import math
 
-FU, FS, FF, FC = 13, 3, 3, 4
+FS, FF, FC = 3, 3, 4
 EUU, EUS, EUF, ESS, EFF, ESF = 4, 3, 2, 3, 3, 3
 DIST_CLIP = 4.0                  # U–U 거리 / R_c 상한
 SIZE_REF = 100                   # 크기 특징 기준 셀 수 기본값 (explore.size_ref)
@@ -64,8 +65,20 @@ def size_feat(n, c_ref=SIZE_REF):
 
 
 # 특징 이름 (tests/role/print_obs_spec.py 와 모델 build 순서가 같다)
-U_FEATURES = ("x", "y", "cap", "role_explore", "role_rescue", "role_return", "goal_x", "goal_y", "depot_bfs",
-              "omega_group", "linked", "age", "kappa")
+U_BASE = ("x", "y", "cap", "role_explore", "role_rescue", "role_return", "goal_x", "goal_y", "depot_bfs", "omega_group")
+U_MEMORY = ("linked", "age")                 # memory.enabled 일 때만 (끄면 linked 1 · age 0 상수라 뺀다)
+
+
+def u_features(memory):
+    """U 노드 특징 이름 (memory = env_config.memory.enabled = 모델 옵션 memory)."""
+    return U_BASE + (U_MEMORY if memory else ()) + ("kappa",)
+
+
+def fu(memory):
+    """U 노드 입력 차원: memory on 13 / off 11."""
+    return len(u_features(memory))
+
+
 S_FEATURES = ("x", "y", "elapsed")
 F_FEATURES = ("x", "y", "size")
 CONTEXT_FEATURES = ("rho_undiscovered", "eta_unobserved", "nu_found_unrescued", "time_elapsed")
@@ -73,5 +86,5 @@ EDGE_FEATURES = {"UU": ("dx", "dy", "dist_rc", "goal_overlap"), "US": ("bfs", "s
                  "UF": ("bfs", "assigned"), "SS": ("dx", "dy", "bfs"), "FF": ("dx", "dy", "bfs"),
                  "SF": ("dx", "dy", "bfs")}
 EDGE_DIMS = {k: len(v) for k, v in EDGE_FEATURES.items()}
-assert (len(U_FEATURES), len(S_FEATURES), len(F_FEATURES), len(CONTEXT_FEATURES)) == (FU, FS, FF, FC)
+assert (fu(True), fu(False), len(S_FEATURES), len(F_FEATURES), len(CONTEXT_FEATURES)) == (13, 11, FS, FF, FC)
 assert tuple(EDGE_DIMS[k] for k in ("UU", "US", "UF", "SS", "FF", "SF")) == (EUU, EUS, EUF, ESS, EFF, ESF)

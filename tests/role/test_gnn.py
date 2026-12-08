@@ -24,13 +24,15 @@ from ray.rllib.models import ModelCatalog
 
 from env.core.modes import Mode
 from env.core.targets import deadline
-from env.role.graph_obs import EFF, ESF, ESS, EUF, EUS, EUU, FF, FS, FU
+from env.role.graph_obs import EFF, ESF, ESS, EUF, EUS, EUU, FF, FS, fu
 from env.role.gym_env import RoleEnv
 from models.role.gnn import HeteroGNN
 from models.role.net import BASE
 from models.role.rllib_model import RoleModel
 from training.catalog import register_all
 from training.config_loader import load_config
+
+FU = fu(True)                    # 기본 config (memory on) 의 U 차원
 
 U_CAP, U_ROLE, U_GOAL, U_DEPOT, U_OMEGA, U_LINK, U_AGE = 2, slice(3, 6), slice(6, 8), 8, 9, 10, 11
 REL_US = (("S2U", "S", "U", "US"), ("U2S", "U", "S", "US"), ("U2U", "U", "U", "UU"), ("S2S", "S", "S", "SS"))   # GNN 단위 점검용

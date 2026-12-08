@@ -122,17 +122,17 @@ def check_invalidation():
 
 
 def _gnn():
-    from models.role.net import BASE, EDGE_DIMS, EDGE_UPDATE, NODE_DIMS, RELATIONS
+    from models.role.net import BASE, EDGE_DIMS, EDGE_UPDATE, RELATIONS, node_dims
     from models.role.gnn import HeteroGNN
     torch.manual_seed(0)
-    return HeteroGNN(NODE_DIMS, EDGE_DIMS, BASE, RELATIONS, 128, 2, 4, edge_update=EDGE_UPDATE)
+    return HeteroGNN(node_dims(True), EDGE_DIMS, BASE, RELATIONS, 128, 2, 4, edge_update=EDGE_UPDATE)
 
 
 def _graph(G, nU, nS, nF, vS, vF, rng):
     """노드 수 nU / nS / nF (패딩 포함), 그래프별 유효 S / F 수 vS / vF (앞쪽), 무작위 특징 (패딩에도 값)."""
-    from models.role.net import BASE, EDGE_DIMS, NODE_DIMS
+    from models.role.net import BASE, EDGE_DIMS, node_dims
     n = {"U": nU, "S": nS, "F": nF}
-    x = {t: torch.as_tensor(rng.rand(G, n[t], f).astype(np.float32) * 3) for t, f in NODE_DIMS.items()}
+    x = {t: torch.as_tensor(rng.rand(G, n[t], f).astype(np.float32) * 3) for t, f in node_dims(True).items()}
     mask = {"U": torch.as_tensor(rng.rand(G, nU) < 0.9), "S": torch.zeros(G, nS, dtype=torch.bool),
             "F": torch.zeros(G, nF, dtype=torch.bool)}
     for g in range(G):

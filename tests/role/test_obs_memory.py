@@ -3,7 +3,8 @@
     python -m tests.role.test_obs_memory
 
 [1] η = 1 - (그룹 지식이 관측한 free + 장애물 셀) / (N_r · N_c): 아무것도 관측하지 않으면 1, 일부 관측이면 정의대로, 전부 관측하면 0
-[2] memory off: 메모리 기록 없음 (갱신 생략), 관측 mem_valid 0, 모델 그래프의 U 노드 = 현재 그룹 멤버만 (그룹 밖 UAV 없음) —
+[2] memory off: 메모리 기록 없음 (갱신 생략), 관측 mem_valid 0, 모델 그래프의 U 노드 = 현재 그룹 멤버만 (그룹 밖 UAV 없음),
+    U 입력 11 차원 (linked · age 없음, κ 마지막) —
     memory on 이면 그룹 밖 UAV 가 메모리 노드 (ℓ 0) 로 들어감
 [3] 할당 충돌 판정 (_check_dup): memory on 이면 그룹 밖 UAV 의 메모리 기록 (같은 생존자를 더 가까이에서 쫓음) 도 충돌, off 면 현재 그룹
     멤버만 보므로 충돌 아님
@@ -70,12 +71,13 @@ def check_graph():
     ob, mask, x = u_mask(sim)
     assert all(a["mem_valid"].sum() == 0 for a in ob["agents"]), "memory off 인데 mem_valid"
     assert mask.tolist() == [True, True, True, True, False], mask       # 그룹 밖 UAV 4 없음
-    assert (x[:4, 10] == 1).all() and (x[:4, 11] == 0).all()           # ℓ = 1, age = 0 (그룹 멤버)
+    assert x.shape[-1] == 11 and set(x[:4, 10].tolist()) <= {0.0, 1.0}  # linked · age 없음 — 열 10 = κ (마지막)
     sim = scene(True)
     _, mask_on, x_on = u_mask(sim)
-    assert mask_on.tolist() == [True] * 5 and x_on[4, 10] == 0          # memory on: UAV 4 = 메모리 노드 (ℓ 0)
-    print(f"[2] memory off: no memory records, mem_valid 0, U nodes = group members {mask.astype(int).tolist()} (ℓ 1, age 0); "
-          f"memory on: out-of-group UAV 4 is a memory node {mask_on.astype(int).tolist()}")
+    assert mask_on.tolist() == [True] * 5 and x_on.shape[-1] == 13 and x_on[4, 10] == 0   # memory on: UAV 4 = 메모리 노드 (ℓ 0)
+    assert (x_on[:4, 10] == 1).all() and (x_on[:4, 11] == 0).all()     # ℓ = 1, age = 0 (그룹 멤버)
+    print(f"[2] memory off: no memory records, mem_valid 0, U nodes = group members {mask.astype(int).tolist()} (U input 11, no ℓ / age); "
+          f"memory on: out-of-group UAV 4 is a memory node {mask_on.astype(int).tolist()} (U input 13, members ℓ 1 / age 0)")
 
 
 def dup_scene(memory):

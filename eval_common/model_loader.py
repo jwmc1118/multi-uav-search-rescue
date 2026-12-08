@@ -47,8 +47,8 @@ _<YYYYMMDD_HHMMSS>[_smoke]). _nomem = 메모리 노드 없이 학습 (env_config
 env 의 memory.enabled 는 이 값 하나로 정한다 (env_with_components — 평가 · GUI yaml 에는 memory.enabled 가 없다). 메타데이터에 memory 가
 없는 모델은 실행할 수 없다 (MissingMemory, spec.combo = None).
 로드 불가 (IncompatibleModel, GUI 목록에서는 "(cannot load)"): 모드 · 조합이 지금 규칙이 아님 (COMPONENT_MODES 밖의 예전 모드 이름,
-COMBOS 밖의 조합), learn 구성요소의 U 노드 입력 차원이 지금 그래프
-(env/role/graph_obs.py FU) 와 다름 (κ 추가 전 12 차원 모델) — 새로 학습해야 한다.
+COMBOS 밖의 조합), learn 구성요소의 U 노드 입력 차원이 메타데이터 memory.enabled 의 지금 그래프 (env/role/graph_obs.py fu —
+memory on 13 / off 11) 와 다름 (κ 추가 전 12 차원 모델, linked · age 를 빼기 전 13 차원 _nomem 모델) — 새로 학습해야 한다.
 rescue / explore 를 하나로 쓰던 예전 통합 task 네트워크 (net.task_net.*) 로 학습된 모델도 로드 불가 (UnifiedTaskModel).
 """
 import json
@@ -314,12 +314,16 @@ def inspect_model(path, with_weights=False, use=COMPONENT_KEYS):
         if task_net and any(k.startswith(UNIFIED_TASK) for k in weights):
             raise UnifiedTaskModel(f"structure mismatch: {rel(path)} 의 가중치가 예전 통합 task 네트워크 ({UNIFIED_TASK}*) — "
                                    f"rescue / explore 분리 구조로는 로드할 수 없습니다 (새로 학습하세요)")
-        from env.role.graph_obs import FU
+        from env.role.graph_obs import fu
+        mem = memory_of_meta(meta)
+        want = None if mem is None else fu(mem)                  # memory 메타데이터가 없으면 require_memory 가 MissingMemory
         for k in use:
             w = weights.get(f"{ACTOR[k]}gnn.enc.U.0.weight") if comp[k]["mode"] == "learn" else None
-            if w is not None and tuple(w.shape)[-1] != FU:
-                raise IncompatibleModel(f"cannot load: {rel(path)} — {k} 네트워크의 U 노드 입력이 {tuple(w.shape)[-1]} 차원, 지금 그래프는 "
-                                        f"{FU} 차원 (κ 추가 전 모델) — 새로 학습하세요")
+            if w is not None and want is not None and tuple(w.shape)[-1] != want:
+                raise IncompatibleModel(
+                    f"cannot load: {rel(path)} — {k} 네트워크의 U 노드 입력이 {tuple(w.shape)[-1]} 차원, 지금 그래프는 memory "
+                    f"{'on' if mem else 'off'} 에서 {want} 차원 (memory off = linked · age 를 뺀 11 차원, 예전 _nomem 모델은 13 차원 · "
+                    f"κ 추가 전 모델은 12 차원) — 새로 학습하세요")
     return ModelSpec(rel(path), ck, comp, meta, kind, weights, train_cfg)
 
 

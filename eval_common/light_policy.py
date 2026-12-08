@@ -100,6 +100,7 @@ class LightPolicy:
         mc.update(copy.deepcopy(self.train_cfg.get("model") or {}))
         cmc = mc.setdefault("custom_model_config", {})
         cmc["gnn"] = dict(cmc.get("gnn") or {}, s_max=int(env_config.get("s_max") or 16))
+        cmc["memory"] = bool(self.memory_enabled)          # U 노드 차원 = 실행 env memory.enabled (모델 메타데이터 값)
         model = RoleModel(prep.observation_space, env.action_space, 0, mc, "eval_light")
         model.eval()
         model.need_values = False                          # 행동만 쓴다 (critic 생략 — 행동 · logits 는 같음)

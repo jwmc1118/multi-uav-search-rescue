@@ -64,8 +64,8 @@ def check_switch():
 
 
 def check_feature():
-    from env.role.graph_obs import FU, U_FEATURES
-    assert FU == len(U_FEATURES) and "omega_group" in U_FEATURES
+    from env.role.graph_obs import fu, u_features
+    assert all(fu(m) == len(u_features(m)) and "omega_group" in u_features(m) for m in (True, False))
     sim = fresh(3)
     place(sim, [(10, 5), (10, 7), (25, 35)])
     connect(sim, [[0, 1], [2]])

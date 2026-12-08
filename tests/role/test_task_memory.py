@@ -2,14 +2,14 @@
 
     python -m tests.role.test_task_memory
 
-[1] 특징: U 노드 12 차원 (이름 순서), 그룹 context 4 차원, S–F 간선 = 생존자마다 가까운 덩어리 kNN (동률 포함) · 차원 3
+[1] 특징: U 노드 13 차원 (memory on, 이름 순서) / 11 차원 (memory off — linked · age 없음), 그룹 context 4 차원, S–F 간선 = 생존자마다 가까운 덩어리 kNN (동률 포함) · 차원 3
 [2] 메모리 노드: 두 UAV 가 끊기면 서로 linked 0 · age 증가, 제3 UAV 를 통해 더 최근 기록이 중계되면 t_last 갱신,
     마스크 (역할 / 생존자 / 덩어리) · ω^g 는 메모리 노드와 무관 (memory.enabled 를 꺼도 같음)
 [3] rescue / explore 네트워크: RESCUE 차례면 F logit 전부 마스크, EXPLORE 차례면 S 전부 마스크, 출력 확률 합 1
 """
 import torch
 
-from env.role.graph_obs import CONTEXT_FEATURES, EDGE_FEATURES, FC, FU, U_FEATURES
+from env.role.graph_obs import CONTEXT_FEATURES, EDGE_FEATURES, FC, fu, u_features
 from models.role.net import MASK_VALUE
 from tests.role.test_events_targeted import add_victim, fresh
 from tests.role.test_explore import connect, line, place, set_front, tick
@@ -37,8 +37,10 @@ def rollout_traces(steps=40, seed=1):
 
 def check_features(traces):
     from models.role.net import knn_adj
-    assert U_FEATURES == ("x", "y", "cap", "role_explore", "role_rescue", "role_return", "goal_x", "goal_y", "depot_bfs",
-                          "omega_group", "linked", "age", "kappa") and FU == 13
+    base = ("x", "y", "cap", "role_explore", "role_rescue", "role_return", "goal_x", "goal_y", "depot_bfs", "omega_group")
+    assert u_features(True) == base + ("linked", "age", "kappa") and fu(True) == 13
+    assert u_features(False) == base + ("kappa",) and fu(False) == 11
+    FU = fu(True)                                                      # rollout_traces = 기본 config (memory on)
     assert CONTEXT_FEATURES == ("rho_undiscovered", "eta_unobserved", "nu_found_unrescued", "time_elapsed") and FC == 4
     assert EDGE_FEATURES["SF"] == ("dx", "dy", "bfs")
     n_sf = 0
@@ -56,7 +58,7 @@ def check_features(traces):
                     assert int(deg.min()) >= min(k, int(mF.sum()))
                     n_sf += int(want.sum())
     assert n_sf > 0
-    print(f"[1] features: U {FU} ({', '.join(U_FEATURES)}), context {FC} ({', '.join(CONTEXT_FEATURES)}), "
+    print(f"[1] features: U {FU} ({', '.join(u_features(True))}; memory off {fu(False)} without linked / age), context {FC} ({', '.join(CONTEXT_FEATURES)}), "
           f"S–F edges {n_sf} (each survivor -> nearest {traces[0][2]} blobs incl. ties, dim 3)")
 
 

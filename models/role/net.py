@@ -23,6 +23,8 @@ components (custom_model_config, train.py 가 env.yaml components 에서 넣음)
     llf / cbba / minpos / utility : 네트워크를 호출하지 않음 (그 결정은 env 의 할당 / 규칙), 그 네트워크 · critic 파라미터
                            requires_grad False, critic 값 0
     learn                  : 학습 (rollout 은 샘플링). greedy (평가 mode) 면 모든 네트워크 argmax
+memory (custom_model_config = env_config.memory.enabled — training/config_loader.py load_config, 평가 light_policy /
+    checkpoint_policy 가 실행 env 값으로 넣음): U 노드 입력 13 차원 (linked · age 포함) / false 면 11 차원.
 
 순차 디코딩 — env _decide 와 같은 흐름 · 같은 차례 함수 (policies/decision_order.py id_front = 그룹 안 번호 오름차순, 한 대가
 결정할 때마다 다시 계산). 재결정 UAV 한 대씩:
@@ -46,7 +48,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as Fn
 
-from env.role.graph_obs import DIST_CLIP, EFF, ESF, ESS, EUF, EUS, EUU, FC, FF, FS, FU
+from env.role.graph_obs import DIST_CLIP, EFF, ESF, ESS, EUF, EUS, EUU, FC, FF, FS, fu
 from policies.decision_order import id_front
 from models.role.gnn import HeteroGNN, mlp2
 from models.common.critic import RichCentralCritic, CRITIC_TASK_DIM, CRITIC_GLOBAL_DIM
@@ -74,6 +76,7 @@ NET_DEFAULTS = {
 }
 LOSS_DEFAULTS = {"lambda_role": 1.0, "lambda_rescue": 1.0, "lambda_explore": 1.0}   # L = Σ_k λ_k L^k
 DEFAULT_ROLE_MODEL_OPTIONS = {"activation": "relu",
+                              "memory": True,     # = env_config.memory.enabled (U 노드 13 / 11 차원) — config_loader · 평가 정책이 넣음
                               "components": {"role": "learn", "rescue": "learn", "explore": "learn"}}
 
 # 간선 BASE 방향 (a 행, b 열) 과 관계 (이름, src, dst, 간선 키) — 세 네트워크 공통
@@ -81,7 +84,11 @@ BASE = {"UU": ("U", "U"), "US": ("U", "S"), "UF": ("U", "F"), "SS": ("S", "S"), 
 RELATIONS = (("S2U", "S", "U", "US"), ("U2S", "U", "S", "US"), ("F2U", "F", "U", "UF"), ("U2F", "U", "F", "UF"),
              ("U2U", "U", "U", "UU"), ("S2S", "S", "S", "SS"), ("F2F", "F", "F", "FF"),
              ("S2F", "S", "F", "SF"), ("F2S", "F", "S", "SF"))
-NODE_DIMS = {"U": FU, "S": FS, "F": FF}
+
+
+def node_dims(memory):
+    """노드 종류별 입력 차원 — U 는 memory (env_config.memory.enabled) 에 따라 13 / 11 (env/role/graph_obs.py u_features)."""
+    return {"U": fu(memory), "S": FS, "F": FF}
 EDGE_DIMS = {"UU": EUU, "US": EUS, "UF": EUF, "SS": ESS, "FF": EFF, "SF": ESF}
 EDGE_UPDATE = ("US", "UF")
 
@@ -166,9 +173,9 @@ def own(x):
 class GraphNetwork(nn.Module):
     """공통 블록: HeteroGNN (노드 U · S · F, RELATIONS, U–S / U–F 간선 갱신) + 그룹 context encoder ξ_ctx."""
 
-    def __init__(self, D, g):
+    def __init__(self, D, g, memory):
         super().__init__()
-        self.gnn = HeteroGNN(NODE_DIMS, EDGE_DIMS, BASE, RELATIONS, D, g["n_layers"], g["attn_heads"], edge_update=EDGE_UPDATE)
+        self.gnn = HeteroGNN(node_dims(memory), EDGE_DIMS, BASE, RELATIONS, D, g["n_layers"], g["attn_heads"], edge_update=EDGE_UPDATE)
         self.ctx = mlp2(FC, D, D)
 
     need = None                          # 마지막 층에서 쓰는 (노드 종류, 간선 키) — 하위 클래스가 정함 (HeteroGNN need)
@@ -184,8 +191,8 @@ class RoleNetwork(GraphNetwork):
 
     need = (("U",), ())                  # decoder 는 결정 UAV 의 U 임베딩만 쓴다
 
-    def __init__(self, D, g):
-        super().__init__(D, g)
+    def __init__(self, D, g, memory):
+        super().__init__(D, g, memory)
         self.dec = mlp2(2 * D, D, N_ROLES)
 
     def forward(self, gr):
@@ -197,8 +204,8 @@ class PointerNetwork(GraphNetwork):
     """rescue / explore: 후보 노드 종류 하나 (cand = S 또는 F) 의 pointer attention u_ij = C tanh(q_iᵀ k_j / √D),
     q_i = W_Q [h_i ‖ ξ_ctx(c_i)], k_j = W_K [h_j ‖ e_ij] (edge = U–S 또는 U–F 간선). 마스크는 호출부."""
 
-    def __init__(self, D, g, clip, cand, edge):
-        super().__init__(D, g)
+    def __init__(self, D, g, memory, clip, cand, edge):
+        super().__init__(D, g, memory)
         self.D, self.clip, self.cand, self.edge = D, float(clip), cand, edge
         self.need = (("U", cand), (edge,))  # pointer 는 U · 후보 노드 임베딩과 U–후보 간선만 쓴다
         self.w_q = nn.Linear(2 * D, D)
@@ -226,9 +233,10 @@ class RoleNet(nn.Module):
         g = cfg["gnn"]
         D = int(g["embed_dim"])
         self.D, self.knn_k = D, int(g["knn_k"])
-        self.role_net = RoleNetwork(D, g)
-        self.rescue_net = PointerNetwork(D, g, cfg["rescue"]["pointer_clip"], "S", "US")
-        self.explore_net = PointerNetwork(D, g, cfg["explore"]["pointer_clip"], "F", "UF")
+        self.memory = bool(cfg["memory"])     # U 노드 linked · age 특징 (env_config.memory.enabled 와 같은 값 — 호출부가 맞춘다)
+        self.role_net = RoleNetwork(D, g, self.memory)
+        self.rescue_net = PointerNetwork(D, g, self.memory, cfg["rescue"]["pointer_clip"], "S", "US")
+        self.explore_net = PointerNetwork(D, g, self.memory, cfg["explore"]["pointer_clip"], "F", "UF")
         self.modes = dict(cfg["components"])
         self.assign_after = self.modes["rescue"] in ("llf", "cbba")   # 구조 할당이 역할 단계 뒤 (RESCUE 마스크 |A_g| > n^res_<i)
         role_ctx = dims["role_self"] + dims["role_group"]
@@ -343,11 +351,11 @@ class RoleNet(nn.Module):
             f = lambda live, mem: torch.where(link, live, mem)[..., None]
             me = torch.arange(N, device=dev)[None, :] == ii[:, None]          # 결정하는 UAV 자신
             kap = link & fin[bi] & ~me                                        # κ: 메모리 노드 · 자신은 0
+            mem_f = [link.float()[..., None], torch.where(link, torch.zeros_like(A("mem_age")), A("mem_age"))[..., None]] \
+                if self.memory else []                                       # linked · age (memory off 면 없음 — 11 차원)
             xU = torch.cat([p, f(cap[bi], A("mem_cap")), Fn.one_hot(ra, N_ROLES).float(),
                             torch.where(lk, goal[bi], A("mem_goal")), f(ob["team_depot_d"][bi], A("mem_depot_d")),
-                            f(ob["team_omega"][bi], A("mem_omega")), link.float()[..., None],
-                            torch.where(link, torch.zeros_like(A("mem_age")), A("mem_age"))[..., None],
-                            kap.float()[..., None]], -1)
+                            f(ob["team_omega"][bi], A("mem_omega")), *mem_f, kap.float()[..., None]], -1)
             dp = p[:, None, :, :] - p[:, :, None, :]                        # [a, b] = p_b - p_a
             dist = (dp * scale[bi][:, None, None, :]).norm(dim=-1) / rc[bi]
             overlap = ((tg[:, :, None] == tg[:, None, :]) & (tg[:, :, None] >= 0)) | \
