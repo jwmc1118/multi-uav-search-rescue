@@ -799,17 +799,19 @@ class GridMap:
         surf.blit(self.f_head.render(str(self.gt_min), True, UI["text"]), (self._gt_min_val_x, y - 4))
         surf.blit(self.f_sm.render("max", True, UI["subtext"]), (self._gt_max_label_x, y))
         surf.blit(self.f_head.render(str(self.gt_max), True, UI["text"]), (self._gt_max_val_x, y - 4))
+        pol = self.f_sm.render(f"policy: {self.policy_text()}", True, UI["accent"])   # 오른쪽 끝에 맞춤 (길어도 잘리지 않게)
+        pol_x = self.screen_width - pol.get_width() - 12
         cell = self.cell_at(pygame.mouse.get_pos())
         if cell is not None:
-            surf.blit(self.f_sm.render(f"cursor (x, y) = {self.sim.frame.to_xy(cell)}", True, UI["text"]),
-                      (self.screen_width - 420, y))
+            cur = self.f_sm.render(f"cursor (x, y) = {self.sim.frame.to_xy(cell)}", True, UI["text"])
+            surf.blit(cur, (pol_x - cur.get_width() - 24, y))
         onoff = lambda v: "on" if v else "off"
         help_txt = (f"[C] segments {onoff(self.show_clusters)}   [L] links {onoff(self.show_links)}   "
                     f"[V] ranges {onoff(self.show_ranges)}   [P] path {onoff(self.show_path)}   "
                     f"[H] legend {onoff(self.show_legend)}"
                     "   [Tab/1-9/click] select  [Esc] deselect  [M] cycle combinations  [G] plots")
         surf.blit(self.f_xs.render(help_txt, True, UI["subtext"]), (self._gt_max_val_x + 110, y + 3))
-        surf.blit(self.f_sm.render(f"policy: {self.policy_text()}", True, UI["accent"]), (self.screen_width - 260, y))
+        surf.blit(pol, (pol_x, y))
         if self.status_timer > 0:
             surf.blit(self.f_sm.render(self.status, True, UI["text"]), (self._status_x, self.content_h + 16))
             self.status_timer -= 1

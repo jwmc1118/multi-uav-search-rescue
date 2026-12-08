@@ -1,6 +1,6 @@
 """탐색/구조 시뮬레이션 GUI 실행 진입점 (UAV, 고정 고도 2D 격자).
 
-    python main_gui.py                                                            # gui config main: 의 시작 조합 (기본 learn_learn_learn)
+    python main_gui.py                                                            # gui config main: 의 시작 조합 (기본 cbba_utility)
     python main_gui.py --combo learn_cbba_utility                                  # 그 폴더의 최신 모델 (없으면 모델 없이)
     python main_gui.py --source saved --combo learn_cbba_utility --model model_v01  # Saved · best_model/learn_cbba_utility/model_v01
     python main_gui.py --source saved --combo learn_llf_minpos                   # Saved · 그 폴더의 최신 버전
