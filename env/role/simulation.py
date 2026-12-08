@@ -62,10 +62,13 @@ Explore goal latch: 목표 셀은 관측되어 frontier 가 아니게 됨 / 도�
 보상    role_rewards() (env_config.rewards) — step 갱신 (이동 -> 센싱 -> 발견 -> 구조 -> 재보충 -> 만료) 이 끝난 상태로 계산.
         그룹 연결도 ω^g_{i,t} = (|U_{i,t}| - 1) / (|U| - 1), U_{i,t} = belief 를 병합하는 i 의 통신 그룹 (n-hop, comm hysteresis
         포함 = self.groups[self.comp[i]]), |U| = UAV 수 — UAV 노드 특징 omega_group (보상에는 쓰지 않음).
-          role    r_role_{i,t} = (|ΔR_t| - w_x |ΔE_t|) / N_T + (w_d / N_T) Σ_{k ∈ ΔF_t} 1[τ_k - t > T_m]
+          role    r_role_{i,t} = (|ΔR_t| - w_x |ΔE_t|) / N_T + (w_d / N_T²) Σ_{k ∈ ΔF_t} 1[τ_k - t > r_sen]
                                  - (w_sw / N_T) 1[i 가 step t 에 자발적 역할 전환]
-                  앞 두 항은 팀 공통 (끝날 때 미구조 = 마지막 step 의 E). 늦지 않은 발견 보상: 발견 시점에 골든타임이 T_m
-                  (discover_margin) step 넘게 남은 생존자를 처음 발견하면 +w_d / N_T (ΔF_t = 이번 step 팀 전체 기준 첫 발견, 실제 값).
+                  앞 두 항은 팀 공통 (끝날 때 미구조 = 마지막 step 의 E). 늦지 않은 발견 보상: 발견 시점에 골든타임이 r_sen
+                  (센서 범위, discover_margin — null 이면 agents 의 sensor_range) step 넘게 남은 생존자를 처음 발견하면 +w_d / N_T²
+                  (ΔF_t = 이번 step 팀 전체 기준 첫 발견, 실제 값). 에피소드 합 (전환 penalty 제외) =
+                  (1 + w_x) / N_T · (|R_T| + η |F'_T| / N_T) - w_x, η = w_d / (1 + w_x) (F'_T = 늦지 않은 첫 발견 수) — 전원 발견
+                  가치 η 가 구조 1 명 (1) 보다 작아야 구조 우선 (w_d < 1 + w_x, training/config_loader.py 경고).
                   자발적 전환 = 재결정 원인이 periodic / "1" 뿐 ("2" / "3" / "4" 가 함께 있으면 아님) · 이전 역할이 이번
                   role_mask 에서 허용 · 새 역할 != 이전 역할 (역할이 같고 목표만 바뀐 경우 아님). t = 0 의 첫 역할 배정은 전환이 아님.
                   penalty 는 전환을 결정한 step 의 role 보상에 들어간다 (그 결정 구간의 return)
@@ -182,8 +185,9 @@ CLUSTER_DEFAULTS = {
 REWARDS_DEFAULTS = {         # env_config.rewards
     "role": {"w_x": 2.0,               # 만료 1 명당 (/ N_T)
              "terminal_unrescued_as_expired": True,    # 끝날 때 미구조 생존자 = 마지막 step 의 만료
-             "w_d": 0.2,                       # 늦지 않은 발견 1 명당 (/ N_T, 팀 공통)
-             "discover_margin": 10,            # T_m: 발견 시점에 남은 골든타임 τ - t 가 이보다 클 때만 발견 보상 (step)
+             "w_d": 1.5,                       # 늦지 않은 발견 1 명당 (/ N_T², 팀 공통) — w_d < 1 + w_x (구조 우선)
+             "discover_margin": None,          # r_sen: 발견 시점에 남은 골든타임 τ - t 가 이보다 클 때만 발견 보상 (step).
+                                               #   None = UAV 센서 범위 (agents[*].sensor_range, 모두 같아야 함 — 동종 UAV)
              "w_sw": 0.1},                     # 자발적 역할 전환 penalty (/ N_T, 전환한 UAV 만)
     "task": {"w_u": 1.0,               # EXPLORE 팀 미발견 패널티 (/ T_max)
              "w_q": 1.0,               # RESCUE 팀 대기 패널티 (/ T_max)
@@ -254,6 +258,21 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         self.tm = StageTimer()                 # 결정 시간 단계별 측정 (env/role/stage_timer.py, 항상 켜짐)
         self.tm_pre = self.tm_dec = None       # 다음 결정 준비 (직전 step 끝 / reset) · 이번 step 결정 (act + _decide) 의 단계 시간
         super().__init__(options)
+        self.discover_margin                    # 발견 보상 r_sen 확인 (null 인데 sensor_range 가 다르면 여기서 에러)
+
+    @property
+    def discover_margin(self):
+        """늦지 않은 발견 보상의 기준 r_sen (step) = rewards.role.discover_margin, null 이면 UAV 센서 범위 (agents[*].sensor_range —
+        동종 UAV 가정, 서로 다르면 ValueError)."""
+        m = self.rewards_cfg["role"]["discover_margin"]
+        if m is not None:
+            if isinstance(m, bool) or not isinstance(m, (int, float)) or m < 0:
+                raise ValueError(f"rewards.role.discover_margin = {m!r} — 0 이상 수 또는 null (null = 센서 범위)")
+            return float(m)
+        sr = sorted({int(a.sensor_range) for a in self.agents})
+        if len(sr) != 1:
+            raise ValueError(f"동종 UAV 가정: sensor_range 가 같아야 discover_margin=null 을 쓸 수 있음 (sensor_range {sr})")
+        return float(sr[0])
 
     def set_components(self, components):
         """구성요소 모드 설정 (env_config["components"] = {role, rescue, explore}, 허용 조합 eval_common/model_loader.py COMBOS ·
@@ -1770,15 +1789,16 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
     # ---------------------------------------------------------------- 늦지 않은 발견 보상
 
     def discover_reward(self, newly_found):
-        """늦지 않은 발견 보상 (팀 공통): (w_d / N_T) Σ_{k ∈ ΔF_t} 1[τ_k - t > T_m]. ΔF_t = 이번 step 팀 전체 기준으로 처음
-        발견된 생존자 (환경 실제 값), τ_k = 골든타임 마감, t = step 갱신 후 시각, T_m = discover_margin. 이미 만료된 생존자
+        """늦지 않은 발견 보상 (팀 공통): (w_d / N_T²) Σ_{k ∈ ΔF_t} 1[τ_k - t > r_sen]. ΔF_t = 이번 step 팀 전체 기준으로 처음
+        발견된 생존자 (환경 실제 값), τ_k = 골든타임 마감, t = step 갱신 후 시각, r_sen = discover_margin (센서 범위). 이미 만료된 생존자
         (τ_k - t < 0) 는 자동 제외, 이후 구조 · 만료 시 회수 없음. rw_stats discovered / discovered_timely = 첫 발견 수 / 그중 보상 받은 수."""
         rc = self.rewards_cfg["role"]
         new = list(newly_found)
-        timely = sum(1 for k in new if _deadline(self.targets[k]) - self.time > float(rc["discover_margin"]))
+        margin = self.discover_margin
+        timely = sum(1 for k in new if _deadline(self.targets[k]) - self.time > margin)
         self.rw_stats["discovered"] += len(new)
         self.rw_stats["discovered_timely"] += timely
-        self.last_discover = float(rc["w_d"]) * timely / max(1, len(self.targets))
+        self.last_discover = float(rc["w_d"]) * timely / max(1, len(self.targets)) ** 2
         return self.last_discover
 
     def _comm_stats(self):

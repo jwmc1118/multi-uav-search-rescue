@@ -47,7 +47,11 @@ def reward_settings_line(cfg, tag="train"):
           for h in REWARDS_DEFAULTS}
     r, k = rw["role"], rw["task"]
     ev = dict(EVENTS_DEFAULTS, **(env.get("events") or {}))
-    return (f"[{tag}] rewards: role w_x={r['w_x']} timely discovery w_d={r['w_d']} T_m={r['discover_margin']} "
+    margin = r["discover_margin"]
+    if margin is None:
+        sr = sorted({a.get("sensor_range") for a in env.get("agents") or []})
+        margin = f"r_sen (sensor_range {sr[0] if len(sr) == 1 else sr})"
+    return (f"[{tag}] rewards: role w_x={r['w_x']} timely discovery w_d={r['w_d']}/N_T^2 margin={margin} "
             f"w_sw={r['w_sw']}, task w_u={k['w_u']} w_q={k['w_q']} w_x={k['w_x']} w_dup={k['w_dup']}/N_T w_ts={k['w_ts']}, "
             + (f"gamma={cfg.get('gamma')} role_gamma={cfg.get('role_gamma')}; " if "gamma" in cfg else "")   # GUI 설정에는 없음
             + f"events period={ev['period']}")
@@ -71,7 +75,22 @@ def load_config(paths=None):
     if cfg.get("role_gamma") is not None:
         cfg.setdefault("model", {}).setdefault("custom_model_config", {})["role_gamma"] = float(cfg["role_gamma"])
     check_task_rewards(cfg)
+    check_role_rewards(cfg)
     return cfg
+
+
+def check_role_rewards(cfg):
+    """role 보상 w_d >= 1 + w_x 이면 경고 1 줄. 에피소드 합 = (1 + w_x)/N_T · (|R_T| + η |F'_T| / N_T) - w_x, η = w_d / (1 + w_x)
+    — 전원 발견 (|F'_T| = N_T) 의 가치 η 가 구조 1 명 (1) 이상이면 구조보다 발견이 우선될 수 있음. 값은 코드 기본값 위에 yaml."""
+    env = cfg.get("env_config")
+    if not isinstance(env, dict):
+        return
+    from env.role.simulation import REWARDS_DEFAULTS
+    r = dict(REWARDS_DEFAULTS["role"], **{k: v for k, v in (((env.get("rewards") or {}).get("role")) or {}).items()
+                                          if k in REWARDS_DEFAULTS["role"]})
+    if float(r["w_d"]) >= 1.0 + float(r["w_x"]):
+        print(f"[config] warning: rewards.role w_d={r['w_d']} >= 1 + w_x={1.0 + float(r['w_x'])} — 전원 발견 가치가 구조 1명 이상 "
+              f"— 구조 우선 조건 위반")
 
 
 def check_task_rewards(cfg):

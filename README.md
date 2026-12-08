@@ -291,7 +291,7 @@ python -m tests.role.test_stage_timer     # 결정 시간 단계 (배타 구간 
 
 | 네트워크 | 보상 (step 갱신 후 상태) |
 |---|---|
-| role | (\|ΔR_t\| − w_x\|ΔE_t\|)/N_T + (w_d/N_T)·Σ_{k∈ΔF_t} 1[τ_k − t > T_m] − (w_sw/N_T)·1[자발적 역할 전환]. SMDP 할인 γ_r = `role_gamma` |
+| role | (\|ΔR_t\| − w_x\|ΔE_t\|)/N_T + (w_d/N_T²)·Σ_{k∈ΔF_t} 1[τ_k − t > r_sen] (r_sen = 센서 범위) − (w_sw/N_T)·1[자발적 역할 전환]. SMDP 할인 γ_r = `role_gamma` |
 | rescue (RESCUE 인 step) | −(w_q/T_max)·\|F_t \ (R_t ∪ E_t)\|/N_T − (w_x/N_T)·\|ΔE_t ∩ F_t\| − (w_dup/N_T)·1[할당 충돌] − (w_ts/N_T)·1[자발적 목표 전환] |
 | explore (EXPLORE 인 step) | −(w_u/T_max)·\|S \ F_t\|/(N_T − \|E_t \ F_t\|) − (w_ts/N_T)·1[자발적 목표 전환] |
 

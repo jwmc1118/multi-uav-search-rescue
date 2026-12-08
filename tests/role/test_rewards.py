@@ -14,8 +14,12 @@
 [19] 실제 rollout 에서 매 step role 보상 - 그 UAV 의 전환 penalty 가 모든 UAV 같음 (팀 공통 부분)
 [24] 그룹 기준 EXPLORE 마스크: 그룹 belief 발견 수 < N_T (실제로는 다 찾음) -> EXPLORE 허용, = N_T -> 금지 + 그 그룹
      EXPLORE UAV 에 이벤트 "4" (exploration complete), 모든 역할이 막히면 RETURN 허용 (forced 기록)
-[28] 늦지 않은 발견 보상 (w_d / N_T) Σ_{k ∈ ΔF_t} 1[τ_k - t > T_m]: 남은 골든타임 > T_m 이면 +w_d / N_T, = T_m · 이미 만료는 0,
-     rw_stats discovered / discovered_timely, 모든 UAV 같은 값
+[28] 늦지 않은 발견 보상 (w_d / N_T²) Σ_{k ∈ ΔF_t} 1[τ_k - t > r_sen]: 남은 골든타임 > r_sen 이면 +w_d / N_T², = r_sen · 이미 만료는 0,
+     rw_stats discovered / discovered_timely, 모든 UAV 같은 값. r_sen = discover_margin null -> 센서 범위 (지금 설정 5 = 이전 T_m 5),
+     숫자를 주면 그 값, sensor_range 가 서로 다르면 (동종 UAV 가정 위반) ValueError
+[29] 한 에피소드 (llf_minpos, seed 0-2) role 보상 합 (전환 penalty 제외) = (1 + w_x)/N_T · (|R_T| + η |F'_T| / N_T) - w_x,
+     η = w_d / (1 + w_x), F'_T = t > 0 에 처음 발견되고 그때 남은 골든타임 > r_sen 인 생존자 수 (reset 때 보인 생존자는 발견 보상 없음).
+     load_config 경고: w_d >= 1 + w_x 면 "구조 우선 조건 위반"
 (task 보상 항목은 tests/role/test_task_reward.py)
 """
 import numpy as np
@@ -23,6 +27,7 @@ import numpy as np
 from env.core.modes import Mode
 from tests.role.test_events_targeted import add_victim, fresh
 from tests.role.test_explore import connect, line, place, set_front, tick
+from training.config_loader import load_config
 
 E, R, D = Mode.EXPLORE.value, Mode.RESCUE.value, Mode.RETURN.value
 
@@ -221,25 +226,86 @@ def env_cfg(**over):
 
 
 def check_discover_reward():
-    """늦지 않은 발견 보상 (w_d / N_T) Σ_{k ∈ ΔF_t} 1[τ_k - t > T_m]: 남은 골든타임 > T_m 만, = T_m · 이미 만료는 0, 팀 공통."""
+    """늦지 않은 발견 보상 (w_d / N_T²) Σ_{k ∈ ΔF_t} 1[τ_k - t > r_sen]: 남은 골든타임 > r_sen 만, = r_sen · 이미 만료는 0, 팀 공통."""
+    from env.role.simulation import RoleSimulation
     sim = fresh(3)
     sim.time = 50
-    tm = float(sim.rewards_cfg["role"]["discover_margin"])
+    assert sim.rewards_cfg["role"]["discover_margin"] is None and {a.sensor_range for a in sim.agents} == {5}
+    tm = sim.discover_margin
+    assert tm == 5.0, tm                                                             # 센서 범위 5 = 이전 T_m 5
     w_d = float(sim.rewards_cfg["role"]["w_d"])
     ids = [add_victim(sim, (5, 5 + 3 * k), deadline=d, discovered=False)
-           for k, d in enumerate((300, 50 + int(tm) + 1, 50 + int(tm), 40))]     # 여유 250 / T_m + 1 / T_m / 이미 만료
+           for k, d in enumerate((300, 50 + int(tm) + 1, 50 + int(tm), 40))]     # 여유 250 / r_sen + 1 / r_sen / 이미 만료
     n_t = len(sim.targets)
     got = {k: sim.discover_reward([ids[k]]) for k in range(4)}
-    want = {0: w_d / n_t, 1: w_d / n_t, 2: 0.0, 3: 0.0}
+    want = {0: w_d / n_t ** 2, 1: w_d / n_t ** 2, 2: 0.0, 3: 0.0}
     assert all(abs(got[k] - want[k]) < 1e-12 for k in range(4)), (got, want)
-    assert abs(sim.discover_reward(ids) - 2 * w_d / n_t) < 1e-12 and sim.discover_reward([]) == 0.0
+    assert abs(sim.discover_reward(ids) - 2 * w_d / n_t ** 2) < 1e-12 and sim.discover_reward([]) == 0.0
     assert sim.rw_stats["discovered"] == 8 and sim.rw_stats["discovered_timely"] == 4, sim.rw_stats
     tick(sim)
     sim.time = 50
     r = sim.role_rewards([], [], newly_found=ids[:2])["role"]
-    assert all(abs(x - 2 * w_d / n_t) < 1e-12 for x in r), r                          # 팀 공통 (전환 · 구조 · 만료 없음)
-    print(f"[28] timely discovery (w_d {w_d}, T_m {tm:g}, N_T {n_t}): slack 250 / T_m + 1 -> +w_d/N_T each, slack = T_m / "
-          f"expired -> 0; same value for all UAVs {[round(x, 4) for x in r]}")
+    assert all(abs(x - 2 * w_d / n_t ** 2) < 1e-12 for x in r), r                     # 팀 공통 (전환 · 구조 · 만료 없음)
+    cfg = load_config()["env_config"]
+    s7 = RoleSimulation(dict(cfg, rewards=dict(cfg["rewards"], role=dict(cfg["rewards"]["role"], discover_margin=7))))
+    assert s7.discover_margin == 7.0
+    mixed = [dict(cfg["agents"][0], sensor_range=5), dict(cfg["agents"][0], sensor_range=4)]
+    try:
+        RoleSimulation(dict(cfg, agents=mixed))
+        raise AssertionError("sensor_range 가 다른데 discover_margin=null 이 통과함")
+    except ValueError as e:
+        assert "동종 UAV 가정" in str(e), e
+    s_ok = RoleSimulation(dict(cfg, agents=mixed, rewards=dict(cfg["rewards"], role=dict(cfg["rewards"]["role"], discover_margin=5))))
+    assert s_ok.discover_margin == 5.0                                              # 숫자로 주면 이종이어도 그 값
+    print(f"[28] timely discovery (w_d {w_d}, r_sen {tm:g} = sensor range, N_T {n_t}): slack 250 / r_sen + 1 -> +w_d/N_T^2 each, "
+          f"slack = r_sen / expired -> 0; same value for all UAVs {[round(x, 5) for x in r]}; discover_margin 7 -> 7, "
+          f"mixed sensor_range with null -> ValueError")
+
+
+def check_episode_sum(seeds=(0, 1, 2)):
+    """에피소드 role 보상 합 (전환 penalty 제외) = (1 + w_x)/N_T · (|R_T| + η |F'_T| / N_T) - w_x, η = w_d / (1 + w_x)."""
+    import io
+    import contextlib
+    from env.core.targets import deadline
+    from env.role.simulation import RoleSimulation
+    from eval_common.model_loader import combo_of_name, env_with_components
+    from training.config_loader import MC_FILES
+    env = load_config(MC_FILES)["env_config"]
+    env = env_with_components(dict(env, events=dict(env.get("events") or {}, log_dir=None)), combo_of_name("llf_minpos"), None)
+    rows = []
+    for seed in seeds:
+        sim = RoleSimulation(env)
+        sim.random_state = np.random.RandomState(seed)
+        sim.reset()
+        rc = sim.rewards_cfg["role"]
+        assert rc["terminal_unrescued_as_expired"]
+        w_x, w_d, margin = float(rc["w_x"]), float(rc["w_d"]), sim.discover_margin
+        done = False
+        while not done:
+            done, _ = sim.step()
+        n_t = len(sim.targets)
+        got = float(sim.rw["role_team"][0] + sim.rw["role_discover"][0])          # 팀 공통 항 합 (전환 penalty 제외)
+        assert np.allclose(sim.rw["role_team"] + sim.rw["role_discover"], got)
+        n_r = sum(t.rescued_at is not None for t in sim.targets)
+        f_t = sum(1 for t in sim.targets if t.discovered_at is not None and t.discovered_at > 0
+                  and deadline(t) - t.discovered_at > margin)
+        assert f_t == sim.rw_stats["discovered_timely"], (f_t, sim.rw_stats["discovered_timely"])
+        eta = w_d / (1.0 + w_x)
+        want = (1.0 + w_x) / n_t * (n_r + eta * f_t / n_t) - w_x
+        assert abs(got - want) < 1e-9, (seed, got, want)
+        rows.append((seed, n_t, n_r, f_t, round(got, 6)))
+    cfg = load_config()
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        from training.config_loader import check_role_rewards
+        check_role_rewards(cfg)                                                     # w_d 1.5 < 1 + w_x 3 -> 경고 없음
+        bad = dict(cfg, env_config=dict(cfg["env_config"], rewards=dict(cfg["env_config"]["rewards"], role=dict(
+            cfg["env_config"]["rewards"]["role"], w_d=3.0))))
+        check_role_rewards(bad)
+    lines = out.getvalue().strip().splitlines()
+    assert len(lines) == 1 and "구조 우선 조건 위반" in lines[0], lines
+    print(f"[29] episode role-reward sum (switch penalty excluded) == (1 + w_x)/N_T (|R| + eta |F'|/N_T) - w_x, eta = w_d/(1 + w_x) "
+          f"= {w_d / (1 + w_x):.3f}: (seed, N_T, |R|, |F'|, sum) {rows}; w_d 3 >= 1 + w_x -> warning")
 
 
 def check_explore_mask():
@@ -294,4 +360,5 @@ if __name__ == "__main__":
     check_role_uniform()
     check_explore_mask()
     check_discover_reward()
+    check_episode_sum()
     print("test_rewards: all ok")
