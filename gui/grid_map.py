@@ -1191,9 +1191,9 @@ class GridMap:
             if mine is not None:                                     # 선택 UAV 의 덩어리 = 굵은 테두리
                 draw_edges(img, "cluster_selected", mine.cell_set(), cell_rect, max(2, cell_px // 3), u)
             lf = self._num_font(max(9, int(cell_px * 1.6)))
-            for b in blob_lab:                                       # 덩어리 id 라벨 (대표 위치 = medoid)
+            for b in blob_lab:                                       # 덩어리 id 라벨 (대표 위치 = 대표 셀 r(C_k), sim.blob_rep)
                 lab = lf.render(f"C{b.id}", True, UI["text"])
-                cx, cy = to_px(b.medoid)
+                cx, cy = to_px(sim.blob_rep(g, b))
                 box = lab.get_rect(center=(int(cx), int(cy - cell_px * 1.2)))
                 img.blit(lab, box)
         if inside(sim.depot):

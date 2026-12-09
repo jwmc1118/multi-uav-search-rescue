@@ -16,7 +16,9 @@ UAV 별 (agents 튜플, 좌표는 절대 정규화 (x / W, y / H), BFS 거리는
        us_sigma (N, S) (τ - t - ETA) / τ (ETA = BFS, 용량 0 이면 depot 경유) / ss_dist (S, S)
     구조 할당 입력 (정수 원값, GNN 입력 아님 · 모델은 쓰지 않음 — env 할당 입력 assign_view 와 같은 값): asg_d (S,) 자기 -> S 노드 BFS (-1 도달 불가) /
        asg_tau (S,) τ - t / asg_pair (S, S) S 노드끼리 BFS (그룹 지도, rescue cbba 만 — 아니면 -1)
-    F: k_pos (K, 2) 결정 UAV 에게 가장 가까운 덩어리 셀 (도달 가능 셀 없으면 셀 평균) / k_size (K,) size_feat / uk_d (N, K) / kk_dist (K, K) /
+    F: k_pos (K, 2) 결정 UAV 에게 가장 가까운 덩어리 셀 (추정 담당 셀 제외, 도달 가능 셀 없으면 대표 셀 r(C_k)) /
+       k_rep (K, 2) 대표 셀 r(C_k) (추정 담당 셀을 뺀 셀의 측지 medoid — 1 단계만 고른 UAV 의 목표 좌표) /
+       k_size (K,) size_feat (추정 담당 셀을 뺀 셀 수) / uk_d (N, K) / kk_dist (K, K) /
        explore_mask (K,) / explore_cur (1,) 지금 영역 슬롯 / explore_kcap (K,) /
        sf_dist (S, K) 생존자 -> 덩어리의 가장 가까운 셀 BFS
     메모리 노드 (그룹 밖 UAV k 의 i 쪽 마지막 기록, mem_valid 0 이면 없음): mem_valid / mem_age min(1, (t - t_last) / T_age) /
@@ -70,6 +72,7 @@ class RoleEnv(gym.Env):
             "asg_tau": box(-np.inf, np.inf, (S,)),
             "asg_pair": box(-1.0, np.inf, (S, S)),
             "k_pos": box(-1.0, 1.0, (K, 2)),
+            "k_rep": box(-1.0, 1.0, (K, 2)),
             "k_size": box(0.0, 1.0, (K,)),
             "uk_d": box(0.0, 1.0, (n, K)),
             "kk_dist": box(0.0, 1.0, (K, K)),

@@ -25,7 +25,7 @@ from scipy.ndimage import binary_dilation
 from scipy.optimize import linear_sum_assignment
 
 from env.core.modes import Mode
-from env.role.clusters import frontier_clusters, geodesic_matrix, partition, medoid
+from env.role.clusters import frontier_clusters, geodesic_matrix, geodesic_medoid, partition
 from env.role.stage_timer import timed
 
 FIELD_STORE_MAPS = 16           # step 간 BFS 장 캐시에 남기는 지도 수 (그룹마다 지도 하나, 최근 사용 순)
@@ -273,21 +273,18 @@ class ExploreMixin:
                         seg = prev_seg[i] or frozenset()
                         exhausted[i] = "unreachable" if any(self.knowledge.frontier[i][c] for c in seg) else "exhausted"
                     continue
+                D = self._split_geo(g, bid, cells)
                 if len(P) == 1:
-                    self._set_segment(P[0], cells, medoid(cells))
+                    self._set_segment(P[0], cells, geodesic_medoid(cells, D))
                     continue
-                key = (g, bid)
-                if key not in self._geo_cache:
-                    self._geo_cache[key] = geodesic_matrix(cells)
-                D = self._geo_cache[key]
                 index = {c: n for n, c in enumerate(cells)}
                 warm = self._goal_seeds(g, cells, P, fallback=prev_med)       # warm start: 각자의 goal 셀에 가장 가까운 셀
                 k = min(len(P), len(cells))
                 labels, meds = kmedoids(D, k, iters, init=[index[c] for c in warm.values()])
                 labels = contiguous_labels(cells, labels, meds)
                 labels = balance_labels(cells, labels, meds, D)
-                segs = [([cells[n] for n in np.flatnonzero(labels == j)], cells[meds[j]]) for j in range(len(meds))]
-                segs = [s for s in segs if s[0]]
+                segs = [[cells[n] for n in np.flatnonzero(labels == j)] for j in range(len(meds))]
+                segs = [(sc, geodesic_medoid(sc)) for sc in segs if sc]          # 보정 뒤 구간의 대표 셀 r(구간)
                 cost = np.array([[self._assignee_cost(i, sc) for sc, _ in segs] for i in P])
                 rows, cols = linear_sum_assignment(cost)
                 got = {P[r]: segs[c] for r, c in zip(rows, cols)}
@@ -386,7 +383,7 @@ class ExploreMixin:
                     if slots[k].id not in held:
                         slots[k] = b
                         break
-            slots.sort(key=lambda b: (-b.size, b.medoid))
+            slots.sort(key=lambda b: (-b.size, tuple(b.cells[0])))          # 동률이면 가장 작은 셀 인덱스 순
             self.group_clusters.append(slots)
 
     def slot_of(self, i):
@@ -406,6 +403,24 @@ class ExploreMixin:
     def _blob_cells_for_split(self, g, b):
         return sorted(b.cell_set() - self._ghost_cells(g, b))
 
+    def _split_geo(self, g, bid, cells):
+        """그룹 g 덩어리 bid 의 추정 담당 셀을 뺀 셀 (cells = _blob_cells_for_split, 셀 인덱스 순) 끼리 측지 행렬 (step 내 캐시,
+        셀이 1 개면 (1, 1), 없으면 None) — 구간 분할 (rebalance k-medoids 는 셀 1 개여도 행렬이 필요) · 대표 셀 공통."""
+        key = (g, bid)
+        if key not in self._geo_cache:
+            self._geo_cache[key] = geodesic_matrix(cells) if cells else None
+        return self._geo_cache[key]
+
+    def blob_rep(self, g, b):
+        """덩어리 b 의 대표 셀 r(C_k) = 추정 담당 셀을 뺀 셀의 측지 medoid (geodesic_medoid, step 내 캐시). 뺀 셀이 없으면 (전부
+        추정 담당) 덩어리 전체 셀의 측지 medoid. F 노드 위치 fallback · 1 단계만 고른 UAV 의 목표 좌표 (관측 k_rep) 공통."""
+        key = (g, b.id, "rep")
+        if key not in self._geo_cache:
+            cells = self._blob_cells_for_split(g, b)
+            self._geo_cache[key] = geodesic_medoid(cells, self._split_geo(g, b.id, cells)) if cells \
+                else geodesic_medoid(sorted(b.cell_set()))
+        return self._geo_cache[key]
+
     def kcap(self, g, b):
         """덩어리 b 의 구간 수 상한 = min(n_sub_max, |C'|) (C' = 추정 담당 셀을 뺀 셀)."""
         return min(int(self.explore_cfg["n_sub_max"]), len(self._blob_cells_for_split(g, b)))
@@ -416,13 +431,10 @@ class ExploreMixin:
         key = (g, b.id, kk)
         if key not in self._seg_cache:
             cells = self._blob_cells_for_split(g, b)
-            dkey = (g, b.id)
-            if dkey not in self._geo_cache:
-                self._geo_cache[dkey] = geodesic_matrix(cells) if len(cells) > 1 else None
-            D = self._geo_cache[dkey]
+            D = self._split_geo(g, b.id, cells)
             seeds = list(self._goal_seeds(g, cells, *self._seed_keepers(g, b)).values()) if kk >= 2 else []
             segs = partition(cells, kk, D, int(self.explore_cfg["kmedoids_iters"]), init=seeds) if kk >= 2 \
-                else [(tuple(cells), medoid(cells))]
+                else [(tuple(cells), geodesic_medoid(cells, D))]
             self._seg_cache[key] = segs
         return self._seg_cache[key]
 
@@ -550,19 +562,23 @@ class ExploreMixin:
                    and self.agents[j].blob == bid and self.kind[j] is None)
 
     def blob_edges(self, g):
-        """1 단계 간선: 슬롯 덩어리끼리 가장 가까운 셀 사이 BFS / d_max (K, K), 도달 불가 / 패딩 1. step 내 캐시."""
+        """1 단계 간선: 슬롯 덩어리끼리 가장 가까운 셀 (추정 담당 셀 제외) 사이 BFS / d_max (K, K), 도달 불가 · 셀 없음 / 패딩 1.
+        step 내 캐시."""
         key = ("blob_edges", g)
         if key not in self._match_cache:
             slots = self.group_clusters[g]
             K = self.k_max
             out = np.ones((K, K), np.float32)
-            fields = [self.bfs_from(g, sorted(b.cell_set()), min_only=True) for b in slots]
+            cells = [self._blob_cells_for_split(g, b) for b in slots]
+            fields = [self.bfs_from(g, c, min_only=True) if c else None for c in cells]
             for a_, fa in enumerate(fields):
-                for b_, bb in enumerate(slots):
+                for b_ in range(len(slots)):
                     if a_ == b_:
                         out[a_, b_] = 0.0
                         continue
-                    arr = np.asarray(sorted(bb.cell_set()))
+                    if fa is None or not cells[b_]:
+                        continue
+                    arr = np.asarray(cells[b_])
                     d = float(np.min(fa[arr[:, 0], arr[:, 1]]))
                     self._count_clip(d)
                     out[a_, b_] = min(1.0, d / self.d_max) if np.isfinite(d) else 1.0

@@ -1211,11 +1211,11 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         return out, reselect
 
     def _assign_segment(self, i, cells, med=None):
-        from env.role.clusters import medoid
+        from env.role.clusters import geodesic_medoid
         a = self.agents[i]
         cells = frozenset(cells)
         a.cluster = cells
-        a.cluster_medoid = (tuple(med) if med is not None else medoid(sorted(cells))) if cells else None
+        a.cluster_medoid = (tuple(med) if med is not None else geodesic_medoid(sorted(cells))) if cells else None
         a.goal = self._segment_goal(i, cells, a.goal) if cells else None
         a.seg_start = self.time
 
@@ -1355,7 +1355,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                "n_groups": float(np.mean(st["n_groups"])) if st["n_groups"] else float("nan"),
                "ev1_rescue_nearest": st["ev1_rescue_nearest"] / st["ev1_rescue"] if st["ev1_rescue"] else float("nan"),
                "survivor_truncated": st["survivor_truncated"],
-               "fpos_nodes": st["fpos_nodes"], "fpos_fallback": st["fpos_fallback"],   # F 노드 수 / 셀 평균 fallback 수 (에피소드 합)
+               "fpos_nodes": st["fpos_nodes"], "fpos_fallback": st["fpos_fallback"],   # F 노드 수 / 대표 셀 r(C_k) fallback 수 (에피소드 합)
                "ev4_causes": dict(st["ev4_causes"]), "explore_masked_decisions": st["explore_masked_decisions"],
                "redecide_causes": dict(st["redecide_causes"]), "redecide_overlap": st["redecide_overlap"],
                "ev1_explore": st["ev1_explore"], "ev1_merge": st["ev1_merge"],
@@ -1569,7 +1569,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
             "events": ev_counts,
             "redecide": redecide, "mask_violations": violations,
             "fpos_nodes": int(getattr(self, "_fpos_last", {}).get("nodes", 0)),        # 이번 step 결정 관측의 F 노드 수 (UAV 합)
-            "fpos_fallback": int(getattr(self, "_fpos_last", {}).get("fallback", 0)),  # 그중 도달 가능 셀이 없어 셀 평균을 쓴 수
+            "fpos_fallback": int(getattr(self, "_fpos_last", {}).get("fallback", 0)),  # 그중 도달 가능 셀이 없어 대표 셀 r(C_k) 를 쓴 수
             "rescue_conflict_cross": float(self._cross_group_conflict()),
             "group_size_mean": float(np.mean([1 + self.knowledge.reach[i].sum() for i in range(n)])),
             "cap0": sum(1 for a in self.agents if a.capacity == 0),
@@ -1603,13 +1603,15 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         return any(len(g) > 1 for g in by.values())
 
     def map_features(self, i):
-        """critic role_group 의 지도 특징 3 개 (UAV i 의 그룹 공유 지도 기준) — 원래 단위 (칸 수). 도달 불가 / 없음 = None."""
+        """critic role_group 의 지도 특징 3 개 (UAV i 의 그룹 공유 지도 기준) — 원래 단위 (칸 수). 도달 불가 / 없음 = None.
+        덩어리 값은 추정 담당 셀을 뺀 셀 기준: nearest_cluster_dist = 덩어리마다 가장 가까운 셀 (blob_dist) 까지 BFS 의 최솟값,
+        largest_cluster_size = 가장 큰 셀 수."""
         f = self.fields[i]
         cl = self.clusters_of(i)
-        meds = [int(f[c.medoid]) for c in cl if int(f[c.medoid]) >= 0]
+        near = [d for d in (self.blob_dist(i, c) for c in cl) if d is not None]
         dd = int(f[self.depot])
-        return {"nearest_cluster_dist": min(meds) if meds else None,
-                "largest_cluster_size": max((c.size for c in cl), default=0),
+        return {"nearest_cluster_dist": min(near) if near else None,
+                "largest_cluster_size": max((len(self._blob_cells_for_split(self.comp[i], c)) for c in cl), default=0),
                 "depot_dist": dd if dd >= 0 else None}
 
     # ================================================================ 보상
@@ -1954,8 +1956,9 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         return any(self.kind[i] is not None for i in self.groups[g])
 
     def goal_point(self, l):
-        """UAV l 의 목표 지점 g_l (그래프 U 노드 / U–U 간선 / 연결성 C): RESCUE = 목표 생존자, EXPLORE = 세그먼트 medoid
-        (없으면 goal 셀), RETURN = depot, 없으면 현재 위치. 반환 (셀, 목표 있음)."""
+        """UAV l 의 목표 지점 g_l (그래프 U 노드 / U–U 간선 / 연결성 C · 메모리 기록 goal): RESCUE = 목표 생존자, EXPLORE = 세그먼트
+        대표 셀 r(세그먼트) (cluster_medoid), 세그먼트가 아직 없으면 (1 단계만 고름 / 구간을 못 받음) 고른 덩어리의 r(C_k) (blob_rep),
+        그것도 없으면 goal 셀, RETURN = depot, 없으면 현재 위치. 반환 (셀, 목표 있음)."""
         a = self.agents[l]
         if a.mode is Mode.RESCUE and a.assigned_target is not None:
             return tuple(self.targets[a.assigned_target].pos), True
@@ -1963,6 +1966,11 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
             return tuple(self.depot), True
         if a.mode is Mode.EXPLORE and a.cluster_medoid is not None:
             return tuple(a.cluster_medoid), True
+        if a.mode is Mode.EXPLORE and a.blob is not None:
+            g = self.comp[l]
+            b = self.blob_index[g].get(a.blob) if g < len(getattr(self, "blob_index", [])) else None
+            if b is not None:
+                return tuple(self.blob_rep(g, b)), True
         if a.mode is Mode.EXPLORE and a.goal is not None:
             return tuple(a.goal), True
         return tuple(a.pos), False
@@ -2142,21 +2150,22 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
             r_mask = self.rescue_mask(i).astype(np.float32)                 # 후보 = S 앞쪽 (victim_slots)
             # ---- K 노드 (영역) / U–K / K–K, 세그먼트 표 ----
             k_pos = np.zeros((K, 2), np.float32)
+            k_rep = np.zeros((K, 2), np.float32)                  # F 노드 대표 셀 r(C_k) (1 단계만 고른 UAV 의 목표 좌표)
             k_size = np.zeros(K, np.float32)
             e_kcap = np.zeros(K, np.float32)
             uk_d = np.ones((n, K), np.float32)
             kk_dist = np.ones((K, K), np.float32)
-            fpos = fpos_all.setdefault(i, [0, 0])                  # [F 노드 수, 도달 가능 셀 없음 -> 셀 평균 fallback 수]
+            fpos = fpos_all.setdefault(i, [0, 0])                  # [F 노드 수, 도달 가능 셀 없음 -> r(C_k) fallback 수]
             slots = self.clusters_of(i)
             for k, b in enumerate(slots):
-                cells = b.cell_set()
-                k_pos[k] = self.frame.normalized(tuple(np.asarray(sorted(cells), float).mean(0)))   # fallback: 셀 평균
-                k_size[k] = self.size_feat(len(cells))
+                split = self._blob_cells_for_split(g, b)              # 추정 담당 셀을 뺀 셀 (크기 · 위치 · 거리 공통)
+                k_size[k] = self.size_feat(len(split))
                 cap = self.kcap(g, b)
                 e_kcap[k] = cap
-                if not active[g]:
+                if not active[g]:                                     # 결정이 없는 그룹: 위치 · 대표 셀 0 (모델이 읽지 않음)
                     continue
-                split = self._blob_cells_for_split(g, b)
+                k_rep[k] = self.frame.normalized(self.blob_rep(g, b))
+                k_pos[k] = k_rep[k]                                   # fallback: 대표 셀 r(C_k)
                 for l in members:
                     uk_d[l, k] = self._cells_dist(l, split) if split else 1.0
                 c_near = self._nearest_cell(i, split)                 # F 노드 위치 = i 에게 가장 가까운 셀 (U–F 와 같은 BFS · 셀)
@@ -2173,11 +2182,14 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                         uk_d[l, k] = self._nd(int(fd.min()) if len(fd) else None)
             if active[g] and len(slots) > 1:                      # 덩어리 간 가장 가까운 셀 BFS (kNN · 간선)
                 kk_dist = self.blob_edges(g)
-            sf_dist = np.ones((S, K), np.float32)                 # 생존자 -> 덩어리의 가장 가까운 셀 BFS (S–F 간선)
+            sf_dist = np.ones((S, K), np.float32)                 # 생존자 -> 덩어리의 가장 가까운 셀 (ghost 제외) BFS (S–F 간선)
             if active[g] and s_list and slots:
                 D = self.bfs_from(g, [tuple(self.targets[ti].pos) for ti in s_list])
                 for k, b in enumerate(slots):
-                    arr = np.asarray(sorted(b.cell_set()))
+                    split = self._blob_cells_for_split(g, b)
+                    if not split:
+                        continue
+                    arr = np.asarray(split)
                     v = D[:, arr[:, 0], arr[:, 1]].min(1)
                     self._count_clip(v)
                     sf_dist[:len(s_list), k] = np.where(np.isfinite(v), np.minimum(1.0, v / self.d_max), 1.0)
@@ -2189,7 +2201,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                 "s_ids": s_ids, "s_pos": s_pos, "s_tau": s_tau, "s_held": s_held, "s_elapsed": s_elapsed,
                 "rescue_mask": r_mask, "us_d": us_d, "us_sigma": us_sigma, "ss_dist": ss_dist,
                 "asg_d": asg_d, "asg_tau": asg_tau, "asg_pair": asg_pair,
-                "k_pos": k_pos, "k_size": k_size, "uk_d": uk_d, "kk_dist": kk_dist,
+                "k_pos": k_pos, "k_rep": k_rep, "k_size": k_size, "uk_d": uk_d, "kk_dist": kk_dist,
                 "explore_mask": self.explore_mask(i).astype(np.float32),
                 "explore_cur": np.array([float(self.slot_of(i))], np.float32),
                 "explore_kcap": e_kcap, "sf_dist": sf_dist,
@@ -2243,7 +2255,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
 
     def _nearest_cell(self, i, cells):
         """F 노드 위치: cells 중 UAV i 의 BFS 장 (self.fields[i], U–F 거리와 같은 장) 으로 가장 가까운 도달 가능 셀
-        (동률이면 셀 인덱스 (row, col) 가 작은 쪽). 도달 가능 셀이 없으면 None (호출자가 셀 평균으로 대체)."""
+        (동률이면 셀 인덱스 (row, col) 가 작은 쪽). 도달 가능 셀이 없으면 None (호출자가 대표 셀 r(C_k) 로 대체)."""
         if not cells:
             return None
         arr = np.asarray(sorted(cells))

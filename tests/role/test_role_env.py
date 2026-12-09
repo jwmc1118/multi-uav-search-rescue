@@ -13,7 +13,7 @@
 
 import numpy as np
 
-from env.role.clusters import dbscan_grid, frontier_clusters
+from env.role.clusters import dbscan_grid, frontier_clusters, geodesic_medoid
 from env.role.simulation import RoleSimulation
 from policies.role_rules import RuleDecider
 from training.config_loader import load_config
@@ -36,7 +36,7 @@ def check_dbscan():
     assert len(raw) == 1 and len(raw[0]) == ring, [len(c) for c in raw]
     one = frontier_clusters(g, 1.5, 3, 10)
     assert len(one) == 1 and one[0].size == ring, "고리는 덩어리 하나"
-    assert tuple(one[0].medoid) in one[0].cell_set(), "medoid 는 실제 frontier 셀"
+    assert geodesic_medoid(one[0].cells) in one[0].cell_set(), "대표 셀 r(S) 는 실제 frontier 셀"
     only_noise = np.zeros((10, 10), bool)
     only_noise[0, 7] = only_noise[3, 0] = True               # 떨어진 셀 2 개뿐 (구석 depot 시작) -> fallback
     fb = frontier_clusters(only_noise, 1.5, 3, 10)

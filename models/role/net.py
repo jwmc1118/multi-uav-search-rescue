@@ -117,7 +117,7 @@ def resolve_model_options(options):
 AGENT_KEYS = ("local", "role_self", "role_group", "role_mask", "role_needed",
               "s_ids", "s_pos", "s_tau", "s_held", "s_elapsed", "rescue_mask", "us_d", "us_sigma", "ss_dist",
               "asg_d", "asg_tau", "asg_pair",
-              "k_pos", "k_size", "uk_d", "kk_dist", "explore_mask", "explore_cur", "explore_kcap", "sf_dist", "mem_valid", "mem_age", "mem_pos", "mem_cap", "mem_role", "mem_goal", "mem_depot_d", "mem_omega",
+              "k_pos", "k_rep", "k_size", "uk_d", "kk_dist", "explore_mask", "explore_cur", "explore_kcap", "sf_dist", "mem_valid", "mem_age", "mem_pos", "mem_cap", "mem_role", "mem_goal", "mem_depot_d", "mem_omega",
               "mem_target")
 TEAM_KEYS = ("team_ctx", "team_cap", "team_comm", "team_target", "team_slot", "team_gpos", "team_depot_d", "depot_pos",
              "team_rho", "team_eta", "team_nu", "team_time", "team_omega", "team_kappa", "team_avail", "team_capn",
@@ -462,7 +462,7 @@ class RoleNet(nn.Module):
                 task_act = scatter(task_act, b3, i3, a)
                 s1 = s1 | sel3
                 slot_now = scatter(slot_now, b3, i3, k3)
-                goal = scatter(goal, b3, i3, ob["k_pos"][b3, i3, k3])
+                goal = scatter(goal, b3, i3, ob["k_rep"][b3, i3, k3])     # 목표 좌표 = 고른 덩어리의 대표 셀 r(C_k)
             done = done | sel
             fin = fin | sel                                                 # κ: 결정을 끝냄
             rem = rem & ~sel

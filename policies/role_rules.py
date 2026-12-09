@@ -50,7 +50,7 @@ def rule_rescue(sim, i, mask):
 
 def rule_explore(sim, i, mask):
     """utility 1 단계: 점수 (N_m / (n_m + 1)) / (d_im + 1)^α 최대 덩어리 (같으면 큰 덩어리 -> 슬롯 번호 -> 거리). α =
-    explore.order_dist_alpha, N_m = 덩어리 셀 수, n_m = 그룹의 다른 UAV 중 지금 그 덩어리를 맡은 수 (재결정하지 않는 기존 배정자 +
+    explore.order_dist_alpha, N_m = 덩어리 셀 수 (추정 담당 셀 제외), n_m = 그룹의 다른 UAV 중 지금 그 덩어리를 맡은 수 (재결정하지 않는 기존 배정자 +
     이번 이벤트 앞 차례 — 이번 1 단계를 기다리는 UAV 는 아직 덩어리가 없다), d = BFS 칸 수 (blob_dist, 도달 불가 덩어리는 맨 뒤)."""
     alpha = float(getattr(sim, "explore_cfg", {}).get("order_dist_alpha", 1.0))
     group = sim.groups[sim.comp[i]]
@@ -59,7 +59,7 @@ def rule_explore(sim, i, mask):
         if k >= len(mask) or not mask[k]:
             continue
         d = sim.blob_dist(i, cl)
-        size = len(cl.cell_set())
+        size = len(sim._blob_cells_for_split(sim.comp[i], cl))           # N_m = 추정 담당 셀을 뺀 셀 수
         n = sum(1 for j in group if j != i and sim.agents[j].mode is Mode.EXPLORE and sim.agents[j].blob == cl.id)
         score = -1.0 if d is None else (size / (n + 1)) / (d + 1) ** alpha
         key = (-score, -size, k, 10 ** 9 if d is None else d)

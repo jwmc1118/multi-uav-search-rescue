@@ -18,10 +18,10 @@ depot 은 노드가 아니다 (U 노드의 depot BFS 특징 · σ 의 depot 경�
               U 노드 = 현재 그룹 (linked 1) + 그룹 밖 UAV 기록 중 t_last 최근 순 상위 memory.max_nodes 개 (linked 0, 메모리 노드 —
               동률이면 UAV 번호 순, env/role/simulation.py memory_nodes)
     S (생존자, s_max)  x, y, 골든타임 경과 비율 min(t / τ, 1)                                                      = 3
-    F (frontier 덩어리, k_max)  p^f_m = c* 의 x, y, size_feat(셀 수) (C_ref = H + W)                                                = 3
+    F (frontier 덩어리, k_max)  p^f_m = c* 의 x, y, size_feat(추정 담당 셀을 뺀 셀 수) (C_ref = H + W)                         = 3
               c* = argmin_{c ∈ 덩어리 m 의 도달 가능 셀} BFS(i → c) — i = 이 그래프를 만드는 결정 UAV, BFS · 셀은 U–F 거리와
-              같은 장 (i 의 BFS 장, 추정 담당 셀을 뺀 덩어리 셀). 동률이면 셀 인덱스가 작은 쪽. 도달 가능 셀이 없으면 셀 평균
-              (fallback, info fpos_fallback). UAV 마다 자기 기준으로 계산하므로 같은 덩어리라도 UAV 마다 위치가 다르다
+              같은 장 (i 의 BFS 장, 추정 담당 셀을 뺀 덩어리 셀). 동률이면 셀 인덱스가 작은 쪽. 도달 가능 셀이 없으면 대표 셀
+              r(C_m) (fallback, info fpos_fallback). UAV 마다 자기 기준으로 계산하므로 같은 덩어리라도 UAV 마다 위치가 다르다
 그룹 context (노드 아님, 결정하는 UAV i 의 그룹 belief): c_i = [ρ_i, η_i, ν_i, t / T_max]                           = 4
     ρ 미발견 비율 (N_T - |D_i|) / N_T (D_i = i 의 지도에 들어온 생존자 ∪ 구조됨을 아는 생존자 — 미발견 상태로 만료된 생존자도 칸을
     보면 셈, 전역 발견은 보지 않음), η 미관측 비율 1 - (|K_i^free| + |K_i^obs|) / (N_r · N_c) (그룹 지식이 관측한 free · 장애물 셀
@@ -35,8 +35,8 @@ depot 은 노드가 아니다 (U 노드의 depot BFS 특징 · σ 의 depot 경�
          v = 1 칸 / step), s 가 l 의 현재 목표                                                                         = 3
     U–F  덩어리의 가장 가까운 셀까지 BFS, l 이 지금 배정된 덩어리 (연결 노드만)                                     = 2
     S–S  kNN (knn_k, k 번째와 동률 포함) Δx, Δy, BFS                                                                = 3
-    F–F  kNN Δx, Δy (두 덩어리의 p^f 차이), 가장 가까운 셀끼리 BFS                                                   = 3
-    S–F  생존자마다 가장 가까운 덩어리 kNN (같은 규칙) [p_m^f - p_k^s (2, p^f = 위 c*), 생존자에서 덩어리의 가장 가까운 셀까지 BFS]  = 3
+    F–F  kNN Δx, Δy (두 덩어리의 p^f 차이), 가장 가까운 셀끼리 BFS (ghost 제외)                                                  = 3
+    S–F  생존자마다 가장 가까운 덩어리 kNN (같은 규칙) [p_m^f - p_k^s (2, p^f = 위 c*), 생존자에서 덩어리의 가장 가까운 셀 (ghost 제외) 까지 BFS]  = 3
 메모리 노드의 특징 · U–U / U–S / U–F 간선은 마지막 기록 (위치, 용량, 역할, 목표 생존자 / 목표 위치, depot BFS, ω^g, t_last)
 값으로 계산 (σ = 기록된 위치 · 용량, BFS 는 지금 그룹 지도). 마스크 · 결정 순서 · ω^g · 이벤트에는 쓰지 않는다 (보상은 task 할당 충돌 판정에만, env/role/simulation.py _check_dup).
 네트워크 (models/role/net.py) — 세 네트워크 모두 노드 U · S · F, 관계 S→U, U→S, F→U, U→F, U→U, S→S, F→F, S→F, F→S (U–S, U–F 간선
@@ -44,8 +44,11 @@ depot 은 노드가 아니다 (U 노드의 depot BFS 특징 · σ 의 depot 경�
     역할 선택   logits = ξ_dec(h_i ‖ ξ_ctx(c_i)) -> 3
     rescue      후보 = S pointer attention (key 에 U–S 간선)
     explore     후보 = F pointer attention (key 에 U–F 간선). 1 단계만 — 2 단계 구간 배정은 env 의 거리 Hungarian
-목표 지점 g_l: RESCUE = 목표 생존자, EXPLORE = 세그먼트 medoid (없으면 goal 셀), RETURN = depot, 없으면 현재 위치
-(순차 디코딩 중 이번 이벤트에 1 단계를 고른 UAV 는 고른 덩어리의 p^f = 그 UAV 에게 가장 가까운 셀, rescue cbba 에서 RESCUE 를
+대표 셀 (측지 medoid, env/role/clusters.py geodesic_medoid): r(S) = argmin_{p∈S} Σ_{p'∈S} d_S(p, p') (d_S = S 의 셀만 지나는 8-연결
+BFS, 동률이면 셀 인덱스가 작은 쪽). 덩어리의 r(C_m) 은 추정 담당 셀을 뺀 셀 기준 (관측 k_rep).
+목표 지점 g_l: RESCUE = 목표 생존자, EXPLORE = r(자기 세그먼트) (세그먼트가 아직 없으면 고른 덩어리의 r(C_m), 그것도 없으면 goal 셀),
+RETURN = depot, 없으면 현재 위치 (env/role/simulation.py goal_point — 메모리 기록 goal 도 같은 값).
+(순차 디코딩 중 이번 이벤트에 1 단계를 고른 UAV 는 고른 덩어리의 r(C_m) (k_rep — 세그먼트 배정 전), rescue cbba 에서 RESCUE 를
 고른 UAV 는 생존자가 아직 없으므로 "목표 없음" = 현재 위치 · 목표 생존자 -1).
 S 노드 순서 (UAV 마다): i 의 할당 가능 후보 (아직 아무도 맡지 않음 · 시간 안에 닿음, 여유 시간 τ - t - d 작은 순 -> BFS 거리 -> 번호) 먼저 -> 나머지 아는 생존자
 (그룹이 맡음 / i 는 못 닿음, BFS 순), 최대 s_max. 할당 행동 = S 인덱스 (0 .. s_max - 1) 또는 s_max + F 인덱스.

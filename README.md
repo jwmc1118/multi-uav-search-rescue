@@ -269,11 +269,18 @@ python -m tests.role.test_stage_timer     # 결정 시간 단계 (배타 구간 
    - 후보 = 각 UAV 의 생존자 슬롯 (rescue_mask, s_max 개). 배정받지 못한 UAV 는 fallback: 탐색 가능하면 EXPLORE, 아니면 RETURN
      (role learn = `rescue_fallback`, 규칙 role = `rule_unassigned`).
 3. **탐색 1 단계** — EXPLORE 인 UAV (fallback 포함) 를 번호 순으로, 고를 때마다 담당 수 n_m 갱신:
-   utility = 점수 (N_m/(n_m+1))/(d_im+1)^α 최대 (`order_dist_alpha`, 동률 큰 덩어리 → 슬롯 → 거리),
+   utility = 점수 (N_m/(n_m+1))/(d_im+1)^α 최대 (N_m = 추정 담당 셀을 뺀 셀 수) (`order_dist_alpha`, 동률 큰 덩어리 → 슬롯 → 거리),
    minpos = MinPos (rank_im = 같은 그룹 EXPLORE UAV 중 d_jm < d_im 인 수, argmin (rank, d), 동률 슬롯 — 앞 차례 선택은 순위에 영향
    없음). learn 탐색과 같은 explore 마스크.
 4. **탐색 2 단계** (모든 결정이 끝난 뒤 한 번) — 덩어리 참여자 전원을 구간까지 BFS 거리 합 최소 1:1 Hungarian (seg_front 순서, goal 우대 없음).
 
+- 대표 셀 (측지 medoid, `env/role/clusters.py geodesic_medoid`): r(S) = argmin_{p∈S} Σ_{p'∈S} d_S(p, p') (d_S = S 의 셀만 지나는
+  8-연결 BFS, 동률이면 셀 인덱스가 작은 쪽). 세그먼트의 medoid (`cluster_medoid`, 분할 · rebalance 보정 뒤 다시 계산) 와 덩어리의
+  r(C_k) (`blob_rep`, 추정 담당 셀을 뺀 셀 기준) 가 모두 이 정의. 클러스터 값 (F 노드 위치 · 크기, U–F · F–F · S–F 거리, critic
+  nearest_cluster_dist · largest 크기, utility 의 N_m, r(C_k)) 은 추정 담당 셀 (ghost) 을 뺀 셀 기준 (덩어리 슬롯 순서 · k_max 자르기는
+  DBSCAN 덩어리 전체 크기 순) — F 노드 위치 = 결정 UAV 에게 가장 가까운 셀
+  (도달 가능 셀이 없으면 r(C_k)), UAV 목표 좌표 (goal_point · 메모리 기록 goal) = EXPLORE 면 r(자기 세그먼트), 세그먼트 배정 전
+  (순차 디코딩 중 1 단계만 고름) 이면 고른 덩어리의 r(C_k) (관측 `k_rep`).
 - 그룹 context c_i = [ρ, η, ν, t/T_max]: η = 1 − (그룹 지식이 관측한 free + 장애물 셀) / (맵 전체 셀 N_r · N_c) — 실제 free 셀 수를
   쓰지 않는다.
 - 메모리 노드 (학습: env.yaml `memory.enabled`, 실행: 모델 메타데이터): 끄면 그래프 U 노드 = 현재 그룹 멤버만, 메모리 기록 갱신 없음,

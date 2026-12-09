@@ -3,17 +3,20 @@
     blobs = frontier_clusters(frontier_mask, reachable=reach_mask)      # A-1 덩어리 (크기 내림차순, 전부)
     D = geodesic_matrix(cells)                                         # 덩어리 셀끼리 8-연결 측지 거리
     segs = partition(cells, k)                                         # A-5 구간 k 개 [(cells, medoid), ...]
+    r = geodesic_medoid(cells)                                         # 대표 셀 r(S)
 
 1) A-1 덩어리: frontier 셀 중 reachable (그룹 내 어떤 UAV 에서도 BFS 도달 가능) 만 남긴 뒤 DBSCAN.
    이웃 = 유클리드 거리 <= eps 인 격자 오프셋 (eps 1.5 -> 8-연결). 자기 포함 이웃 수 >= min_samples 면 core.
    core 에서 core 로 퍼지며 키우고, core 의 이웃인 non-core 셀은 border 로 붙인다. 나머지는 noise (버림).
    안전장치: 결과가 비었는데 frontier 셀이 있으면 (전부 noise) 8-연결 성분별로 묶는다 (deadlock 방지).
-2) 대표점 medoid = 셀 좌표 평균에 가장 가까운 실제 frontier 셀. 정렬 = 크기 내림차순, 동률이면 medoid 좌표 순.
+2) 대표 셀 (측지 medoid) r(S) = argmin_{p∈S} Σ_{p'∈S} d_S(p, p') — d_S = S 의 셀만 지나는 8-연결 BFS 거리, 동률이면 셀
+   인덱스 (row, col) 가 작은 쪽 (geodesic_medoid). 구간 medoid · F 노드 fallback 위치 · 목표 좌표 공통. 덩어리 정렬 = 크기
+   내림차순, 동률이면 가장 작은 셀 인덱스 순.
 3) A-5 구간 분할: 덩어리 셀만 지나는 8-연결 BFS 측지 거리로 k-medoids -> 구간마다 연결 성분 1 개로 보정
    (contiguous_labels) -> 크기 균형 보정 (balance_labels, 연결성 유지).
    초기 medoid = farthest-point (첫 점 = 측지 거리 합 최소 셀, 이후 기존 medoid 들에서 가장 먼 셀, 동률은 셀 좌표 순)
-   -> 할당 / medoid 갱신 (구간 안 측지 거리 합 최소 셀) 을 수렴할 때까지 (최대 iters 회) 반복. 결정적 (같은 입력 -> 같은 결과),
-   medoid 는 항상 실제 frontier 셀. 결과 구간 순서 = medoid 좌표 순.
+   -> 할당 / medoid 갱신 (구간 안 측지 거리 합 최소 셀) 을 수렴할 때까지 (최대 iters 회) 반복. 결정적 (같은 입력 -> 같은 결과).
+   반환 medoid = 보정이 끝난 각 구간의 r(S) (반복 상한 · 보정과 무관하게 정의와 같음). 결과 구간 순서 = medoid 좌표 순.
 """
 import math
 from dataclasses import dataclass, field
@@ -27,8 +30,7 @@ NEIGHBORS8 = [(dr, dc) for dr in (-1, 0, 1) for dc in (-1, 0, 1) if (dr, dc) != 
 
 @dataclass
 class Cluster:
-    cells: np.ndarray            # (m, 2) int (row, col)
-    medoid: tuple                # (row, col)
+    cells: np.ndarray            # (m, 2) int (row, col), 셀 인덱스 순
     id: int = -1                 # 덩어리 id (env 가 step 간 대응으로 붙인다, A-2)
     origin: str = "new"          # keep / split / merge / new (A-2 판정)
     parents: tuple = ()          # 대응된 이전 step 덩어리 id
@@ -80,12 +82,6 @@ def dbscan_grid(cells, eps=1.5, min_samples=3):
     return out
 
 
-def medoid(cells):
-    pts = np.asarray(cells, float)
-    k = int(np.argmin(((pts - pts.mean(0)) ** 2).sum(1)))
-    return int(cells[k][0]), int(cells[k][1])
-
-
 def frontier_clusters(frontier, eps=1.5, min_samples=3, k_max=None, reachable=None):
     """frontier (rows, cols) bool [& reachable] -> [Cluster] (크기 내림차순). k_max 를 주면 상위 k_max 개만."""
     mask = frontier if reachable is None else (frontier & reachable)
@@ -94,8 +90,8 @@ def frontier_clusters(frontier, eps=1.5, min_samples=3, k_max=None, reachable=No
     if not raw and cells:
         raw = dbscan_grid(cells, eps, 1)                     # 전부 noise -> 연결 성분 단위 (deadlock 방지)
     groups = [sorted(g) for g in raw]
-    out = [Cluster(np.asarray(g, int), medoid(g)) for g in groups]
-    out.sort(key=lambda cl: (-cl.size, cl.medoid))
+    out = [Cluster(np.asarray(g, int)) for g in groups]
+    out.sort(key=lambda cl: (-cl.size, tuple(cl.cells[0])))             # 동률이면 가장 작은 셀 인덱스 순
     return out if k_max is None else out[:k_max]
 
 
@@ -114,6 +110,22 @@ def geodesic_matrix(cells):
                 cols.append(j)
     g = coo_matrix((np.ones(len(rows)), (rows, cols)), shape=(n, n)).tocsr()
     return shortest_path(g, method="D", directed=False, unweighted=True)
+
+
+def geodesic_medoid(cells, D=None):
+    """대표 셀 r(S) = argmin_{p∈S} Σ_{p'∈S} d_S(p, p') (d_S = S 의 셀만 지나는 8-연결 BFS 거리, 동률이면 셀 인덱스 (row, col) 가
+    작은 쪽). D = cells 순서 그대로의 측지 행렬 (geodesic_matrix(cells)) 이 있으면 재사용. 끊긴 쌍 (inf) 은 kmedoids 와 같은 큰 값.
+    빈 cells 는 None."""
+    cells = [tuple(map(int, c)) for c in cells]
+    if not cells:
+        return None
+    if len(cells) == 1:
+        return cells[0]
+    D = geodesic_matrix(cells) if D is None else D
+    fin = np.isfinite(D)
+    big = float(D[fin].max()) + 1.0 if fin.any() else 1.0
+    s = np.where(fin, D, big * 4).sum(1)
+    return cells[min(range(len(cells)), key=lambda k: (s[k], cells[k]))]
 
 
 def kmedoids(D, k, iters=10, init=None):
@@ -249,10 +261,12 @@ def balance_labels(cells, labels, meds, D, target_cv=0.25):
 
 def partition(cells, k, D=None, iters=10, init=None):
     """덩어리 셀을 측지 k-medoids 로 k 구간 -> [(cells tuple, medoid (r, c)), ...] (medoid 좌표 순). 빈 구간 없음.
+    medoid = 연결 성분 · 크기 균형 보정이 끝난 각 구간의 대표 셀 r(구간) (geodesic_medoid — 구간 셀만 지나는 측지 거리).
+    k <= 1 이면 덩어리 전체 1 구간 (r = geodesic_medoid(cells, D), D = 정렬된 cells 순서의 측지 행렬).
     init = 초기 medoid 셀 목록 (warm start, cells 안의 셀; 모자라면 farthest-point)."""
     cells = sorted(tuple(map(int, c)) for c in cells)
     if k <= 1 or len(cells) <= 1:
-        return [(tuple(cells), medoid(cells))] if cells else []
+        return [(tuple(cells), geodesic_medoid(cells, D))] if cells else []
     D = geodesic_matrix(cells) if D is None else D
     index = {c: n for n, c in enumerate(cells)}
     seeds = [index[tuple(c)] for c in (init or []) if tuple(c) in index]
@@ -260,9 +274,9 @@ def partition(cells, k, D=None, iters=10, init=None):
     labels = contiguous_labels(cells, labels, meds)                # 구간마다 연결 성분 1 개
     labels = balance_labels(cells, labels, meds, D)                # 크기 균형 (연결성 유지)
     out = []
-    for j, m in enumerate(meds):
+    for j in range(len(meds)):
         seg = tuple(c for c, l in zip(cells, labels) if l == j)
         if seg:
-            out.append((seg, cells[m]))
+            out.append((seg, geodesic_medoid(seg)))                    # 보정 뒤 구간의 r(S) (구간 셀만 지나는 측지)
     out.sort(key=lambda s: s[1])
     return out
