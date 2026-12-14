@@ -1,4 +1,5 @@
-"""학습 중 주기적 결정적 평가 — 고정 seed (main_mc 와 같은 seed 0..n-1), 모든 네트워크 (role / rescue / explore) argmax 행동.
+"""학습 중 주기적 결정적 평가 — 고정 seed 0..n-1 (main_mc 와 같은 seed 설정 방식, main_mc 평가 seed 는 mc.yaml seed_start 부터라 겹치지
+않음), 모든 네트워크 (role / rescue / explore) argmax 행동.
 
 training/callbacks.py RoleCallbacks.on_train_result 가 eval.every iteration 마다 driver (local worker) 의 policy 로 부른다.
 학습 중인 모델만 실행한다 (기준선 정책은 실행하지 않음 — 기준선 구조율은 env.yaml eval.baselines 의 숫자).

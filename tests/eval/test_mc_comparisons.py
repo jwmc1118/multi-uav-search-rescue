@@ -13,8 +13,13 @@
 [7] scale: scale_settings (모르는 키 · rules 빠짐 / 모르는 항목 / 모르는 규칙 / n_hop 밖의 max · 0 이하 / 중복 배율 · methods 에
     없는 이름 · 지표 사전에 없는 지표 · 짝이 scale.methods 밖 · scale.figures 항목 오류 -> ValueError, 실행하지 않은 방법은 경고하고
     뺌 (그림 methods 에서도), per_seed 지표 = metrics ∪ 그림 지표, figures 없으면 그림 없음), scale_env (k = 1 은
-    평가 env 값 그대로, k = 4 는 mc.yaml rules 대로 — n_hop max = n_uav - 1, capacity · sensor_range · comm_range sqrt 도 적용)
+    평가 env 값 그대로, k = 4 는 mc.yaml rules 대로 — n_hop max = n_uav - 1, 메모리 노드 상한 max_nodes = round(3 √k) 자연수 (검사도 학습 값 x 규칙),
+    capacity · sensor_range · comm_range sqrt 도 적용)
 [8] 학습 seed: env_seed (워커 · env 번호끼리 겹치지 않음, env 0 = seed + 워커 = RLlib 규칙), seed_text (기록 / null / 미기록)
+[9] 평가 seed: eval_seeds = seed_start .. seed_start + n - 1 (기본 0, mc.yaml seed_start 10 이면 학습 best 선택 seed 0 .. eval.n_seeds - 1
+    과 겹치지 않음, 0 이상 정수가 아니면 ValueError). 충돌 그림: comparisons figures 에 conflict 허용 · 세 비교 모두 conflict 포함,
+    per_seed 지표에 CONFLICT_METRICS 포함, fig_conflict 가 PDF · PNG · CSV 를 저장, sweep.conflict_metrics (mc.yaml 값 · 지표 사전에
+    없으면 ValueError)
 """
 import os
 
@@ -142,6 +147,17 @@ def main():
                                                                4 * base["cluster"]["k_max"], 800, 200, 4 * len(base["agents"]) - 1,
                                                                base["agents"][0]["comm_range"], base["capacity"]), v4
     assert e4["num_targets"] == [4 * x for x in base["num_targets"]] and e4["cluster"]["k_max"] == v4["k_max"]
+    n0 = base["memory"]["max_nodes"]                                                 # 메모리 노드 상한: 규칙 sqrt -> round(n0 √k) 자연수
+    assert rules["max_nodes"] == "sqrt" and e1["memory"]["max_nodes"] == n0 and v4["max_nodes"] == e4["memory"]["max_nodes"] == 2 * n0
+    for kk, want in ((2, 4), (3, 5), (9, 9), (0.01, 1)):                            # 3 √2 = 4.24 -> 4, 3 √3 = 5.20 -> 5, 최소 1
+        ek, vk = compare.scale_env(base, kk, dict(rules, num_targets="none", max_targets="none", target_golden_time="none",
+                                                  max_episode_len="none"), bases)
+        assert vk["max_nodes"] == ek["memory"]["max_nodes"] == want and isinstance(vk["max_nodes"], int), (kk, vk["max_nodes"])
+    pol = [{"label": "m#0", "model": "m", "memory": True, "t_age": 400.0, "max_nodes": n0}]
+    m4 = lambda item, v: compare.scale_value(int(v), compare.scale_factor(rules[item], 4))
+    compare.check_memory_cfg(pol, e4, m4)                                            # 학습 3 x √4 == 평가 6, T_age 400 x 2 == 800
+    pol800 = [dict(pol[0], t_age=800.0)]                                            # T_age 는 맞추고 max_nodes 만 3 vs 6
+    _raises(lambda: compare.check_memory_cfg(pol800, e4), ValueError, "max_nodes")   # 규칙 없이 비교하면 다름
     from env.role.simulation import t_age_of
     assert t_age_of(e4) == 800 and len(e4["agents"]) == v4["n_uav"]                 # 실제 T_age (null 이면 max_episode_len 800)
     e5, _ = compare.scale_env(base, 4, dict(rules, T_age="none"), bases)            # 규칙 none -> 400 (!= max_episode_len 800) 명시
@@ -158,6 +174,36 @@ def main():
     assert len(seeds) == 44 and env_seed(7, 3, 0) == 10 and env_seed(0, 1, 1) != env_seed(1, 1, 1)
     assert (seed_text(True, 0), seed_text(True, None), seed_text(False, None)) == ("seed 0", "seed null", "seed 미기록")
     print("[8] env_seed distinct over workers x envs (env 0 = seed + worker), seed_text recorded / null / missing")
+
+    import tempfile
+    import yaml
+    from mc_evaluation import plots
+    from training.config_loader import load_config
+    mc = yaml.safe_load(open(os.path.join(main_mc.ROOT, "mc_evaluation", "config", "mc.yaml")))
+    assert main_mc.eval_seeds({}, 3) == [0, 1, 2] and main_mc.eval_seeds({"seed_start": 10}, 3) == [10, 11, 12]
+    for bad in (-1, 1.5, "10", True):
+        _raises(lambda: main_mc.eval_seeds({"seed_start": bad}, 3), ValueError, "seed_start")
+    n_train_eval = int(load_config()["eval"]["n_seeds"])
+    seeds = main_mc.eval_seeds(mc, mc["n_seeds"])
+    assert mc["seed_start"] == 10 and min(seeds) >= n_train_eval, (mc["seed_start"], n_train_eval)   # best 선택 seed 와 안 겹침
+    assert all("conflict" in c["figures"] for c in mc["comparisons"]) and "conflict" in compare.FIGURES
+    assert set(plots.CONFLICT_METRICS) <= set(main_mc._metrics(mc, []))
+    ms2 = [{"name": "x", "label": "X", "no_model": True}, {"name": "y", "label": "Y", "no_model": False}]
+    summ = [{"policy": n, "metric": k, "mean": 2.0 + i, "ci_lo": 1.5 + i, "ci_hi": 2.5 + i}
+            for i, n in enumerate(("x", "y")) for k in plots.CONFLICT_METRICS]
+    tm = {k: {"x": [2.0], "y": [2.8, 3.2]} for k in plots.CONFLICT_METRICS}
+    from eval_common.paper_style import method_styles
+    with tempfile.TemporaryDirectory() as d:
+        files = plots.fig_conflict({"id": "c", "methods": ["x", "y"], "pairs": [("y", "x")]}, summ, tm, ms2,
+                                   method_styles(["x", "y"], None), d, dpi=50)
+        assert sorted(os.path.basename(f) for f in files) == ["fig_conflict.csv", "fig_conflict.pdf", "fig_conflict.png"], files
+        assert all(os.path.getsize(f) > 0 for f in files)
+    _, _, conflict, _ = main_mc.sweep_params(mc, [m["name"] for m in mc["methods"]], [])
+    assert conflict == list(plots.CONFLICT_METRICS), conflict
+    _raises(lambda: main_mc.sweep_params(dict(mc, sweep=dict(mc["sweep"], conflict_metrics=["foo"])), [], []), ValueError,
+            "conflict_metrics")
+    print(f"[9] eval seeds {seeds[0]}..{seeds[-1]} (seed_start 10, training best-selection seeds 0..{n_train_eval - 1} disjoint); "
+          f"conflict figure in all comparisons + fig_conflict saved; sweep conflict_metrics {conflict}")
     print("test_mc_comparisons: all ok")
 
 

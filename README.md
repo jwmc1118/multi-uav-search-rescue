@@ -122,8 +122,9 @@ python main_gui.py --source saved --combo learn_cbba_utility --model model_v01
 python main_gui.py --source training --run <run 폴더> --checkpoint best
 
 # Monte Carlo 비교 (CPU 로 충분: CUDA_VISIBLE_DEVICES="", --workers 기본 = 코어 수 - 2) — 방법 · 비교 · seed 는 mc_evaluation/config/mc.yaml
-python main_mc.py                                                    # mc.yaml methods 를 한 번 실행 -> comparisons 마다 표 · 그림 (seed 기본 100)
+python main_mc.py                                                    # mc.yaml methods 를 한 번 실행 -> comparisons 마다 표 · 그림 (평가 seed 10 .. 109 = seed_start · n_seeds — 학습 중 best 선택 seed 0 .. 9 와 겹치지 않음)
 python main_mc.py --n_seeds 3 --tag quick --workers 8
+python main_mc.py --seed_start 200                                   # 평가 seed 200 .. 200 + n_seeds - 1
 python main_mc.py --replot results/mc_evaluation/<결과 폴더>          # 저장된 per_seed.csv · progress.csv 로 표 · 그림만 다시 (비교 · 그림 · style · label 은 지금 mc.yaml)
 python main_mc.py --sweep                                            # mc.yaml sweep (UAV 수 · 생존자 수 · 골든타임 배율 · 통신 범위)
 python main_mc.py --timing --tag cpu                                 # mc.yaml timing: 결정 시간 측정 (워커 1 · torch 스레드 1, 단계별)
@@ -133,8 +134,9 @@ python main_mc.py --scale --workers 16                               # mc.yaml s
 규모 확장 (`--scale`, `mc_evaluation/compare.py scale_env`): 학습한 모델을 다시 학습하지 않고 면적 배율 k 의 문제에 적용한다.
 `scale.rules` 로 항목마다 규칙을 정한다 — `k` = round(k x 기준), `sqrt` = round(√k x 기준), `none` = 그대로, `max` = n_hop 전용
 (n_uav − 1). 항목 (전부 있어야 함): n_uav · num_targets · max_targets · rows · cols · target_golden_time · max_episode_len ·
-comm_range · sensor_range · capacity · s_max · k_max · T_age · d_max · n_hop. 정수 항목 반올림 (최솟값 1), 범위는 양끝에 각각.
-기준 (k = 1) = 평가 env yaml, 단 d_max · T_age 는 학습 모델 메타데이터 값 (메모리 모델의 T_age 검사는 학습 T_age x 규칙과 비교).
+comm_range · sensor_range · capacity · s_max · k_max · T_age · max_nodes · d_max · n_hop. 정수 항목 반올림 (최솟값 1), 범위는 양끝에 각각.
+기준 (k = 1) = 평가 env yaml, 단 d_max · T_age · max_nodes 는 학습 모델 메타데이터 값 (메모리 모델의 T_age · max_nodes 검사는 학습 값 x
+규칙과 비교 — max_nodes 규칙 sqrt 면 메모리 노드 상한 = round(3 √k) 자연수, k = 2 · 4 에서 4 · 6).
 UAV 는 첫 UAV 설정 복제 후 comm_range · sensor_range. s_max · k_max 는 모델 파라미터와 무관 (S · F 노드는 attention 집계 + 포인터,
 K 크기의 층이 없음 — `cluster.k_max` 도 FREE_KEYS). 거리 특징 d / d_max 는 1 에서 잘린다 (`dist_clip_frac`).
 결과: `scale_values.md` (배율별 실제 값 · 규칙), `table_scale` (방법 x 배율 x 지표, 평균 [95% CI] + 학습 seed std),
@@ -155,7 +157,7 @@ mc.yaml `methods`: name (조합 이름 `learn_<rescue>_<explore>[_nomem]` / `<ll
 짝은 같은 색 계열). `comparisons` = 논문 비교 (id · title · methods · pairs · table · figures) — methods 에 없는 이름은 에러, 모든 비교의
 방법을 합쳐 한 번만 시뮬레이션한다:
 
-| id | 비교 | 표 지표 (그림은 세 비교 모두 paired_bar · explored_bar · cumulative · roles · expire_cause) |
+| id | 비교 | 표 지표 (그림은 세 비교 모두 paired_bar · explored_bar · cumulative · roles · expire_cause · conflict) |
 |---|---|---|
 | c1_role | learn_cbba_utility 대 cbba_utility, learn_llf_minpos 대 llf_minpos (role 학습 효과) | 구조 · 만료 · 발견 · 발견 시간 · 구조 시간 |
 | c2_joint | learn_learn_learn 대 learn_cbba_utility 대 learn_llf_minpos (하위 계층 동시 학습) | 발견 · 구조 · 만료 (원인) · 시간 · 동시 추격 |
@@ -312,7 +314,7 @@ results/
 ├── mc_evaluation/<YYYYMMDD_HHMMSS>_<tag>/     ← main_mc.py
 │   ├── tables/<비교 id>_main.{csv,md,tex}       ← 비교의 방법 x 표 지표: 평균 [95% CI] + 학습 seed 간 표준편차 (tex: booktabs, 가장 좋은 값 굵게)
 │   ├── tables/<비교 id>_pairs.{csv,md,tex}      ← 짝 x 표 지표: 차이 · 95% bootstrap CI · 승무패 · Wilcoxon p · 학습 seed Welch CI · 분리 여부
-│   ├── figures/<비교 id>/fig_{paired_bar,explored_bar,roles,cumulative,expire_cause}.pdf|png|csv   ← 비교의 figures
+│   ├── figures/<비교 id>/fig_{paired_bar,explored_bar,roles,cumulative,expire_cause,conflict}.pdf|png|csv   ← 비교의 figures
 │   ├── table_all.{csv,md}                        ← 부록: 모든 방법 x 지표 (구조율 · 만료 수 · 시간 · 동시 추격 · 결정 시간 · CBBA · fallback),
 │   │                                               평균 ± 표준편차 (+ 학습 seed 열), 결정 시간 각주 (병렬 실행 값 — 비교는 --timing)
 │   ├── per_seed.csv / progress.csv               ← 정책 (방법 · 학습 seed) x 평가 seed 원자료 · 진행률 10 % 구간 (캐시 — --replot)

@@ -50,7 +50,7 @@ methods:
     label: L-Role + LLF + MinPos
     models:
       - marl_models/best_model/learn_llf_minpos/model_v01
-      - marl_models/best_model/learn_llf_minpos/model_v02
+      # - marl_models/best_model/learn_llf_minpos/model_v02
       # - marl_models/best_model/learn_llf_minpos/model_v03
       # - marl_models/best_model/learn_llf_minpos/model_v04
       # - marl_models/best_model/learn_llf_minpos/model_v05
@@ -76,30 +76,33 @@ style:                          # 방법별 고정 스타일 (모든 그림): co
   llf_minpos:              {color: "#A6DBA0", linestyle: ":", hatch: "///", marker: D}     # 초록 연한 톤 + 빗금
 
 comparisons:                    # 논문 비교 — 모든 비교의 방법을 합쳐 한 번만 시뮬레이션. methods 에 없는 이름은 에러
-  # table = 표 지표 (이름은 eval_common/paper_style.py LABEL, 좋은 방향 BETTER), figures = paired_bar (구조율) | explored_bar (탐색 비율) | roles | cumulative | expire_cause
+  # table = 표 지표 (이름은 eval_common/paper_style.py LABEL, 좋은 방향 BETTER), figures = paired_bar (구조율) | explored_bar (탐색 비율) | roles | cumulative | expire_cause |
+  #   conflict (구조 할당 충돌: 동시 추격 · 헛걸음 · 낭비 step · 보상 기준 충돌 — mc_evaluation/plots.py CONFLICT_METRICS)
   # pairs = [A, B] 짝 비교 (A − B, A 가 좋은 쪽이 win)
-  - id: c1_role
-    title: Effect of learned role selection
-    methods: [cbba_utility, learn_cbba_utility, llf_minpos, learn_llf_minpos]
-    pairs: [[learn_cbba_utility, cbba_utility], [learn_llf_minpos, llf_minpos]]
-    table: [rescue_rate, expire_rate, discover_rate, discover_time_mean, discover_to_rescue_mean]
-    figures: [paired_bar, explored_bar, cumulative, roles, expire_cause]
-  - id: c2_joint
-    title: Effect of jointly learned allocation
-    methods: [learn_learn_learn, learn_cbba_utility, learn_llf_minpos]
-    pairs: [[learn_learn_learn, learn_cbba_utility], [learn_learn_learn, learn_llf_minpos]]
-    table: [discover_rate, rescue_rate, expire_rate, expire_undiscovered_rate, expire_unassigned_rate,
-            discover_time_mean, discover_to_rescue_mean, conflict_concurrent]
-    figures: [paired_bar, explored_bar, cumulative, roles, expire_cause]
+  # - id: c1_role
+  #   title: Effect of learned role selection
+  #   methods: [cbba_utility, learn_cbba_utility, llf_minpos, learn_llf_minpos]
+  #   pairs: [[learn_cbba_utility, cbba_utility], [learn_llf_minpos, llf_minpos]]
+  #   table: [rescue_rate, expire_rate, discover_rate, discover_time_mean, discover_to_rescue_mean]
+  #   figures: [paired_bar, explored_bar, cumulative, roles, expire_cause, conflict]
+  # - id: c2_joint
+  #   title: Effect of jointly learned allocation
+  #   methods: [learn_learn_learn, learn_cbba_utility, learn_llf_minpos]
+  #   pairs: [[learn_learn_learn, learn_cbba_utility], [learn_learn_learn, learn_llf_minpos]]
+  #   table: [discover_rate, rescue_rate, expire_rate, expire_undiscovered_rate, expire_unassigned_rate,
+  #           discover_time_mean, discover_to_rescue_mean, conflict_concurrent]
+  #   figures: [paired_bar, explored_bar, cumulative, roles, expire_cause, conflict]
   - id: c3_memory
     title: Effect of memory nodes
     methods: [learn_learn_learn, learn_learn_learn_nomem]
     pairs: [[learn_learn_learn, learn_learn_learn_nomem]]
     table: [rescue_rate, expire_rate, expire_undiscovered_rate, expire_unassigned_rate,
             discover_rate, conflict_concurrent_cross_group, wasted_trips]
-    figures: [paired_bar, explored_bar, cumulative, roles, expire_cause]
+    figures: [paired_bar, explored_bar, cumulative, roles, expire_cause, conflict]
 
-n_seeds: 100                    # 평가 seed 0 .. n_seeds - 1 (모든 방법이 같은 seed 집합 = 같은 초기 상태). CLI --n_seeds
+n_seeds: 100                    # 평가 seed seed_start .. seed_start + n_seeds - 1 (모든 방법이 같은 seed 집합 = 같은 초기 상태). CLI --n_seeds
+seed_start: 10                  # 첫 평가 seed (기본 비교 · sweep · scale · timing 공통). 학습 중 best 선택 평가 (training/config/env.yaml
+                                #   eval.n_seeds 10 = seed 0 .. 9) 와 겹치지 않게 10 부터. CLI --seed_start
 mode: greedy                    # 모델 행동 선택: greedy (모든 네트워크 argmax) | sample (학습 때와 같은 확률 정책)
 tag: mc                         # 결과 폴더 이름 꼬리
 workers: null                   # 병렬 워커 수 ((정책 × seed) 작업, CPU, torch 스레드 1). null = CPU 코어 수 - 2 (최소 1). CLI --workers
@@ -197,38 +200,40 @@ figures:
   dpi: 300                      # PNG 해상도 (PDF 는 벡터)
 
 sweep:                          # 시나리오 스윕 (python main_mc.py --sweep, 평가 전용) — param 하나씩 바꾸고 나머지는 평가 yaml 그대로
-  n_seeds: 50                   # 값마다 평가 seed 0 .. n_seeds - 1
+  n_seeds: 50                   # 값마다 평가 seed seed_start .. seed_start + n_seeds - 1
   params:                       # param: {values, methods, metrics} (mc_evaluation/compare.py SWEEP_PARAMS, 값이 빈 param 은 건너뜀)
                                 #   metrics = 그림 패널 · 표 열 지표 (기본 [rescue_rate], 이름 = eval_common/paper_style.py LABEL).
                                 #   그림에 학습 조건 값 (모델 메타데이터 env) 을 세로 점선 (범위면 옅은 음영) 으로 표시
-    golden_time_scale: {values: [0.4, 0.5, 0.6, 0.7, 0.85, 1.0],          # target_golden_time 배율 (최댓값 <= max_episode_len)
+    golden_time_scale: {values: [],          # target_golden_time 배율 (최댓값 <= max_episode_len)
                         methods: [learn_learn_learn, learn_cbba_utility, learn_llf_minpos],
                         metrics: [rescue_rate, rescue_over_ub, expired]}
-    n_survivors:       {values: [50, 70, 100, 120, 150],                         # num_targets (+ max_targets), 학습 [20, 50]
+    n_survivors:       {values: [],                         # num_targets (+ max_targets), 학습 [20, 50]
                         methods: [learn_learn_learn, learn_cbba_utility, learn_llf_minpos],
                         metrics: [rescue_rate, discover_rate]}
-    n_uav:             {values: [3, 4, 5, 6, 7],                             # agents 목록 길이 (첫 UAV 복제), 학습 5
+    n_uav:             {values: [],                             # agents 목록 길이 (첫 UAV 복제), 학습 5
                         methods: [learn_learn_learn, learn_cbba_utility, learn_llf_minpos],
                         metrics: [rescue_rate]}
-    comm_range:        {values: [5, 7, 10, 20, 30, 50, 70],                        # agents[*].comm_range, 학습 10
+    comm_range:        {values: [5, 7, 10, 20, 30, 50],                        # agents[*].comm_range, 학습 10
                         methods: [learn_learn_learn, learn_learn_learn_nomem],
                         metrics: [rescue_rate, discover_rate, expire_unassigned_rate]}
+  conflict_metrics: [conflict_concurrent, wasted_trips, wasted_steps, conflict_reward]   # param 마다 충돌 그림
+                                #   figures/fig_sweep_<param>_conflict (같은 형식, 표에는 안 들어감). 없으면 충돌 그림 없음
   combined:                     # 논문용 묶음 그림 figures/<name>: params 의 같은 metric 을 한 줄 패널로 (범례 하나, 색 = style) —
                                 #   metric 은 각 param 의 metrics 에 있어야 함
     - {name: c2_sweep, params: [golden_time_scale, n_survivors, n_uav], metric: rescue_rate}
 
 timing:                         # 결정 시간 측정 (python main_mc.py --timing) — 워커 1 개 · torch 스레드 1 개 (다른 값이면 에러), 재결정
                                 #   이벤트마다 단계별 ms (env/role/stage_timer.py) -> timing_per_event.csv · tables/compute · fig_compute_breakdown
-  n_seeds: 20                   # 평가 seed 0 .. n_seeds - 1
+  n_seeds: 20                   # 평가 seed seed_start .. seed_start + n_seeds - 1
   methods: null                 # 측정할 방법 (null = methods 전부)
 
 scale:                          # 규모 확장 평가 (python main_mc.py --scale) — 학습한 모델을 다시 학습하지 않고 (zero-shot) 더 큰 문제에.
                                 #   면적 배율 k, 항목마다 rules: k = round(k x 기준), sqrt = round(√k x 기준), none = 기준 그대로,
                                 #   max = n_hop 전용 (n_uav - 1, 연결된 UAV 전부가 한 hop 범위). 정수 항목 반올림 (최솟값 1), 범위는 양끝에
-                                #   각각. 기준 (k = 1) = 평가 env yaml, 단 d_max · T_age 는 학습 모델 메타데이터 값.
+                                #   각각. 기준 (k = 1) = 평가 env yaml, 단 d_max · T_age · max_nodes 는 학습 모델 메타데이터 값.
                                 #   rules 항목은 전부 있어야 함 (빠짐 · 모르는 항목 · 모르는 규칙 · n_hop 밖의 max 는 에러) —
                                 #   mc_evaluation/compare.py scale_env
-  n_seeds: 30                   # 배율마다 평가 seed 0 .. n_seeds - 1
+  n_seeds: 30                   # 배율마다 평가 seed seed_start .. seed_start + n_seeds - 1
   values: [1, 2, 4]             # 면적 배율 k
   rules:
     n_uav: k                    # UAV 수 (첫 UAV 설정 복제)
@@ -244,6 +249,8 @@ scale:                          # 규모 확장 평가 (python main_mc.py --scal
     s_max: k                    # S 노드 수 (모델 파라미터와 무관)
     k_max: k                    # F 노드 수 (모델 파라미터와 무관 — K 크기의 층 없음)
     T_age: sqrt                 # 메모리 노드 age 정규화 (기준 = 학습 모델 값, 메모리 모델의 T_age 검사도 이 값과 비교)
+    max_nodes: sqrt             # 그래프 메모리 노드 상한 memory.max_nodes (기준 = 학습 모델 값 3, √k 배 후 반올림한 자연수 (최소 1) —
+                                #   k = 1, 2, 4 -> 3, 4, 6. 검사도 이 값과 비교)
     d_max: sqrt                 # 거리 특징 정규화 (기준 = 학습 모델 값, 1 을 넘으면 잘림 — dist_clip_frac)
     n_hop: max                  # 통신 hop 수
   methods: [learn_learn_learn, learn_learn_learn_nomem, learn_cbba_utility, learn_llf_minpos,
@@ -259,6 +266,7 @@ scale:                          # 규모 확장 평가 (python main_mc.py --scal
     - {name: fig_scale_discover, metrics: [discover_rate, expire_undiscovered_rate, expire_unassigned_rate]}
     - {name: fig_scale_trunc, metrics: [trunc_frac_S, trunc_frac_K, dist_clip_frac], methods: learned}
     - {name: fig_scale_drop, metrics: [dropped_urgent_S, best_dropped_S, decision_ms]}
+    - {name: fig_scale_conflict, metrics: [conflict_concurrent, wasted_trips, wasted_steps, conflict_reward]}   # 구조 할당 충돌
   pairs: [[learn_learn_learn, learn_cbba_utility], [learn_learn_learn, learn_llf_minpos],
           [learn_learn_learn, cbba_utility], [learn_learn_learn, llf_minpos],
           [learn_learn_learn, learn_learn_learn_nomem]]

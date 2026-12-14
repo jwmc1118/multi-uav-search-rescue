@@ -10,10 +10,13 @@ figures/<비교 id>/ 에 그 비교의 figures 를 그린다. 방법 색 · 선 
     roles          진행률 구간별 EXPLORE / RESCUE / RETURN 비율 (실제 실행된 역할) 누적 영역, 방법마다 패널 하나. 짝이 방법을 겹치지 않게
                    나누면 (C1) 행 = 짝, 열 = (B, A), 아니면 한 줄
     cumulative     누적 발견 (점선) · 누적 구조 (실선) 비율, 평균 ± 95% bootstrap CI 음영, 방법당 색 하나
+    conflict       구조 할당 충돌 (CONFLICT_METRICS — 동시 추격 · 헛걸음 · 낭비 step · 보상 기준 충돌, 에피소드당 횟수) 패널 한 줄,
+                   패널마다 방법별 막대 평균 ± 95% bootstrap CI + 학습 seed 별 평균 점, 범례 하나 (fig_conflict)
     expire_cause   방법마다 가로 누적 막대: 미발견 만료 / 발견 후 미배정 만료 / 배정 후 만료 (N_T 대비 %). 모든 방법에서 0 인 원인은
                    범례 · 막대에서 빼고 그림 아래 각주 ("... = 0 for all methods")
     fig_sweep      스윕: param 마다 sweep.params metrics 지표별 패널 (한 줄), x = param 값, y = 평균 ± 95% bootstrap CI 음영, 방법별
-                   곡선, 학습 조건 값 (모델 메타데이터 env) = 세로 점선 / 범위면 옅은 음영 (figures/fig_sweep_<param>)
+                   곡선, 학습 조건 값 (모델 메타데이터 env) = 세로 점선 / 범위면 옅은 음영 (figures/fig_sweep_<param>) — sweep.conflict_metrics
+                   가 있으면 같은 형식의 충돌 그림 figures/fig_sweep_<param>_conflict
     fig_sweep_combined   sweep.combined: 지정 param 들의 같은 지표를 한 줄 패널로 (y 축 공유, 범례 하나 — 논문용, figures/<name>)
     fig_scale      --scale: mc.yaml scale.figures 의 그림마다 (figures/<name>) 패널 = 그 그림의 metrics (한 줄), x = 면적 배율 k
                    (범주 축 — 배율 순서), 평균 ± 95% CI 음영, 색 = style, 학습 조건 k = 1 은 세로 점선
@@ -33,6 +36,7 @@ ROLE_KEYS = ("explore", "rescue", "return")
 STAGE_COLORS = {"belief": "#BDBDBD", "dist": "#4292C6", "frontier": "#9ECAE1", "obs_gnn": "#FD8D3C", "infer": "#E6550D",
                 "assign": "#31A354", "explore": "#A1D99B"}       # 결정 시간 단계 (관측 = 주황 계열, 할당 · 탐색 = 초록 계열)
 BAR_FIGURES = {"paired_bar": ("rescue_rate", "fig_paired_bar"), "explored_bar": ("explored", "fig_explored_bar")}   # 막대 그림 -> (지표, 파일)
+CONFLICT_METRICS = ("conflict_concurrent", "wasted_trips", "wasted_steps", "conflict_reward")   # conflict 그림 패널 (에피소드당 횟수)
 
 
 def _by(methods):
@@ -192,6 +196,38 @@ def fig_expire_cause(comp, summary, methods, sty, out, width="single", dpi=300):
     return ps.save(fig, os.path.join(out, "fig_expire_cause"), data, dpi)
 
 
+def fig_conflict(comp, summary, tmeans, methods, sty, out, dpi=300):
+    """figures/<비교 id>/fig_conflict — CONFLICT_METRICS 마다 패널 (한 줄), 패널마다 비교의 방법별 막대 평균 ± 95% bootstrap CI (평가
+    seed) + 학습 seed 별 평균 점 (모델 없는 방법은 점 없음), 범례 하나. tmeans = {지표: {방법: 학습 seed 별 평균}}."""
+    by = _by(methods)
+    names = comp["methods"]
+    get = {(r["policy"], r["metric"]): r for r in summary}
+    fig, axes = ps.figure("double", 2.2, ncols=len(CONFLICT_METRICS), squeeze=False)
+    data = []
+    for ax, k in zip(axes[0], CONFLICT_METRICS):
+        top = 0.0
+        for x, n in enumerate(names):
+            r, st = get.get((n, k)), sty[n]
+            if r is None:
+                continue
+            ax.bar([x], [r["mean"]], width=0.7, color=st["color"], hatch=st["hatch"], edgecolor="0.25", linewidth=0.5,
+                   yerr=[[r["mean"] - r["ci_lo"]], [r["ci_hi"] - r["mean"]]], error_kw={"elinewidth": 0.8, "capsize": 2},
+                   label=by[n]["label"])
+            pts = [] if by[n]["no_model"] else [v for v in tmeans[k].get(n, []) if v == v]
+            if pts:
+                jit = np.linspace(-0.15, 0.15, len(pts)) if len(pts) > 1 else [0.0]
+                ax.scatter(np.asarray(jit) + x, pts, s=6, color="black", zorder=3, linewidths=0)
+            top = max([top, r["ci_hi"]] + pts)
+            data.append({"metric": k, "method": n, "label": by[n]["label"], "mean": r["mean"], "ci_lo": r["ci_lo"],
+                         "ci_hi": r["ci_hi"], "train_seed_means": ";".join(f"{v:.6f}" for v in pts)})
+        ax.set_title(LABEL.get(k, k), fontsize=7)
+        ax.set_xticks([])
+        ax.grid(axis="x", visible=False)
+        ax.set_ylim(0, max(1.0, top * 1.15))
+    fig.legend(*axes[0][0].get_legend_handles_labels(), loc="outside upper center", ncol=len(names), fontsize=6)
+    return ps.save(fig, os.path.join(out, "fig_conflict"), data, dpi)
+
+
 def make_comparison(comp, summary, pstats, tmeans, methods, sty, out_dir, fig_cfg):
     """비교 하나의 그림 (comp["figures"]) -> figures/<id>/. tmeans = {지표: {방법: 학습 seed 별 평균}}. 반환 저장 파일 목록."""
     fdir = os.path.join(out_dir, "figures", comp["id"])
@@ -207,6 +243,8 @@ def make_comparison(comp, summary, pstats, tmeans, methods, sty, out_dir, fig_cf
             files += fig_cumulative(comp, pstats, methods, sty, fdir, dpi=dpi)
         elif f == "expire_cause":
             files += fig_expire_cause(comp, summary, methods, sty, fdir, dpi=dpi)
+        elif f == "conflict":
+            files += fig_conflict(comp, summary, tmeans, methods, sty, fdir, dpi=dpi)
     return files
 
 
@@ -272,14 +310,14 @@ def _legend(fig, axes):
         fig.legend(list(seen.values()), list(seen), loc="outside upper center", ncol=min(len(seen), 4), fontsize=6)
 
 
-def fig_sweep(param, values, results, methods, metrics, sty, train, out, dpi=300):
-    """figures/fig_sweep_<param> — sweep.params metrics 마다 패널 하나 (한 줄), 범례 하나, 학습 조건 값 표시 (train)."""
+def fig_sweep(param, values, results, methods, metrics, sty, train, out, dpi=300, fname=None):
+    """figures/<fname> (기본 fig_sweep_<param>) — metrics 마다 패널 하나 (한 줄), 범례 하나, 학습 조건 값 표시 (train)."""
     fig, axes = ps.figure("single" if len(metrics) == 1 else "double", 2.4, ncols=len(metrics), squeeze=False)
     data = []
     for ax, k in zip(axes[0], metrics):
         data += _sweep_panel(ax, param, values, results, k, methods, sty, train)
     _legend(fig, axes[0])
-    return ps.save(fig, os.path.join(out, f"fig_sweep_{param}"), data, dpi)
+    return ps.save(fig, os.path.join(out, fname or f"fig_sweep_{param}"), data, dpi)
 
 
 def fig_sweep_combined(name, items, metric, methods, sty, out, dpi=300):

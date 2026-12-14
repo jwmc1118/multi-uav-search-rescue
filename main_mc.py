@@ -1,6 +1,7 @@
 """Monte Carlo 비교 평가 진입점 — mc_evaluation/config/mc.yaml 의 비교 (comparisons) 들을 같은 평가 seed 집합에서.
 
-    python main_mc.py                                   # mc.yaml methods 를 한 번 실행 -> 비교마다 표 · 그림, 평가 seed 0 .. n_seeds - 1
+    python main_mc.py                                   # mc.yaml methods 를 한 번 실행 -> 비교마다 표 · 그림, 평가 seed
+                                                        #   seed_start .. seed_start + n_seeds - 1 (기본 · sweep · scale · timing 공통)
     python main_mc.py --n_seeds 3 --tag quick --workers 8
     python main_mc.py --sweep                           # mc.yaml sweep 만 (param 마다 값 · 방법 목록, 구조율)
     python main_mc.py --timing [--tag name]             # mc.yaml timing: 결정 시간 측정 (워커 1 · torch 스레드 1, 단계별)
@@ -79,11 +80,21 @@ def _mem(v):
     return "n/a" if v is None else ("on" if v else "off")
 
 
+def eval_seeds(cfg, n):
+    """평가 seed seed_start .. seed_start + n - 1 (mc.yaml seed_start, 기본 0 — 학습 중 고정 seed 평가 (best 선택, training env.yaml
+    eval.n_seeds = seed 0 ..) 와 겹치지 않게 그 뒤에서 시작). ValueError: 0 이상 정수가 아님."""
+    s = cfg.get("seed_start", 0)
+    if isinstance(s, bool) or not isinstance(s, int) or s < 0:
+        raise ValueError(f"seed_start = {s!r} — 0 이상 정수")
+    return list(range(s, s + int(n)))
+
+
 def _metrics(cfg, comparisons):
     """per_seed · summary 에 남길 지표: mc.yaml metrics + table_all 지표 + 비교 표 지표 + 그림이 쓰는 지표."""
-    from mc_evaluation.plots import BAR_FIGURES, EXPIRE_CAUSES
+    from mc_evaluation.plots import BAR_FIGURES, CONFLICT_METRICS, EXPIRE_CAUSES
     from mc_evaluation.tables import TABLE_METRICS
-    extra = [k for c in comparisons for k in c["table"]] + [k for k, _ in BAR_FIGURES.values()] + list(EXPIRE_CAUSES)
+    extra = [k for c in comparisons for k in c["table"]] + [k for k, _ in BAR_FIGURES.values()] + list(EXPIRE_CAUSES) \
+        + list(CONFLICT_METRICS)
     return list(dict.fromkeys(list(cfg.get("metrics") or []) + list(TABLE_METRICS) + extra))
 
 
@@ -109,7 +120,8 @@ def build_outputs(out, cfg, methods, comparisons, policies, per, prog, boot, fig
     files = [write_csv(os.path.join(out, "summary.csv"), summary)]
     files += tables.table_all(rows, methods, per, policies, out)
     pstats = compare.progress_stats(compare.aggregate_progress(prog, policies), names, boot) if figures else None
-    tmeans = {k: compare.train_seed_means(per, policies, k) for k, _ in plots.BAR_FIGURES.values()}
+    tmeans = {k: compare.train_seed_means(per, policies, k)
+              for k in [k for k, _ in plots.BAR_FIGURES.values()] + list(plots.CONFLICT_METRICS)}
     n_seeds = len({r["seed"] for r in rows})
     text = [f"methods ({n_seeds} evaluation seeds; training seeds per method in n_models)"]
     for m in methods:
@@ -170,13 +182,14 @@ def _methods_from_saved(cfg, per, current=None):
     return methods, comparisons, policies, [w.replace("실행하지 않은", "저장된 결과에 없는") for w in warn]
 
 
-SWEEP_KEYS = ("n_seeds", "params", "combined")               # mc.yaml sweep 키
+SWEEP_KEYS = ("n_seeds", "params", "combined", "conflict_metrics")   # mc.yaml sweep 키
 SWEEP_PARAM_KEYS = ("values", "methods", "metrics")          # sweep.params.<param> 키
 SWEEP_DEFAULT_METRICS = ("rescue_rate",)
 
 
 def sweep_params(cfg, declared, methods):
-    """mc.yaml sweep -> ([(param, 값 목록, 방법 목록 (실행된 방법만), 지표 목록)], combined [{name, params, metric}], 경고).
+    """mc.yaml sweep -> ([(param, 값 목록, 방법 목록 (실행된 방법만), 지표 목록)], combined [{name, params, metric}], 충돌 그림 지표
+    (sweep.conflict_metrics, 없으면 [] — param 마다 figures/fig_sweep_<param>_conflict), 경고).
     값이 빈 param 은 건너뜀, metrics 기본 [rescue_rate]. combined 는 실행하는 param 만 남긴다 (남는 param 이 없으면 경고하고 뺌).
     ValueError: 모르는 키 · param · 형식이 아님 · methods 에 없는 이름 · 지표 사전 (paper_style.LABEL) 에 없는 지표 · combined 의
     param 이 sweep.params 에 없음 / 그 param metrics 에 없는 지표 · combined name 중복."""
@@ -186,6 +199,10 @@ def sweep_params(cfg, declared, methods):
     bad = sorted(set(sw) - set(SWEEP_KEYS))
     if bad:
         raise ValueError(f"sweep: 모르는 키 {bad} — {list(SWEEP_KEYS)}")
+    conflict = [str(k) for k in sw.get("conflict_metrics") or []]
+    nolab = [k for k in conflict if k not in LABEL]
+    if nolab:
+        raise ValueError(f"sweep.conflict_metrics: 지표 사전 (eval_common/paper_style.py LABEL) 에 없는 지표 {nolab}")
     ran = {m["name"] for m in methods}
     out, warn, declared_metrics = [], [], {}
     for param, spec in (sw.get("params") or {}).items():
@@ -227,30 +244,32 @@ def sweep_params(cfg, declared, methods):
             warn.append(f"sweep.combined {name}: 실행하지 않는 param {[p for p in params if p not in run]} 을 뺌")
         if keep:
             combined.append({"name": name, "params": keep, "metric": metric})
-    return out, combined, warn
+    return out, combined, conflict, warn
 
 
 def run_sweep(cfg, methods, policies, declared, workers, boot):
     """mc.yaml sweep: param 마다 값을 하나씩 넣은 평가 env 로 그 param 의 methods 를 실행 -> table_sweep_<param> (metrics x 방법),
-    figures/fig_sweep_<param> (metrics 마다 패널, 학습 조건 값 표시), figures/<combined name> (스타일 = mc.yaml style)."""
+    figures/fig_sweep_<param> (metrics 마다 패널, 학습 조건 값 표시), figures/fig_sweep_<param>_conflict (sweep.conflict_metrics 가
+    있으면 같은 형식), figures/<combined name> (스타일 = mc.yaml style)."""
     from eval_common.io import make_run_dir, write_csv
     from eval_common.paper_style import method_styles
     from eval_common.stats import bootstrap_ci, mean_std
     from mc_evaluation import compare, plots, tables
     sw = cfg.get("sweep") or {}
     try:
-        params, combined, warn = sweep_params(cfg, declared, methods)
+        params, combined, conflict, warn = sweep_params(cfg, declared, methods)
+        seeds = eval_seeds(cfg, int(sw.get("n_seeds", 50)))
     except ValueError as e:
         raise SystemExit(f"[mc] {e}")
     if not params:
         raise SystemExit("[mc] sweep: 실행할 param 이 없음 — mc.yaml sweep.params 의 values / methods")
-    seeds = list(range(int(sw.get("n_seeds", 50))))
     out = make_run_dir("mc_evaluation", f"{cfg.get('tag') or 'mc'}_sweep")
     fdir = os.path.join(out, "figures")
     dpi = int((cfg.get("figures") or {}).get("dpi", 300))
     base = compare.eval_env_config()
     sty = method_styles([m["name"] for m in methods], cfg.get("style"))
-    print(f"[mc] sweep: {', '.join(p for p, _, _, _ in params)}  seeds {len(seeds)}  -> {os.path.relpath(out, ROOT)}")
+    print(f"[mc] sweep: {', '.join(p for p, _, _, _ in params)}  seeds {seeds[0]}..{seeds[-1]} ({len(seeds)})  -> "
+          f"{os.path.relpath(out, ROOT)}")
     done, train_info = {}, {}
     for param, values, names, metrics in params:
         sel = [m for m in methods if m["name"] in names]
@@ -270,12 +289,13 @@ def run_sweep(cfg, methods, policies, declared, workers, boot):
                 warn.append(f"{param}={v}: 건너뜀 — {str(e).splitlines()[0]}")
                 print(f"[mc] warning: {warn[-1]}")
                 continue
-            missing = [k for k in metrics if k not in per[0]]
+            used = list(dict.fromkeys(metrics + conflict))          # 표 · 그림 지표 + 충돌 그림 지표
+            missing = [k for k in used if k not in per[0]]
             if missing:
-                raise SystemExit(f"[mc] sweep.params.{param}.metrics: 에피소드 지표에 없는 이름 {missing} "
+                raise SystemExit(f"[mc] sweep.params.{param}.metrics / sweep.conflict_metrics: 에피소드 지표에 없는 이름 {missing} "
                                  f"(eval_common/episode.py run_episode_detailed)")
-            rows = compare.aggregate(per, pols, metrics)
-            for k in metrics:
+            rows = compare.aggregate(per, pols, used)
+            for k in used:
                 results[v][k] = {}
                 for m in sel:
                     x = [r[k] for r in rows if r["policy"] == m["name"] and r[k] == r[k]]
@@ -285,12 +305,14 @@ def run_sweep(cfg, methods, policies, declared, workers, boot):
         write_csv(os.path.join(out, f"sweep_{param}.csv"), raw)
         tables.sweep_table(param, values, results, sel, metrics, out)
         plots.fig_sweep(param, values, results, sel, metrics, sty, train, fdir, dpi=dpi)
+        if conflict:
+            plots.fig_sweep(param, values, results, sel, conflict, sty, train, fdir, dpi=dpi, fname=f"fig_sweep_{param}_conflict")
         done[param] = (values, results, train, names)
     for c in combined:
         items = [(p, done[p][0], done[p][1], done[p][2]) for p in c["params"]]
         used = {n for p in c["params"] for n in done[p][3]}
         plots.fig_sweep_combined(c["name"], items, c["metric"], [m for m in methods if m["name"] in used], sty, fdir, dpi=dpi)
-    cfg = dict(cfg, sweep_train_values=train_info)
+    cfg = dict(cfg, sweep_train_values=train_info, seeds_used=[seeds[0], seeds[-1]])
     with open(os.path.join(out, "config.yaml"), "w") as f:
         yaml.safe_dump(cfg, f, allow_unicode=True, sort_keys=False)
     if warn:
@@ -418,7 +440,7 @@ def _env_table(vals, rules):
 def run_scale(cfg, methods, policies, declared, workers, boot, figures=True):
     """mc.yaml scale: 면적 배율 k 마다 scale_env (mc_evaluation/compare.py, scale.rules) 로 scale.methods 를 실행 (zero-shot) ->
     per_seed.csv (scale 열), table_scale · table_scale_pairs, figures/<scale.figures name>, config.yaml (배율별 실제 값 전체 +
-    rules). 메모리 모델의 T_age 검사는 학습 T_age x 규칙 값과 비교."""
+    rules). 메모리 모델의 T_age · max_nodes 검사는 학습 값 x 규칙 값과 비교."""
     from eval_common.io import git_info, make_run_dir, write_csv, write_json
     from mc_evaluation import compare
     try:
@@ -429,7 +451,10 @@ def run_scale(cfg, methods, policies, declared, workers, boot, figures=True):
         raise SystemExit("[mc] scale: 실행할 방법이 없음 (scale.methods)")
     sel = [m for m in methods if m["name"] in names]
     pols = [p for p in policies if p["method"] in names]
-    seeds = list(range(n_seeds))
+    try:
+        seeds = eval_seeds(cfg, n_seeds)
+    except ValueError as e:
+        raise SystemExit(f"[mc] {e}")
     base = compare.eval_env_config()
     envs, vals = {}, {}
     try:
@@ -441,7 +466,8 @@ def run_scale(cfg, methods, policies, declared, workers, boot, figures=True):
     out = make_run_dir("mc_evaluation", f"{cfg.get('tag') or 'mc'}_scale")
     print(f"[mc] scale: k = {', '.join(f'{k:g}' for k in values)}  methods {len(sel)} / policies {len(pols)}  seeds {len(seeds)}  "
           f"workers {workers}  -> {os.path.relpath(out, ROOT)}")
-    print(f"       기준값: 평가 env yaml, d_max {bases['d_max']} · T_age {bases['T_age']} = 학습 모델 메타데이터")
+    print(f"       기준값: 평가 env yaml, d_max {bases['d_max']} · T_age {bases['T_age']} · max_nodes {bases['max_nodes']} = 학습 모델 "
+          f"메타데이터")
     print("\n".join("       " + ln for ln in _env_table(vals, rules)))
     for w in warn:
         print(f"[mc] warning: {w}")
@@ -450,11 +476,11 @@ def run_scale(cfg, methods, policies, declared, workers, boot, figures=True):
     order = {p["label"]: k for k, p in enumerate(pols)}
     per_seed, elapsed = [], {}
     for k in values:
-        t_rule = lambda t, k=k: compare.scale_value(int(t), compare.scale_factor(rules["T_age"], k))
+        m_rule = lambda item, v, k=k: compare.scale_value(int(v), compare.scale_factor(rules[item], k))   # 학습 값 x 규칙
         t0 = time.time()
         try:
             per, _, _, _, _ = compare.run_parallel(pols, seeds, workers, cfg.get("mode", "greedy"), env_config=envs[k],
-                                                   label=f"k={k:g}", t_age_rule=t_rule)
+                                                   label=f"k={k:g}", mem_rule=m_rule)
         except (ValueError, RuntimeError) as e:
             raise SystemExit(f"[mc] scale k={k:g}: {str(e).splitlines()[0]}")
         elapsed[k] = time.time() - t0
@@ -585,7 +611,7 @@ def system_info():
 
 
 def run_timing(cfg, methods, policies, declared, cli_workers, boot):
-    """mc.yaml timing: 워커 1 · torch 스레드 1 로 방법마다 평가 seed 0 .. n_seeds - 1 을 실행하고 재결정 이벤트마다 단계별 결정 시간을
+    """mc.yaml timing: 워커 1 · torch 스레드 1 로 방법마다 평가 seed seed_start .. seed_start + n_seeds - 1 을 실행하고 재결정 이벤트마다 단계별 결정 시간을
     남긴다 -> timing_per_event.csv, per_seed.csv, tables/compute, figures/fig_compute_breakdown, meta.json."""
     import torch
     from eval_common.io import git_info, make_run_dir, write_csv, write_json
@@ -601,7 +627,10 @@ def run_timing(cfg, methods, policies, declared, cli_workers, boot):
     pols = [p for p in policies if p["method"] in names]
     if not sel:
         raise SystemExit("[mc] timing: 실행할 방법이 없음 (timing.methods)")
-    seeds = list(range(n_seeds))
+    try:
+        seeds = eval_seeds(cfg, n_seeds)
+    except ValueError as e:
+        raise SystemExit(f"[mc] {e}")
     info = system_info()
     out = make_run_dir("mc_evaluation", f"{cfg.get('tag') or 'mc'}_timing")
     print(f"[mc] timing: {len(sel)} methods / {len(pols)} policies  seeds {len(seeds)}  workers 1  torch threads 1  -> "
@@ -683,6 +712,7 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default=DEFAULT_CONFIG)
     ap.add_argument("--n_seeds", type=int, default=None, help="평가 seed 수 (mc.yaml n_seeds)")
+    ap.add_argument("--seed_start", type=int, default=None, help="첫 평가 seed (mc.yaml seed_start — 기본 · sweep · scale · timing 공통)")
     ap.add_argument("--mode", default=None, choices=["greedy", "sample"])
     ap.add_argument("--tag", default=None)
     ap.add_argument("--n_boot", type=int, default=None, help="bootstrap 횟수 (mc.yaml bootstrap.n)")
@@ -726,7 +756,7 @@ def main():
         cfg = yaml.safe_load(f) or {}
     if (args.timing or args.scale) and args.n_seeds is not None:
         raise SystemExit("[mc] --timing / --scale 의 seed 수는 mc.yaml timing.n_seeds / scale.n_seeds")
-    for k in ("n_seeds", "mode", "tag") + (() if args.timing else ("workers",)):
+    for k in ("n_seeds", "seed_start", "mode", "tag") + (() if args.timing else ("workers",)):
         if getattr(args, k) is not None:
             cfg[k] = getattr(args, k)
     boot = dict(cfg.get("bootstrap") or {})
@@ -763,7 +793,10 @@ def main():
         return
     if not comparisons:
         raise SystemExit("[mc] 비교가 없음 — mc.yaml comparisons")
-    seeds = list(range(int(cfg["n_seeds"])))
+    try:
+        seeds = eval_seeds(cfg, int(cfg["n_seeds"]))
+    except ValueError as e:
+        raise SystemExit(f"[mc] {e}")
     t0 = time.time()
     try:
         env_cfg, forced = compare.run_env_config(policies)
@@ -771,7 +804,8 @@ def main():
         raise SystemExit(f"[mc] {e}")
     run_env = compare.run_env_summary(env_cfg, policies)
     out = make_run_dir("mc_evaluation", cfg.get("tag") or "mc")
-    print(f"[mc] {len(methods)} methods / {len(policies)} policies  seeds {len(seeds)}  mode {cfg['mode']}  workers {workers}  -> "
+    print(f"[mc] {len(methods)} methods / {len(policies)} policies  seeds {seeds[0]}..{seeds[-1]} ({len(seeds)})  mode {cfg['mode']}  "
+          f"workers {workers}  -> "
           f"{os.path.relpath(out, ROOT)}")
     for p in policies:
         print(f"       {p['label']:<26} {p['describe']} · memory {_mem(p['memory'])} · {p['seed_label']}  {p['model']}"
