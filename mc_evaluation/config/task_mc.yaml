@@ -35,7 +35,7 @@ env_config:
       w_u: 1.0                  # EXPLORE 팀 미발견 패널티 (/ T_max)
       w_q: 1.0                  # RESCUE 팀 대기 패널티 (/ T_max)
       w_x: 2.0                  # RESCUE 발견 후 만료 (/ N_T)
-      w_dup: 0.5                # 할당 충돌 (코드에서 / N_T, 결정당 1 회)
+      w_dup: 1.0                # 중복 추격 (코드에서 / T_max, 매 step)
       w_ts: 0.2                 # 자발적 목표 전환 penalty (/ N_T)
 
   # ---- CBBA 구조 할당 (policies/cbba.py, policies/rescue_assign.py cbba_assign — rescue cbba 조합) ----

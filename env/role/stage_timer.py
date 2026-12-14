@@ -6,7 +6,7 @@
     act     모델의 행동 계산 (eval_common/light_policy.py LightPolicy.act — 관측 + 모델 forward)
     decide  env 결정 (_decide — 역할 · 구조 할당 · 탐색 1 · 2 단계)
 구간은 배타 시간 (안쪽 구간 시간은 바깥 구간에서 뺀다), 창 안에서 어느 구간에도 들지 않은 시간은 창의 기본 단계로 간다.
-skip 구간 (시뮬레이션 자체 — 구조 · 재보충 · 만료 처리, 보상 재료 — 할당 충돌 · 목표 전환, 통계 · 로그) 은 어느 단계에도 넣지
+skip 구간 (시뮬레이션 자체 — 구조 · 재보충 · 만료 처리, 보상 재료 — 중복 추격 · 목표 전환, 통계 · 로그) 은 어느 단계에도 넣지
 않는다. 그래서 단계 합 = 창 시간 합 - skip 시간 (test: tests/role/test_stage_timer.py).
 
 단계 (STAGES, 이벤트 1 회의 ms):

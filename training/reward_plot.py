@@ -8,7 +8,7 @@
                               (e) 평가 구조율 − 각 기준선 (평가 iteration 마다, 기준선이 모두 null 이면 숨김)
                               (f) UAV 당 에피소드 역할 전환 수 (자발적 / 강제)
     fig_rewards               항목별 한 패널 (UAV 당 에피소드 합, 패널마다 y 범위 독립): Role 합계 | 팀 항 | 늦지 않은 발견 |
-                              전환 penalty / Rescue 합계 | 대기 | 발견 후 만료 | 할당 충돌 | 목표 전환 / Explore 합계 | 미발견 |
+                              전환 penalty / Rescue 합계 | 대기 | 발견 후 만료 | 중복 추격 | 목표 전환 / Explore 합계 | 미발견 |
                               목표 전환 (학습하지 않는 구성요소 행은 제목에 (llf) / (cbba) / (utility) / (minpos))
     fig_learning              (a) critic explained variance (V^role / V^res / V^exp) (b) 정책 entropy (c) iteration 당 결정
                               (학습 표본) 수 — 네트워크별 role / rescue / explore 세 줄 (learn 이 아닌 구성요소 줄은 숨김, run_meta.json)
@@ -16,7 +16,7 @@
                               (a) 역할 비율 (b) 누적 발견 · 구조율 (c) 평균 그룹 연결도 ω^g
                               (d) 귀환 시작 시점의 남은 용량 분포 (e) iteration 별 에피소드 평균 역할 비율
     fig_undiscovered          최근 평가에서 끝까지 발견 못 한 생존자 위치 (여러 seed 누적, 학습 모델)
-    fig_diagnostics           (진단, 논문용 아님) 네트워크별 approx KL · clip 비율
+    fig_diagnostics           (진단, 논문용 아님) 네트워크별 approx KL · clip 비율, 에피소드 중복 추격 step (A / B)
 각 그림은 .png (dpi 200) + .pdf. 원시값은 얇고 연하게 (alpha 0.25), EMA (창 = env.yaml plot.ema_window) 는 진하게. 보조 축 없음,
 범위 음영은 평가 ± std 만. 값이 없는 패널은 "no data". train.py 가 --plot-every iteration 마다 save_figures 를 부른다.
 """
@@ -281,7 +281,7 @@ REWARD_ROWS = (
     ("role", "Role", [("total", ("role_team", "role_discover", "role_switch")), ("(|ΔR| − w_x|ΔE|)/N_T", ("role_team",)),
                       ("timely discovery", ("role_discover",)), ("switch penalty", ("role_switch",))]),
     ("rescue", "Rescue", [("total", RESCUE_ITEMS), ("wait", ("task_wait",)), ("found expiry", ("task_found_expire",)),
-                          ("assignment conflict", ("task_conflict",)), ("target switch", ("task_switch_rescue",))]),
+                          ("duplicate chase", ("task_conflict",)), ("target switch", ("task_switch_rescue",))]),
     ("explore", "Explore", [("total", EXPLORE_ITEMS), ("undiscovered", ("task_undiscovered",)),
                             ("target switch", ("task_switch_explore",))]),
 )
@@ -353,13 +353,17 @@ def fig_learning(logdir, rows, x, window):
 
 
 def fig_diagnostics(logdir, rows, x, window):
-    """진단 (논문용 아님): 네트워크별 approx KL · clip 비율 (learn 인 네트워크만)."""
+    """진단 (논문용 아님): 네트워크별 approx KL · clip 비율 (learn 인 네트워크만), 에피소드 중복 추격 UAV-step 수 ((A) 이미 구조된
+    생존자 / (B) 더 가까운 UAV 가 있음 — task_conflict 보상 판정)."""
     nets = _nets(logdir)
-    fig, ax = plt.subplots(1, 2, figsize=(11, 4.2))
+    fig, ax = plt.subplots(1, 3, figsize=(15, 4.2))
     _panel(ax[0], x, rows, _net_lines(nets, _STATS + "approx_kl_{}"), "Approx. KL (old → new policy)", "approx KL (nats)",
            window)
     _panel(ax[1], x, rows, _net_lines(nets, _STATS + "clip_frac_{}"), "PPO clip fraction", "fraction of samples clipped",
            window)
+    _panel(ax[2], x, rows, [(CM + "dup_steps_A_mean", "(A) survivor already rescued", "#d62728"),
+                            (CM + "dup_steps_B_mean", "(B) a closer UAV chases it", "#7f7f7f")],
+           "Duplicate-chase steps (reward)", "UAV-steps per episode", window)
     _save(fig, logdir, "fig_diagnostics")
 
 

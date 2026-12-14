@@ -166,7 +166,7 @@ mc.yaml `methods`: name (조합 이름 `learn_<rescue>_<explore>` / `<llf|cbba>_
 같은 지표를 한 줄 패널로 묶은 논문용 그림 (`figures/<name>`, 범례 하나, 색 = style).
 결정 시간 (`--timing`, `env/role/stage_timer.py`): 재결정 이벤트 1 회 = 그 결정을 준비한 직전 step 끝 (t = 0 은 reset) 의 준비 +
 모델 act + env 결정을 겹치지 않는 단계로 나눠 `time.perf_counter` 로 잰다 (항상 켜짐 — 창 밖 구간은 아무것도 안 함). 시뮬레이션 (구조 ·
-만료 처리) · 보상 재료 (할당 충돌 · 목표 전환) · 통계는 뺀다.
+만료 처리) · 보상 재료 (중복 추격 · 목표 전환) · 통계는 뺀다.
 
 | 단계 | 구간 |
 |---|---|
@@ -209,6 +209,7 @@ python -m tests.role.test_explore_order   # MinPos · utility 점수 · 2 단계
 python -m tests.role.test_cbba            # CBBA (용량 · 마감 순서 · 충돌 · 재계획) · learn_cbba_utility 마스크 / fallback
 python -m tests.role.test_kappa           # U 노드 κ (세 네트워크 공통 정의, 한 대 재결정)
 python -m tests.role.test_belief_rescue   # 결정의 구조 상태 = belief (모르는 그룹은 후보 유지 · 센서 / 연결로 알면 "4")
+python -m tests.role.test_dup_chase      # 중복 추격 penalty (매 step, 실제 지도 BFS · 구조 뒤 · 동률) · U 노드 11 차원 · 메모리 노드 모델 로드 에러
 python -m tests.role.gui_bundle_check     # GUI CBBA 번들 경로 (헤드리스, results/gui_check/cbba_bundle.png)
 python -m tests.role.test_fast_paths      # 결정 시간 최적화가 값을 안 바꾸는지 (BFS 장 캐시 · 무효화, GNN 추론 경로 = 원래 계산)
 python -m tests.role.test_stage_timer     # 결정 시간 단계 (배타 구간 · 단계 합 = 창 시간) · 모델 없는 조합은 관측 없이 같은 할당 입력
@@ -287,10 +288,12 @@ python -m tests.role.test_stage_timer     # 결정 시간 단계 (배타 구간 
 | 네트워크 | 보상 (step 갱신 후 상태) |
 |---|---|
 | role | (\|ΔR_t\| − w_x\|ΔE_t\|)/N_T + (w_d/N_T²)·Σ_{k∈ΔF_t} 1[τ_k − t > r_sen] (r_sen = 센서 범위) − (w_sw/N_T)·1[자발적 역할 전환]. SMDP 할인 γ_r = `role_gamma` |
-| rescue (RESCUE 인 step) | −(w_q/T_max)·\|F_t \ (R_t ∪ E_t)\|/N_T − (w_x/N_T)·\|ΔE_t ∩ F_t\| − (w_dup/N_T)·1[할당 충돌] − (w_ts/N_T)·1[자발적 목표 전환] |
+| rescue (RESCUE 인 step) | −(w_q/T_max)·\|F_t \ (R_t ∪ E_t)\|/N_T − (w_x/N_T)·\|ΔE_t ∩ F_t\| − (w_dup/T_max)·1[중복 추격_{i,t}] − (w_ts/N_T)·1[자발적 목표 전환] |
 | explore (EXPLORE 인 step) | −(w_u/T_max)·\|S \ F_t\|/(N_T − \|E_t \ F_t\|) − (w_ts/N_T)·1[자발적 목표 전환] |
 
-집합은 전역 (S 전체 생존자, F 발견, R 구조, E 만료). RETURN step 의 task 보상은 0. rescue / explore critic 은 학습 전용 전역 입력
+집합은 전역 (S 전체 생존자, F 발견, R 구조, E 만료). 중복 추격 (매 step, 개인, 학습 보상 전용 — 전역 정보, `_dup_chase`):
+그 step 에 실제로 향한 생존자 m 이 (A) 이미 다른 UAV 에게 구조됨, 또는 (B) 같은 m 을 향한 다른 RESCUE UAV (그룹 무관) 가 실제 지도
+BFS 로 더 가까움 (같으면 번호 큰 쪽) — 그 step 에 구조를 완료한 UAV 는 제외, w_dup 기본 1.0. RETURN step 의 task 보상은 0. rescue / explore critic 은 학습 전용 전역 입력
 `critic_task_global` = [미발견 비율, 대기 비율, t/T_max] 를 받는다 (actor 는 읽지 않음).
 
 ## 평가 결과 위치
@@ -337,7 +340,7 @@ results/
 | discover_to_rescue_mean / undiscovered | 구조된 조난자의 발견 → 구조 step 평균, 끝날 때 미발견 생존자 수 |
 | conflict_concurrent (_same_group / _cross_group) | 동시 추격: 새 구조 목표 결정 시점에 다른 UAV 가 같은 생존자를 쫓는 중 (전역 기준, 결정당 1 회; 같은 그룹은 마스크상 0) |
 | wasted_trips / wasted_steps | 헛걸음: 추격 중 다른 UAV 가 먼저 구조해 끝난 추격 수, 그 추격들 동안 움직인 step 합 |
-| conflict_reward / rescue_decisions / *_per_dec | 학습 보상 할당 충돌 (_check_dup, 그룹 안) 판정 횟수, 새 구조 목표 결정 수, 결정 1 회당 비율 |
+| conflict_reward / rescue_decisions / *_per_dec | 보상 기준 중복 추격 step 수 (학습 보상 task_conflict 와 같은 판정 `_dup_chase`, UAV-step), 새 구조 목표 결정 수, 결정 1 회당 비율 |
 | rescued_per_uav / decisions / infer_ms_per_uav | UAV 당 구조 수, 결정 수, 네트워크 추론 시간 (t_infer 합) / 결정 UAV 수 (모델이 있는 방법만) |
 | cbba_rounds / cbba_cap_hits | CBBA 합의 1 회당 번들이 바뀐 라운드 수 평균, 라운드 상한 도달 수 (rescue cbba 조합만, 참고) |
 | rescue_fallback (_explore / _return) | 구조 할당을 못 받은 RESCUE UAV 수와 그중 EXPLORE / RETURN 으로 간 수 (role learn + rescue llf / cbba 조합만) |

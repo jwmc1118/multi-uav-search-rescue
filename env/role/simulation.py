@@ -80,9 +80,11 @@ Explore goal latch: 목표 셀은 관측되어 frontier 가 아니게 됨 / 도�
                   step 1 회). 덩어리는 계열 (root_blob) 로 비교 — 이전 덩어리에서 쪼개져 나온 덩어리는 같은 목표.
                   EXPLORE 인 step: -(w_u / T_max) |S \ F_t| / (N_T - |E_t \ F_t|)   (분모 0 이면 0, 팀 공통 — UAV 수로 나누지 않음)
                     분자 = 아직 발견 안 된 생존자 (만료 여부 무관), 분모 = 미발견 상태로 만료된 생존자만 뺀 수
-                  RESCUE 인 step: -(w_q / T_max) |F_t \ (R_t ∪ E_t)| / N_T - (w_x / N_T) |ΔE_t ∩ F_t| - w_dup 1[할당 충돌]
-                    대기 (발견 · 미구조 · 미만료) 와 발견 후 만료는 팀 공통, 할당 충돌 = 같은 생존자를 더 가까운 UAV 가 이미 쫓는데 고름
-                    (개인, 결정당 1 회, 범위 = 그룹, w_dup = rewards.task.w_dup / N_T)
+                  RESCUE 인 step: -(w_q / T_max) |F_t \ (R_t ∪ E_t)| / N_T - (w_x / N_T) |ΔE_t ∩ F_t| - (w_dup / T_max) 1[중복 추격_{i,t}]
+                    대기 (발견 · 미구조 · 미만료) 와 발견 후 만료는 팀 공통. 중복 추격 (개인, 매 step, 학습 보상 전용 — 전역 정보, CTDE,
+                    _dup_chase): 그 step 에 실제로 향한 생존자 m (chosen_target) 이 (A) 이미 다른 UAV 에게 구조됨, 또는 (B) 같은 m 을
+                    향한 다른 RESCUE UAV j (그룹 무관) 가 실제 지도 BFS 로 더 가까움 (같으면 번호 큰 쪽이 짐). 그 step 에 구조를
+                    완료한 UAV 는 제외
                   RETURN 인 step: 0
                   info 에는 역할별로 나눠 싣는다: reward_rescue = RESCUE 인 step 의 r_task, reward_explore = EXPLORE 인 step 의 r_task
         학습 (training/role/ppo.py) 은 결정 단위 SMDP: role = 다음 role 결정까지 γ_r 할인 누적 + 그 가치로 bootstrap,
@@ -132,7 +134,7 @@ CAP_STATES = ("zero", "partial", "full")
 TASK_ITEMS = ("task_undiscovered", "task_wait", "task_found_expire", "task_conflict", "task_switch_rescue", "task_switch_explore")
 RESCUE_ITEMS = ("task_wait", "task_found_expire", "task_conflict", "task_switch_rescue")   # RESCUE 인 step 의 task 보상 항목
 EXPLORE_ITEMS = ("task_undiscovered", "task_switch_explore")                               # EXPLORE 인 step 의 task 보상 항목
-                                                 # task 보상 항목 (EXPLORE 미발견 · RESCUE 대기 · 발견 후 만료 · 할당 충돌 · 목표 전환)
+                                                 # task 보상 항목 (EXPLORE 미발견 · RESCUE 대기 · 발견 후 만료 · 중복 추격 · 목표 전환)
 REWARD_ITEMS = ("role_team", "role_discover", "role_switch") + TASK_ITEMS   # self.rw / 로그 / 그래프 항목
 VOLUNTARY_CAUSES = {"periodic", "1"}                  # 자발적 역할 전환이 될 수 있는 재결정 원인 (이것뿐일 때만)
 DEC_INTERVAL_BINS = (1, 2, 5, 10, 20, 50)             # 결정 간격 분포 구간 (step, 마지막 = 50 초과)
@@ -182,7 +184,7 @@ REWARDS_DEFAULTS = {         # env_config.rewards
     "task": {"w_u": 1.0,               # EXPLORE 팀 미발견 패널티 (/ T_max)
              "w_q": 1.0,               # RESCUE 팀 대기 패널티 (/ T_max)
              "w_x": 2.0,               # RESCUE 발견 후 만료 (/ N_T)
-             "w_dup": 0.5,             # 할당 충돌 (코드에서 / N_T, 결정당 1 회)
+             "w_dup": 1.0,             # 중복 추격 (코드에서 / T_max, 매 step — _dup_chase)
              "w_ts": 0.2},             # 자발적 목표 전환 penalty (/ N_T)
 }
 
@@ -696,8 +698,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
           [3] 탐색 1 단계: EXPLORE 인 재결정 UAV 전원을 번호 순으로 덩어리 선택 (explore_fn — utility / minpos 규칙, 지금 덩어리도
               후보). 고를 때마다 그 덩어리의 담당 수 n_m 갱신 (= 재결정하지 않는 기존 배정자 + 이번 이벤트 앞 차례)
         _stage1 이 None (마스크상 불가) 이면 RETURN (안전장치).
-        [4][5] 분할 + 2 단계 (_stage2_all, 모든 결정이 끝난 뒤 한 번)  [6] task 보상 재료: 할당 충돌 (새 RESCUE 표본) · 자발적 목표
-        전환 (_task_switches)
+        [4][5] 분할 + 2 단계 (_stage2_all, 모든 결정이 끝난 뒤 한 번)  [6] task 보상 재료: 자발적 목표 전환 (_task_switches)
         rescue cbba 면 번들 해제로 풀린 생존자가 있는 그룹은 같은 step 에 한 번 더 합의 (_cbba_release), 결정이 없는 그룹이라도 통신
         그룹이 합쳐졌으면 그 그룹의 RESCUE UAV 끼리 다시 합의 (_cbba_merged).
         같은 목표 재선택: RESCUE 유지 + 같은 생존자 / EXPLORE 유지 + 같은 덩어리 면 새 표본이 아니다 (rescue / explore valid 0).
@@ -799,11 +800,8 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         for i in s2:
             sub_valid["explore_s2"][i] = True
         sub_valid["explore_reselect"] = [i in reselect for i in range(n)]
-        # [6] task 보상 재료 — 이벤트의 모든 결정이 끝난 뒤: 새 RESCUE 표본의 할당 충돌 (결정당 1 회), 자발적 목표 전환
+        # [6] task 보상 재료 — 이벤트의 모든 결정이 끝난 뒤: 자발적 목표 전환
         with self.tm.section("skip"):                           # 보상 재료 — 결정 시간 밖
-            for i in range(n):
-                if sub_valid["rescue"][i]:
-                    self._check_dup(i)
             self._task_switches(role_valid)
         self._res_group = {}
         self.stats["s1"] += len(s1)
@@ -1500,7 +1498,8 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
 
         # ---- 보상 ----
         done = self._is_done()
-        rew = self.role_rewards(rescued, expired, done, chosen_mode=chosen_mode, newly_found=newly_found)
+        rew = self.role_rewards(rescued, expired, done, chosen_mode=chosen_mode, newly_found=newly_found,
+                                chosen_target=chosen_target)
         keep_e = getattr(self, "_explore_keep_now", set())
         keep_r = {i for i in self._decided_now if chosen_mode[i] is Mode.RESCUE and not sub_valid["rescue"][i]}
 
@@ -1522,6 +1521,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
             "explore_reselect": [float(v) for v in sub_valid["explore_reselect"]],      # stage-2-only 재선택 (기존 배정자)
             "omega_mean": self.last_omega,                       # UAV 평균 그룹 연결도 ω^g (그래프용)
             "task_switch": [float(v) for v in self._ts_step],    # 이번 step 자발적 목표 전환 (task penalty)
+            "dup_chase": [float(v) for v in self._dup_step],     # 이번 step 중복 추격 penalty (0 없음 / 1 (A) 구조됨 / 2 (B) 짐)
             "rescue_keep": [float(i in keep_r) for i in range(n)],     # 재결정에서 같은 생존자 유지 (표본 아님)
             "explore_keep": [float(i in keep_e) for i in range(n)],    # 재결정에서 같은 덩어리 유지 (표본 아님)
             "in_rescue_seg": [float(v) for v in in_res],                 # 이번 step RESCUE (배정 생존자 있음)
@@ -1581,12 +1581,13 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         self._sw_pending = [0.0] * n                  # 이번 step 자발적 역할 전환 (role 보상 -w_sw / N_T)
         self._ts_pending = [0.0] * n                  # 이번 step 자발적 목표 전환 (task 보상 -w_ts / N_T)
         self._ts_step = [0.0] * n                     # 직전 보상 step 의 목표 전환 (info task_switch)
-        self._dup_pending = [0.0] * n                 # 이번 step 할당 충돌 (task 보상 -w_dup, 결정당 1 회)
+        self._dup_step = [0] * n                      # 직전 보상 step 의 중복 추격 (0 없음 / 1 (A) / 2 (B), _dup_chase)
+        self._true_field = {}                         # 생존자 -> 실제 지도 BFS 장 (_dup_chase, 에피소드 동안 캐시 — 지도 고정)
         self._explore_seen_all = [False] * n          # 그룹 belief 발견 수가 N_T 에 도달한 것을 이미 겪었나 (이벤트 "4")
         self.last_discover = 0.0                      # 이번 step 늦지 않은 발견 보상 (점검용)
         self.rw = {k: np.zeros(n) for k in REWARD_ITEMS}
         self.rw_stats = {"sw_forced": 0, "sw_voluntary_periodic": 0, "sw_voluntary_ev1": 0,
-                         "return_start_cap": [], "dup_in": 0,
+                         "return_start_cap": [], "dup_steps": 0, "dup_steps_A": 0, "dup_steps_B": 0,
                          "discovered": 0, "discovered_timely": 0, "c_real": [],
                          "task_switch": 0, "found_expire": 0}
 
@@ -1629,22 +1630,52 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         """그룹 g 가 모든 생존자를 발견했다고 아는가 (belief 발견 수 = N_T) — EXPLORE 마스크 / 이벤트 "4"."""
         return len(self.targets) > 0 and self.group_discovered(g) >= len(self.targets)
 
-    def _check_dup(self, i):
-        """할당 충돌: UAV i 가 고른 생존자를 더 가까운 그룹 UAV 가 이미 쫓고 있으면 -w_dup (결정당 1 회, _dup_pending).
-        판정 범위 = i 의 그룹 (지금 목표 · 위치, 거리는 그룹 지도 BFS) — 그룹 밖 실제 정보는 쓰지 않는다."""
-        a = self.agents[i]
-        if a.mode is not Mode.RESCUE or a.assigned_target is None:
-            return
-        ti = a.assigned_target
-        pos = self.targets[ti].pos
-        di = self._dist(i, pos)
-        g = self.comp[i]
-        for l in self.groups[g]:
-            b = self.agents[l]
-            if l != i and b.mode is Mode.RESCUE and b.assigned_target == ti and self._dist(l, pos) < di:
-                self._dup_pending[i] = 1.0
-                self.rw_stats["dup_in"] += 1
-                return
+    def true_dist(self, ti, pos):
+        """실제 지도 (정답 장애물 self.obstacles, 그룹 belief 아님) 에서 생존자 ti 와 pos 사이 BFS 거리 (8-연결, 도달 불가 None).
+        생존자마다 bfs_field 한 번 (mc_evaluation/upper_bound.py bounds 와 같은 함수 · 같은 지도) — 지도는 에피소드 동안 고정이므로
+        에피소드 동안 캐시 (_true_field, reset 때 비움)."""
+        f = self._true_field.get(ti)
+        if f is None:
+            f = self._true_field[ti] = bfs_field(tuple(self.targets[ti].pos), self.obstacles, self.rows, self.cols)[0]
+        d = int(f[pos])
+        return None if d < 0 else d
+
+    def _dup_chase(self, chosen_mode, chosen_target, rescued):
+        """중복 추격 판정 (학습 보상 전용 — 전역 정보, CTDE). 이동 · 구조 처리 뒤, step 의 보상 계산 시점. UAV i 가 이번 step RESCUE
+        이고 실제로 향한 생존자 m = chosen_target[i] 가 있을 때 (그 step 에 구조를 완료한 UAV 는 제외):
+          (A) m 이 이미 다른 UAV 에게 구조됨 (rescued_by != i)                                                -> 1
+          (B) 그 밖에, 같은 m 을 향한 다른 RESCUE UAV j (그룹 무관, alive) 가 실제 지도 BFS 로 더 가까움 (지금 위치 기준,
+              d_true(j, m) < d_true(i, m), 같으면 번호 큰 쪽이 짐, 도달 불가 = 무한대)                      -> 2
+        반환 (N,) 0 / 1 / 2. 실제 지도 BFS 는 (B) 후보 (같은 m 을 향한 UAV 2 대 이상) 가 있을 때만 계산한다."""
+        n = self.n_agents
+        out = [0] * n
+        done_by = {ev.agent for ev in rescued}
+        by = {}
+        for i, a in enumerate(self.agents):
+            if a.alive and chosen_mode[i] is Mode.RESCUE and chosen_target[i] is not None:
+                by.setdefault(chosen_target[i], []).append(i)
+        inf = float("inf")
+        for m, P in by.items():
+            t = self.targets[m]
+            live = [i for i in P if i not in done_by]
+            if t.rescued_at is not None:
+                for i in live:
+                    if t.rescued_by != i:
+                        out[i] = 1
+                continue
+            if len(P) < 2:
+                continue
+            d = {i: self.true_dist(m, self.agents[i].pos) for i in P}
+            key = {i: (inf if d[i] is None else d[i], i) for i in P}
+            best = min(P, key=key.get)
+            for i in live:
+                if i != best:
+                    out[i] = 2
+        st = self.rw_stats
+        st["dup_steps_A"] += sum(1 for v in out if v == 1)
+        st["dup_steps_B"] += sum(1 for v in out if v == 2)
+        st["dup_steps"] = st["dup_steps_A"] + st["dup_steps_B"]
+        return out
 
     def _goal_valid(self, i):
         """지금 목표가 아직 유효한가 (결정 전, 목표 전환 판정): RESCUE = 생존자가 _target_invalid 가 아님 (구조 · 만료 · 도달
@@ -1687,12 +1718,13 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
             return [0.0] * n
         return [(len(self.groups[self.comp[i]]) - 1) / (n - 1) for i in range(n)]
 
-    def role_rewards(self, rescued, expired, done=False, chosen_mode=None, newly_found=None):
+    def role_rewards(self, rescued, expired, done=False, chosen_mode=None, newly_found=None, chosen_target=None):
         """네트워크별 보상 (N,) + 항목별 기록 (self.rw). step 갱신 (이동 -> 센싱 -> 발견 -> 구조 -> 재보충 -> 만료) 이 끝난 상태로 계산.
         role    (|ΔR_t| - w_x |ΔE_t|) / N_T + 늦지 않은 발견 보상 (팀 공통, discover_reward, SMDP)
                 - (w_sw / N_T) 1[이번 step 자발적 역할 전환] (개인).
         rescue / explore  task_rewards (매 step, UAV 별) 을 그 step 역할로 나눈 것. chosen_mode = 이번 step 역할 (결정 후),
-                newly_found = 이번 step 팀 전체 기준으로 처음 발견된 생존자 (role 발견 보상)."""
+                newly_found = 이번 step 팀 전체 기준으로 처음 발견된 생존자 (role 발견 보상), chosen_target = 이번 step 실제로
+                향한 생존자 (중복 추격 _dup_chase, None 이면 지금 assigned_target)."""
         rc, n, n_t = self.rewards_cfg, self.n_agents, max(1, len(self.targets))
         n_x = len(expired)
         if done and rc["role"]["terminal_unrescued_as_expired"]:
@@ -1704,16 +1736,18 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         role = [team + disc + switch[i] for i in range(n)]
         om = self.group_connectivity()
         self.last_omega = float(np.mean(om)) if n else 0.0          # 팀 평균 그룹 연결도 ω^g (info omega_mean)
-        terms = self.task_rewards(rescued, expired, chosen_mode or [a.mode for a in self.agents])
-        task = [float(sum(terms[k][i] for k in TASK_ITEMS)) for i in range(n)]
         cm = chosen_mode or [a.mode for a in self.agents]
+        ct = chosen_target if chosen_target is not None else [a.assigned_target for a in self.agents]
+        self._dup_step = self._dup_chase(cm, ct, rescued)
+        terms = self.task_rewards(rescued, expired, cm)
+        task = [float(sum(terms[k][i] for k in TASK_ITEMS)) for i in range(n)]
         self.rw["role_team"] += team
         self.rw["role_discover"] += disc
         self.rw["role_switch"] += np.asarray(switch)
         for k in TASK_ITEMS:
             self.rw[k] += terms[k]
         self._ts_step = list(self._ts_pending)
-        self._sw_pending, self._ts_pending, self._dup_pending = [0.0] * n, [0.0] * n, [0.0] * n
+        self._sw_pending, self._ts_pending = [0.0] * n, [0.0] * n
         return {"role": role,                                        # task 보상은 그 step 역할 (결정 후) 로 나눔 (RETURN = 0)
                 "rescue": [task[i] if cm[i] is Mode.RESCUE else 0.0 for i in range(n)],
                 "explore": [task[i] if cm[i] is Mode.EXPLORE else 0.0 for i in range(n)]}
@@ -1734,7 +1768,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         """task 보상 항목별 (N,) — 모든 집합은 전역 (실제 환경), step 갱신 후 상태 (task_global).
         EXPLORE 인 step: -(w_u / T_max) |S \ F_t| / (N_T - |E_t \ F_t|)                     (팀 공통)
         RESCUE 인 step: -(w_q / T_max) |F_t \ (R_t ∪ E_t)| / N_T - (w_x / N_T) |ΔE_t ∩ F_t|   (팀 공통)
-                        - w_dup 1[할당 충돌] (개인, w_dup = rewards.task.w_dup / N_T, _check_dup)
+                        - (w_dup / T_max) 1[중복 추격] (개인, 매 step, _dup_chase — role_rewards 가 먼저 판정해 _dup_step)
         RETURN 인 step: 0. 자발적 목표 전환 -(w_ts / N_T) 은 결정 step 1 회 (_task_switches, 개인) — 같은 역할 재선택이므로 그 step
         역할 (RESCUE / EXPLORE) 로 task_switch_rescue / task_switch_explore 에 나눠 기록."""
         rc = self.rewards_cfg["task"]
@@ -1749,7 +1783,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         return {"task_undiscovered": -float(rc["w_u"]) / t_max * undisc * exp_,
                 "task_wait": -float(rc["w_q"]) / t_max * wait * res,
                 "task_found_expire": -float(rc["w_x"]) / n_t * n_fx * res,
-                "task_conflict": -float(rc["w_dup"]) / n_t * np.asarray(self._dup_pending) * res,
+                "task_conflict": -float(rc["w_dup"]) / t_max * (np.asarray(self._dup_step) > 0) * res,
                 "task_switch_rescue": -float(rc["w_ts"]) / n_t * np.asarray(self._ts_pending) * res,
                 "task_switch_explore": -float(rc["w_ts"]) / n_t * np.asarray(self._ts_pending) * exp_}
 
@@ -1784,7 +1818,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                 st["nbr_bins"][int(np.searchsorted(NEIGHBOR_BINS, d, side="left"))] += 1
 
     def reward_summary(self):
-        """에피소드 보상 항목 합 (UAV 평균) + 발견 보상 · task 통계 (충돌 / 목표 전환 / 만료 / 발견) · UAV 당 역할 전환 수
+        """에피소드 보상 항목 합 (UAV 평균) + 발견 보상 · task 통계 (중복 추격 UAV-step (A / B) / 목표 전환 / 만료 / 발견) · UAV 당 역할 전환 수
         (자발적 periodic / "1", 강제) · 귀환 시작 용량 분포 (0 .. c_max 횟수) (info["event_stats"]["rewards"])."""
         st = self.rw_stats
         mean = lambda v: float(np.mean(v)) if len(v) else float("nan")
@@ -1794,7 +1828,8 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                 "switch_forced": st["sw_forced"] / n,
                 "switch_voluntary_periodic": st["sw_voluntary_periodic"] / n, "switch_voluntary_ev1": st["sw_voluntary_ev1"] / n,
                 "return_start_cap_hist": np.bincount(st["return_start_cap"], minlength=cmax + 1)[:cmax + 1].tolist(),
-                "dup_in": st["dup_in"], "task_switch": st["task_switch"] / n,
+                "dup_steps": st["dup_steps"], "dup_steps_A": st["dup_steps_A"], "dup_steps_B": st["dup_steps_B"],
+                "task_switch": st["task_switch"] / n,
                 "found_expire": st["found_expire"],
                 "role_rescue_term": float(self.rw["role_team"].mean()),
                 "role_discover_term": float(self.rw["role_discover"].mean()),

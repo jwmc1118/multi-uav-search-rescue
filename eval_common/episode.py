@@ -121,8 +121,9 @@ class ConflictTracker:
       헛걸음      UAV i 의 추격 (같은 생존자 k 를 RESCUE 목표로 둔 연속 step, 그 step 에 실제로 향한 목표 = sim.last_ctx.chosen_target)
                   이 끝났을 때 (목표 변경 · 역할 변경 · 에피소드 끝) k 가 다른 UAV 에게 구조되어 있으면 1 회,
                   낭비 step = 그 추격 동안 실제로 움직인 step 수 (k 가 구조된 뒤 모르고 계속 간 step 포함)
-      보상 기준   학습 보상 할당 충돌 항 (task_conflict) 과 같은 판정 _check_dup 의 횟수 (rw_stats dup_in, 구조 할당이
-                  llf / cbba 여도 같은 _decide 경로라 똑같이 판정됨)"""
+      보상 기준   중복 추격 step 수 = 학습 보상 task_conflict 와 같은 판정 (env/role/simulation.py _dup_chase, rw_stats dup_steps —
+                  매 step RESCUE UAV 가 향한 생존자가 (A) 이미 다른 UAV 에게 구조됨 / (B) 더 가까운 UAV 가 같은 생존자를 향함, 실제
+                  지도 BFS, 그룹 무관). 모든 조합에 같은 판정"""
 
     def __init__(self, sim):
         self.chase = [None] * sim.n_agents                       # UAV 별 (생존자, 움직인 step 수)
@@ -167,7 +168,7 @@ class ConflictTracker:
              "conflict_concurrent_same_group": st["concurrent_same"],
              "conflict_concurrent_cross_group": st["concurrent_cross"],
              "wasted_trips": self.wasted_trips, "wasted_steps": self.wasted_steps,
-             "conflict_reward": sim.rw_stats["dup_in"], "rescue_decisions": n}
+             "conflict_reward": sim.rw_stats["dup_steps"], "rescue_decisions": n}
         m.update({f"{k}_per_dec": m[k] / n if n else float("nan") for k in CONFLICT_KEYS})
         return m
 
@@ -231,7 +232,7 @@ def run_episode_detailed(sim, policy, seed, timeseries=True, decision_log=None, 
     결정 시간 (env/role/stage_timer.py, 재결정 이벤트 step 마다 — 이벤트가 아닌 step 은 세지 않는다, CPU · 프로세스당 torch
       스레드 1): 이벤트 1 회 = 그 결정을 준비한 직전 step 끝 (t = 0 은 reset) 의 준비 (belief 병합 · BFS 장 · 덩어리 · 구간
       rebalance · 재결정 원인) + 모델 act (관측 · forward) + env _decide (역할 · 구조 할당 · 탐색 1 · 2 단계). 시뮬레이션 (구조 ·
-      만료 처리) · 보상 재료 (할당 충돌 · 목표 전환) · 통계는 뺀다. t_<단계>_ms (STAGES: belief, dist, frontier, obs_gnn, infer,
+      만료 처리) · 보상 재료 (중복 추격 · 목표 전환) · 통계는 뺀다. t_<단계>_ms (STAGES: belief, dist, frontier, obs_gnn, infer,
       assign, explore) = 이벤트당 평균 ms, decision_ms = 단계 합의 이벤트당 평균, decision_events = 이벤트 수,
       infer_ms_per_uav = t_infer 합 / 결정 UAV 수 합 (모델이 있는 정책만, 아니면 nan).
     dist_clip_frac: 관측 거리 특징 (d / d_max — U–S · U–F · S–S · S–F · F–F · depot, 도달 가능한 거리만) 중 1 을 넘어 1 로 잘린

@@ -10,7 +10,7 @@ figures/<비교 id>/ 에 그 비교의 figures 를 그린다. 방법 색 · 선 
     roles          진행률 구간별 EXPLORE / RESCUE / RETURN 비율 (실제 실행된 역할) 누적 영역, 방법마다 패널 하나. 짝이 방법을 겹치지 않게
                    나누면 (C1) 행 = 짝, 열 = (B, A), 아니면 한 줄
     cumulative     누적 발견 (점선) · 누적 구조 (실선) 비율, 평균 ± 95% bootstrap CI 음영, 방법당 색 하나
-    conflict       구조 할당 충돌 (CONFLICT_METRICS — 동시 추격 · 헛걸음 · 낭비 step · 보상 기준 충돌, 에피소드당 횟수) 패널 한 줄,
+    conflict       구조 할당 충돌 (CONFLICT_METRICS — 동시 추격 · 헛걸음 · 낭비 step · 보상 기준 중복 추격 step, 에피소드당 횟수) 패널 한 줄,
                    패널마다 방법별 막대 평균 ± 95% bootstrap CI + 학습 seed 별 평균 점, 범례 하나 (fig_conflict)
     expire_cause   방법마다 가로 누적 막대: 미발견 만료 / 발견 후 미배정 만료 / 배정 후 만료 (N_T 대비 %). 모든 방법에서 0 인 원인은
                    범례 · 막대에서 빼고 그림 아래 각주 ("... = 0 for all methods")

@@ -52,7 +52,7 @@ def reward_settings_line(cfg, tag="train"):
         sr = sorted({a.get("sensor_range") for a in env.get("agents") or []})
         margin = f"r_sen (sensor_range {sr[0] if len(sr) == 1 else sr})"
     return (f"[{tag}] rewards: role w_x={r['w_x']} timely discovery w_d={r['w_d']}/N_T^2 margin={margin} "
-            f"w_sw={r['w_sw']}, task w_u={k['w_u']} w_q={k['w_q']} w_x={k['w_x']} w_dup={k['w_dup']}/N_T w_ts={k['w_ts']}, "
+            f"w_sw={r['w_sw']}, task w_u={k['w_u']} w_q={k['w_q']} w_x={k['w_x']} w_dup={k['w_dup']}/T_max w_ts={k['w_ts']}, "
             + (f"gamma={cfg.get('gamma')} role_gamma={cfg.get('role_gamma')}; " if "gamma" in cfg else "")   # GUI 설정에는 없음
             + f"events period={ev['period']}")
 

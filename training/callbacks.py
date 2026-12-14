@@ -25,6 +25,8 @@ class RoleCallbacks(DefaultCallbacks):
                            role_switch / task_undiscovered / task_wait / task_found_expire / task_conflict /
                            task_switch_rescue / task_switch_explore)      (fig_rewards Role / Rescue / Explore 행)
         role_explore / role_rescue / role_return : 에피소드 평균 역할 비율 (UAV-step)                 (fig_behavior f)
+        dup_steps_A / dup_steps_B : 에피소드 중복 추격 UAV-step 수 (task_conflict 판정 — (A) 이미 구조된 생존자 / (B) 더 가까운
+                           UAV 가 있음, env/role/simulation.py _dup_chase)                                       (fig_diagnostics)
         switch_voluntary / switch_forced : UAV 당 에피소드 역할 전환 수 (자발적 = periodic + "1", 강제)  (fig_training_performance f)
     iteration (on_train_result)
         decisions_per_batch_{role,rescue,explore} : train batch 당 네트워크별 학습 결정 수            (fig_learning c)
@@ -62,6 +64,7 @@ class RoleCallbacks(DefaultCallbacks):
             m.update({f"rw_{k}": v for k, v in rw["sum"].items()})
             m["switch_voluntary"] = rw["switch_voluntary_periodic"] + rw["switch_voluntary_ev1"]
             m["switch_forced"] = rw["switch_forced"]
+            m["dup_steps_A"], m["dup_steps_B"] = rw["dup_steps_A"], rw["dup_steps_B"]
 
     # train.py 가 trainer 를 만들기 전에 넣는다 (yaml eval: {every, n_seeds}). None 이면 평가 안 함
     eval_cfg = None

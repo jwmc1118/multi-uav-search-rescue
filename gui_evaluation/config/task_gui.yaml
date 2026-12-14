@@ -59,9 +59,10 @@ env_config:
   #     (구조 · 만료 · 도달 불가 · 덩어리 소멸 · 이벤트 "4" 아님, 원인에 "2" / "3" 없음) 다른 목표를 고름 — 그 결정 step 1 회.
   #     쪼개져 나온 덩어리는 같은 목표
   #   EXPLORE 인 step: -(w_u / T_max) · |S \ F_t| / (N_T - |E_t \ F_t|)   (분모 0 이면 0, 팀 공통)
-  #   RESCUE 인 step: -(w_q / T_max) · |F_t \ (R_t ∪ E_t)| / N_T - (w_x / N_T) · |ΔE_t ∩ F_t| - (w_dup / N_T) · 1[할당 충돌]
-  #     대기 · 발견 후 만료는 팀 공통, 할당 충돌 (같은 생존자를 더 가까운 UAV 가 이미 쫓는데 고름, 결정당 1 회, 판정 범위 =
-  #     그룹) 은 개인. w_x > w_q 여야 함 (만료시켜 대기 패널티를 없애는 해킹 방지, 아니면 로드 시 경고)
+  #   RESCUE 인 step: -(w_q / T_max) · |F_t \ (R_t ∪ E_t)| / N_T - (w_x / N_T) · |ΔE_t ∩ F_t| - (w_dup / T_max) · 1[중복 추격_{i,t}]
+  #     대기 · 발견 후 만료는 팀 공통. 중복 추격은 개인, 매 step (학습 보상 전용 — 전역 정보): 그 step 에 실제로 향한 생존자 m 이
+  #     (A) 이미 다른 UAV 에게 구조됨, 또는 (B) 같은 m 을 향한 다른 RESCUE UAV (그룹 무관) 가 실제 지도 BFS 로 더 가까움 (같으면
+  #     번호 큰 쪽) — 그 step 에 구조를 완료한 UAV 는 제외. w_x > w_q 여야 함 (만료시켜 대기 패널티를 없애는 해킹 방지, 아니면 로드 시 경고)
   #   RETURN 인 step: 0
   #   info 에는 역할별로 나눔: reward_rescue = RESCUE 인 step, reward_explore = EXPLORE 인 step 의 r_task
   #   학습: 결정 단위 SMDP GAE — 네트워크 k 의 결정 t0 ~ t1 = min(같은 UAV 의 같은 네트워크 다음 결정, 그 역할을 벗어나는 step
@@ -72,7 +73,7 @@ env_config:
       w_u: 1.0                  # EXPLORE 팀 미발견 패널티 (/ T_max)
       w_q: 1.0                  # RESCUE 팀 대기 패널티 (/ T_max)
       w_x: 2.0                  # RESCUE 발견 후 만료 (/ N_T)
-      w_dup: 0.5                # 할당 충돌 (코드에서 / N_T, 결정당 1 회)
+      w_dup: 1.0                # 중복 추격 (코드에서 / T_max, 매 step)
       w_ts: 0.2                 # 자발적 목표 전환 penalty (/ N_T)
 
   # ==== 3) frontier 할당 (explore): 덩어리 (DBSCAN) -> 1 단계 덩어리 선택 (점수 차례) -> 같은 덩어리 m 대면 구간 분할 · 2 단계 배정 ====
