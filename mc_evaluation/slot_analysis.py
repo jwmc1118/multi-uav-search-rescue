@@ -3,7 +3,7 @@
     python -m mc_evaluation.slot_analysis --model marl_models/best_model/learn_learn_learn/model_v01   # seed 0-49, s_max 16
     python -m mc_evaluation.slot_analysis --model <모델> --s_max 16,24,32,48 --seeds 0-49 --workers 8
 
-환경 = training.config_loader.load_config() 의 env_config (학습 설정) 에 s_max 만 바꿔서 실행 (모델의 구성요소 모드 · memory, 관측
+환경 = training.config_loader.load_config() 의 env_config (학습 설정) 에 s_max 만 바꿔서 실행 (모델의 구성요소 모드, 관측
 shape 키는 모델 값 — s_max 는 FREE_KEYS 라 그대로. 구조 후보는 victim_slots (여유 시간 -> BFS 거리 -> 번호 순 상위 s_max) 안이므로 s_max 가 행동에
 영향). 지표는 eval_common/episode.py slot_snapshot.
 출력 (콘솔 표 + results/mc_evaluation/<시각>_slots/):

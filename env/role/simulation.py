@@ -82,7 +82,7 @@ Explore goal latch: 목표 셀은 관측되어 frontier 가 아니게 됨 / 도�
                     분자 = 아직 발견 안 된 생존자 (만료 여부 무관), 분모 = 미발견 상태로 만료된 생존자만 뺀 수
                   RESCUE 인 step: -(w_q / T_max) |F_t \ (R_t ∪ E_t)| / N_T - (w_x / N_T) |ΔE_t ∩ F_t| - w_dup 1[할당 충돌]
                     대기 (발견 · 미구조 · 미만료) 와 발견 후 만료는 팀 공통, 할당 충돌 = 같은 생존자를 더 가까운 UAV 가 이미 쫓는데 고름
-                    (개인, 결정당 1 회, 범위 = 그룹 + 메모리 노드 기록, w_dup = rewards.task.w_dup / N_T)
+                    (개인, 결정당 1 회, 범위 = 그룹, w_dup = rewards.task.w_dup / N_T)
                   RETURN 인 step: 0
                   info 에는 역할별로 나눠 싣는다: reward_rescue = RESCUE 인 step 의 r_task, reward_explore = EXPLORE 인 step 의 r_task
         학습 (training/role/ppo.py) 은 결정 단위 SMDP: role = 다음 role 결정까지 γ_r 할인 누적 + 그 가치로 bootstrap,
@@ -99,11 +99,6 @@ Explore goal latch: 목표 셀은 관측되어 frontier 가 아니게 됨 / 도�
 결정 시간 self.tm (env/role/stage_timer.py, 항상 켜짐): reset · step 끝의 다음 결정 준비 -> tm_pre, 모델 act + _decide -> tm_dec
         (단계 belief / dist / frontier / obs_gnn / infer / assign / explore). GNN 관측 (rl_observation) 은 모델이 부를 때만 만든다 —
         env 결정은 할당 입력만 직접 계산 (assign_view, 관측과 같은 함수).
-메모리  memory.enabled: UAV 마다 다른 모든 UAV 의 마지막 기록 (위치, 용량, 역할, 목표 생존자 / 목표 지점, depot BFS, ω^g, t_last).
-        reset 때 서로의 초기 상태, 매 step (그룹 갱신 뒤) 현재 그룹 멤버는 지금 상태로, 그룹 밖 UAV 는 멤버들의 기록 중 t_last 가
-        가장 최근인 것을 그룹 전원이 공유 (중계). 관측의 메모리 노드 (mem_*, us_d / us_sigma / uk_d 의 그 행) 로만 쓰고 — GNN 입력
-        전용, t_last 최근 순 상위 memory.max_nodes 개 (memory_nodes) — 마스크 · 결정 순서 · ω^g · 이벤트에는 쓰지 않는다 (보상은
-        task 할당 충돌 판정에만, 상한 없이 기록 전체 — memory_others). 위치 추정 없음 (마지막 위치 그대로).
 로깅    이벤트 (step, 종류, 트리거 UAV, 재결정 대상), UAV 별 역할 전환 · 목표 변경, 에피소드 통계 (종류별 횟수, 역할 전환,
         목표 변경, 부분 귀환, 귀환 시작 용량, RESCUE 재결정 원인) -> info["event_stats"]
         (끝 step), events.log_dir 가 있으면 에피소드 로그 JSON.
@@ -171,17 +166,6 @@ EXPLORE_RULES = {"utility": rule_explore, "minpos": rule_minpos}   # 탐색 1 �
 CBBA_DEFAULTS = {            # env_config.cbba (policies/cbba.py, rescue cbba 조합)
     "lambda": 0.99,            # 시간 할인 λ: 경로 점수 Σ λ^(τ_ij - t)
     "max_rounds_factor": 1.0,  # 합의 라운드 상한 = 계수 x N_t (입찰 대상 수) x D (그룹 통신 그래프 지름)
-}
-def t_age_of(env_config):
-    """메모리 노드 age 정규화 T_age (env_config.memory.T_age, 없으면 max_episode_len) — env · 평가 검사 공통."""
-    t = (env_config.get("memory") or {}).get("T_age", MEMORY_DEFAULTS["T_age"])
-    return float(t if t is not None else env_config["max_episode_len"])
-
-
-MEMORY_DEFAULTS = {
-    "enabled": True,           # 그룹 밖 UAV 의 마지막 기록을 메모리 노드로 (false = 현재 그룹만)
-    "T_age": None,             # 메모리 노드 age = min(1, (t - t_last) / T_age). None = max_episode_len (t_age_of)
-    "max_nodes": 3,            # 그래프 메모리 노드 상한 (t_last 최근 순, 동률이면 UAV 번호 순) — GNN 입력에만 (기록 · 충돌 판정은 전체)
 }
 CLUSTER_DEFAULTS = {
     "eps": 1.5,                # DBSCAN 이웃 반경 (1.5 = 8-연결)
@@ -254,13 +238,6 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         self.cbba_cfg = _merge(CBBA_DEFAULTS, options.get("cbba"))
         self.set_components(options.get("components") or COMPONENTS_DEFAULT)
         options["components"] = self.components
-        self.memory_cfg = _merge(MEMORY_DEFAULTS, options.get("memory"))
-        t_age = self.memory_cfg["T_age"]
-        if t_age is not None and (isinstance(t_age, bool) or not isinstance(t_age, (int, float)) or t_age <= 0):
-            raise ValueError(f"memory.T_age = {t_age!r} — 양수 또는 null (null = max_episode_len)")
-        if not isinstance(self.memory_cfg["max_nodes"], int) or isinstance(self.memory_cfg["max_nodes"], bool) \
-                or self.memory_cfg["max_nodes"] < 0:
-            raise ValueError(f"memory.max_nodes = {self.memory_cfg['max_nodes']!r} — 0 이상 정수")
         self._ruled = {h: set() for h in HEADS + ("explore_sub",)}
         self._replaced = {h: set() for h in HEADS + ("explore_sub",)}
         self.episode_tag = None                # 로그 파일 이름 꼬리 (호출자가 seed 등으로 지정)
@@ -301,11 +278,6 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
     def d_max(self):
         """거리 정규화 분모 = 최대 BFS 거리 (env_config.d_max, 없으면 rows + cols)."""
         return float(self.cfg.get("d_max") or (self.rows + self.cols))
-
-    @property
-    def t_age(self):
-        """메모리 노드 age 정규화 T_age (memory.T_age, 없으면 max_episode_len)."""
-        return float(self.memory_cfg["T_age"] or self.cfg["max_episode_len"])
 
     @property
     def size_ref(self):
@@ -373,15 +345,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
             self._explore_after_update([(a.mode, None, None) for a in self.agents], [None] * self.n_agents)
             self._known = [self._known_victims(i) for i in range(self.n_agents)]
             self._set_decide_order()
-            with self.tm.section("obs_gnn" if self.uses_gnn else "skip"):
-                self._memory_reset()
         self.tm_pre, self.tm_dec = self.tm.cut(), None
-
-    def set_memory(self, enabled):
-        """메모리 노드 사용 여부 (env_config.memory.enabled). 다음 reset 부터 적용 (켜면 그때 기록 초기화)."""
-        self.memory_cfg["enabled"] = bool(enabled)
-        if hasattr(self, "cfg"):
-            self.cfg["memory"] = dict(self.cfg.get("memory") or {}, enabled=bool(enabled))
 
     def _prepare(self):
         """다음 결정 준비 (BaseSimulation 훅). reset 도중 (role 상태 초기화 전) 호출되면 건너뛴다."""
@@ -634,7 +598,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
 
     def assign_view(self):
         """결정 시점 (_decide 시작, 역할 단계 전) 의 구조 할당 입력 · 통신 그룹 — policies/rescue_assign.py view 와 같은 키 · 값
-        (관측 rl_observation 도 같은 함수 _assign_inputs / _assign_team 의 값을 담는다). GNN 관측 (메모리 노드 · kNN
+        (관측 rl_observation 도 같은 함수 _assign_inputs / _assign_team 의 값을 담는다). GNN 관측 (kNN
         간선 · 노드 · 간선 특징 · 패딩) 은 만들지 않는다."""
         rows = [self._assign_inputs(i, self.s_nodes(i)) for i in range(self.n_agents)]
         team = self._assign_team()
@@ -836,7 +800,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
             sub_valid["explore_s2"][i] = True
         sub_valid["explore_reselect"] = [i in reselect for i in range(n)]
         # [6] task 보상 재료 — 이벤트의 모든 결정이 끝난 뒤: 새 RESCUE 표본의 할당 충돌 (결정당 1 회), 자발적 목표 전환
-        with self.tm.section("skip"):                           # 보상 재료 (메모리 노드 포함) — 결정 시간 밖
+        with self.tm.section("skip"):                           # 보상 재료 — 결정 시간 밖
             for i in range(n):
                 if sub_valid["rescue"][i]:
                     self._check_dup(i)
@@ -1467,7 +1431,6 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                 self.event_totals[k] += 1
         prev_role = [a.mode for a in self.agents]
         prev_tok = [self.goal_token(i) for i in range(n)]
-        mem_dec = self._memory_stats([i for i in range(n) if self.kind[i] is not None])   # 결정 시점 메모리 노드 (진단)
 
         # ---- 결정 ----
         role_valid, sub_valid, redecide, violations = self._decide(role_fn, rescue_fn, explore_fn, sub_fn)
@@ -1532,8 +1495,6 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
             self._set_decide_order()
             with self.tm.section("skip"):
                 self._comm_stats()
-            with self.tm.section("obs_gnn" if self.uses_gnn else "skip"):   # 메모리 기록 (GNN 메모리 노드 · 보상 충돌 판정)
-                self._memory_update()
         self.tm_pre = self.tm.cut()
         self.step_log = [f"t{self.time - 1:>3} blob " + s for s in self.blob_events]
 
@@ -1561,7 +1522,6 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
             "explore_reselect": [float(v) for v in sub_valid["explore_reselect"]],      # stage-2-only 재선택 (기존 배정자)
             "omega_mean": self.last_omega,                       # UAV 평균 그룹 연결도 ω^g (그래프용)
             "task_switch": [float(v) for v in self._ts_step],    # 이번 step 자발적 목표 전환 (task penalty)
-            "mem_nodes_dec": mem_dec[0], "mem_age_dec": mem_dec[1],   # 결정 UAV 그래프의 메모리 노드 수 · 평균 age (없으면 nan)
             "rescue_keep": [float(i in keep_r) for i in range(n)],     # 재결정에서 같은 생존자 유지 (표본 아님)
             "explore_keep": [float(i in keep_e) for i in range(n)],    # 재결정에서 같은 덩어리 유지 (표본 아님)
             "in_rescue_seg": [float(v) for v in in_res],                 # 이번 step RESCUE (배정 생존자 있음)
@@ -1626,7 +1586,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         self.last_discover = 0.0                      # 이번 step 늦지 않은 발견 보상 (점검용)
         self.rw = {k: np.zeros(n) for k in REWARD_ITEMS}
         self.rw_stats = {"sw_forced": 0, "sw_voluntary_periodic": 0, "sw_voluntary_ev1": 0,
-                         "return_start_cap": [], "dup_in": 0, "dup_out": 0,
+                         "return_start_cap": [], "dup_in": 0,
                          "discovered": 0, "discovered_timely": 0, "c_real": [],
                          "task_switch": 0, "found_expire": 0}
 
@@ -1670,9 +1630,8 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         return len(self.targets) > 0 and self.group_discovered(g) >= len(self.targets)
 
     def _check_dup(self, i):
-        """할당 충돌: UAV i 가 고른 생존자를 더 가까운 UAV 가 이미 쫓고 있으면 -w_dup (결정당 1 회, _dup_pending).
-        판정 범위 = i 의 그룹 (지금 목표 · 위치) + 그룹 밖 UAV 기록 전체 (memory_others — 그래프 상한 max_nodes 없음, 마지막 기록: RESCUE 목표 · 위치, 거리는 그룹 지도
-        BFS) — 그룹 밖 실제 정보는 쓰지 않는다."""
+        """할당 충돌: UAV i 가 고른 생존자를 더 가까운 그룹 UAV 가 이미 쫓고 있으면 -w_dup (결정당 1 회, _dup_pending).
+        판정 범위 = i 의 그룹 (지금 목표 · 위치, 거리는 그룹 지도 BFS) — 그룹 밖 실제 정보는 쓰지 않는다."""
         a = self.agents[i]
         if a.mode is not Mode.RESCUE or a.assigned_target is None:
             return
@@ -1686,14 +1645,6 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                 self._dup_pending[i] = 1.0
                 self.rw_stats["dup_in"] += 1
                 return
-        for k in self.memory_others(i):
-            rec = self.memory[i][k]
-            if rec["role"] == Mode.RESCUE.value and rec["target"] == ti:
-                d = int(self._memory_field(g, rec["pos"])[pos])
-                if 0 <= d < di:
-                    self._dup_pending[i] = 1.0
-                    self.rw_stats["dup_out"] += 1
-                    return
 
     def _goal_valid(self, i):
         """지금 목표가 아직 유효한가 (결정 전, 목표 전환 판정): RESCUE = 생존자가 _target_invalid 가 아님 (구조 · 만료 · 도달
@@ -1843,74 +1794,12 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                 "switch_forced": st["sw_forced"] / n,
                 "switch_voluntary_periodic": st["sw_voluntary_periodic"] / n, "switch_voluntary_ev1": st["sw_voluntary_ev1"] / n,
                 "return_start_cap_hist": np.bincount(st["return_start_cap"], minlength=cmax + 1)[:cmax + 1].tolist(),
-                "dup_in": st["dup_in"], "dup_out": st["dup_out"], "task_switch": st["task_switch"] / n,
+                "dup_in": st["dup_in"], "task_switch": st["task_switch"] / n,
                 "found_expire": st["found_expire"],
                 "role_rescue_term": float(self.rw["role_team"].mean()),
                 "role_discover_term": float(self.rw["role_discover"].mean()),
                 "discovered": st["discovered"], "discovered_timely": st["discovered_timely"],
                 "conn_real_mean": mean(st["c_real"])}
-
-    # ================================================================ 메모리 노드
-
-    def _record(self, k, omega):
-        """UAV k 의 지금 상태 기록 (메모리 노드 재료): 위치, 용량, 역할, 목표 생존자 (RESCUE, 없으면 -1), 목표 지점, depot BFS
-        (k 의 지도, 도달 불가 None), ω^g, t_last."""
-        a = self.agents[k]
-        d = self._dist(k, self.depot)
-        return {"pos": tuple(a.pos), "cap": int(a.capacity), "role": int(a.mode.value),
-                "target": int(a.assigned_target) if a.mode is Mode.RESCUE and a.assigned_target is not None else -1,
-                "goal": tuple(self.goal_point(k)[0]), "depot_d": None if d >= 10 ** 9 else int(d),
-                "omega": float(omega), "t": int(self.time)}
-
-    def _memory_reset(self):
-        """에피소드 시작: 모든 UAV 가 서로의 초기 상태 기록을 가진다. memory.enabled false 면 기록 없음 (self.memory = None)."""
-        if not self.memory_cfg["enabled"]:
-            self.memory = None
-            return
-        om = self.group_connectivity()
-        rec = [self._record(k, om[k]) for k in range(self.n_agents)]
-        self.memory = [list(rec) for _ in range(self.n_agents)]
-
-    def _memory_update(self):
-        """매 step (그룹 · 상태 갱신 뒤): 현재 그룹 멤버의 기록은 지금 상태로, 그 밖의 UAV 기록은 그룹 멤버들의 기록 중
-        t_last 가 가장 최근인 것을 그룹 전원이 공유 (belief 병합과 같은 범위 — 정보 중계). 위치 추정 없음.
-        memory.enabled false 면 건너뜀 (기록은 메모리 노드 · 할당 충돌 판정에만 쓰이므로 다른 계산에는 영향 없음)."""
-        if self.memory is None:
-            return
-        om = self.group_connectivity()
-        for members in self.groups:
-            for k in range(self.n_agents):
-                best = self._record(k, om[k]) if k in members else max((self.memory[m][k] for m in members),
-                                                                        key=lambda r: r["t"])
-                for m in members:
-                    self.memory[m][k] = best
-
-    def _memory_stats(self, deciders):
-        """결정 UAV 들의 그래프 메모리 노드 (상한 max_nodes 적용 후, memory_nodes) 수 평균, 메모리 노드 평균 age (결정자 없으면 nan, 메모리 노드 없으면 age nan)."""
-        if not deciders:
-            return float("nan"), float("nan")
-        T_age = self.t_age
-        cnt, ages = [], []
-        for i in deciders:
-            mem = self.memory_nodes(i)
-            cnt.append(len(mem))
-            ages += [min(1.0, (self.time - self.memory[i][k]["t"]) / T_age) for k in mem]
-        return float(np.mean(cnt)), float(np.mean(ages)) if ages else float("nan")
-
-    def memory_others(self, i):
-        """UAV i 가 기록을 가진 그룹 밖 UAV 전부 (memory.enabled false 면 없음) — 할당 충돌 판정 (_check_dup) 은 이 전체를 본다."""
-        if not self.memory_cfg["enabled"] or getattr(self, "memory", None) is None:
-            return []
-        g = set(self.groups[self.comp[i]])
-        return [k for k in range(self.n_agents) if k not in g]
-
-    def memory_nodes(self, i):
-        """UAV i 그래프의 메모리 노드 = memory_others 중 상위 memory.max_nodes 개 (t_last 가 최근인 순 = age 작은 순, 동률이면
-        UAV 번호 작은 순, 결과는 번호 순). GNN 입력 전용 (관측 mem_* — 나머지는 mem_valid 0) — 마스크 · 결정 순서 · ω^g · 이벤트 ·
-        할당 충돌 판정에는 쓰지 않는다."""
-        rec = self.memory[i] if self.memory is not None else None
-        top = sorted(self.memory_others(i), key=lambda k: (-rec[k]["t"], k))[:int(self.memory_cfg["max_nodes"])]
-        return sorted(top)
 
     # ================================================================ 관측
 
@@ -1956,7 +1845,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         return any(self.kind[i] is not None for i in self.groups[g])
 
     def goal_point(self, l):
-        """UAV l 의 목표 지점 g_l (그래프 U 노드 / U–U 간선 / 연결성 C · 메모리 기록 goal): RESCUE = 목표 생존자, EXPLORE = 세그먼트
+        """UAV l 의 목표 지점 g_l (그래프 U 노드 / U–U 간선 / 연결성 C): RESCUE = 목표 생존자, EXPLORE = 세그먼트
         대표 셀 r(세그먼트) (cluster_medoid), 세그먼트가 아직 없으면 (1 단계만 고름 / 구간을 못 받음) 고른 덩어리의 r(C_k) (blob_rep),
         그것도 없으면 goal 셀, RETURN = depot, 없으면 현재 위치. 반환 (셀, 목표 있음)."""
         a = self.agents[l]
@@ -1989,22 +1878,6 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         if key not in self._pair_cache:
             members = self.groups[g]
             self._pair_cache[key] = sorted(set().union(*[self._known_victims(j) for j in members]))
-        return self._pair_cache[key]
-
-    def _memory_field(self, g, pos):
-        """그룹 g 지도에서 기록된 위치 pos 로부터의 BFS 장 (int32, 도달 불가 -1 — bfs_field 와 같은 값. 메모리 노드의 U–S / U–F
-        간선, step 내 캐시). 같은 지도 · 같은 이동 규칙의 격자 그래프 BFS (bfs_from, step 간 캐시) 로 구하고, pos 가 막힌 셀이면
-        (bfs_field 는 막힌 출발 셀에서도 퍼져 나감) bfs_field 를 그대로 쓴다."""
-        key = ("mem_field", g, tuple(pos))
-        if key not in self._pair_cache:
-            bl = self.knowledge.known_obstacle[self.groups[g][0]]
-            if bl[pos[0], pos[1]]:
-                with self.tm.section("dist"):
-                    f = bfs_field(tuple(pos), bl, self.rows, self.cols)[0]
-            else:
-                d = self.bfs_from(g, [tuple(pos)])[0]
-                f = np.where(np.isfinite(d), d, -1).astype(np.int32)
-            self._pair_cache[key] = f
         return self._pair_cache[key]
 
     def _cells_dist(self, l, cells):
@@ -2094,21 +1967,6 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                                 len(self.clusters_of(i)) / K, explored, undisc, min(1.0, self.time / t_max),
                                 nd_t(mf["nearest_cluster_dist"]), self.size_feat(mf["largest_cluster_size"]),
                                 nd_t(mf["depot_dist"])], np.float32)
-            # ---- 메모리 노드 (그룹 밖 UAV 의 마지막 기록, i 의 belief) ----
-            mem = self.memory_nodes(i)
-            m_valid, m_age, m_cap, m_role, m_depot, m_omega = (np.zeros(n, np.float32) for _ in range(6))
-            m_pos, m_goal = np.zeros((n, 2), np.float32), np.zeros((n, 2), np.float32)
-            m_target = np.full(n, -1.0, np.float32)
-            T_age = self.t_age
-            for k in mem:
-                rec = self.memory[i][k]
-                m_valid[k] = 1.0
-                m_age[k] = min(1.0, (self.time - rec["t"]) / T_age)
-                m_pos[k], m_goal[k] = self.frame.normalized(rec["pos"]), self.frame.normalized(rec["goal"])
-                m_cap[k] = rec["cap"] / max(1, self.agents[k].capacity_max)
-                m_role[k], m_target[k] = rec["role"], rec["target"]
-                m_depot[k], m_omega[k] = self._nd(rec["depot_d"]), rec["omega"]
-            mem_field = {k: self._memory_field(g, self.memory[i][k]["pos"]) for k in mem} if active[g] else {}
             # ---- S 노드 / U–S / S–S ----
             s_list = self.s_nodes(i)
             held = self.held_by_others(i)
@@ -2135,16 +1993,6 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                     eta = self.eta(l, d, d_ds)
                     if eta is not None and tau > 0:
                         us_sigma[l, s_] = float(_clip((tau - self.time - eta) / tau, -1, 1))
-                for k, f in mem_field.items():                          # 메모리 노드: 기록된 위치 · 용량 기준
-                    rec = self.memory[i][k]
-                    d = int(f[t.pos])
-                    us_d[k, s_] = self._nd(d)
-                    if d < 0:
-                        continue
-                    eta = float(d) if rec["cap"] > 0 else (None if rec["depot_d"] is None or d_ds < 0
-                                                           else float(rec["depot_d"] + d_ds))
-                    if eta is not None and tau > 0:
-                        us_sigma[k, s_] = float(_clip((tau - self.time - eta) / tau, -1, 1))
             if active[g] and len(s_list) > 1:
                 ss_dist[:len(s_list), :len(s_list)] = self._pair_dist(g, [self.targets[ti].pos for ti in s_list])
             r_mask = self.rescue_mask(i).astype(np.float32)                 # 후보 = S 앞쪽 (victim_slots)
@@ -2174,12 +2022,6 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                     k_pos[k] = self.frame.normalized(c_near)
                 else:
                     fpos[1] += 1
-                if split:
-                    arr = np.asarray(sorted(split))
-                    for l, f in mem_field.items():
-                        fd = f[arr[:, 0], arr[:, 1]]
-                        fd = fd[fd >= 0]
-                        uk_d[l, k] = self._nd(int(fd.min()) if len(fd) else None)
             if active[g] and len(slots) > 1:                      # 덩어리 간 가장 가까운 셀 BFS (kNN · 간선)
                 kk_dist = self.blob_edges(g)
             sf_dist = np.ones((S, K), np.float32)                 # 생존자 -> 덩어리의 가장 가까운 셀 (ghost 제외) BFS (S–F 간선)
@@ -2205,8 +2047,6 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                 "explore_mask": self.explore_mask(i).astype(np.float32),
                 "explore_cur": np.array([float(self.slot_of(i))], np.float32),
                 "explore_kcap": e_kcap, "sf_dist": sf_dist,
-                "mem_valid": m_valid, "mem_age": m_age, "mem_pos": m_pos, "mem_cap": m_cap, "mem_role": m_role,
-                "mem_goal": m_goal, "mem_depot_d": m_depot, "mem_omega": m_omega, "mem_target": m_target,
             })
         team = np.zeros((n, TEAM_CTX_DIM), np.float32)
         gpos = np.zeros((n, 2), np.float32)

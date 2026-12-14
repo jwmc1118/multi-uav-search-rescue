@@ -69,8 +69,8 @@ def rule_explore(sim, i, mask):
 
 
 def rule_minpos(sim, i, mask):
-    """MinPos 1 단계: 덩어리 m 마다 rank_im = 같은 그룹에서 지금 EXPLORE 인 다른 UAV (이번에 재결정하지 않는 UAV 포함, 현재 위치 기준,
-    메모리 노드 제외) 중 d_jm < d_im 인 수, argmin_m (rank_im, d_im), 동률 슬롯 번호. d = 덩어리의 가장 가까운 셀까지 BFS
+    """MinPos 1 단계: 덩어리 m 마다 rank_im = 같은 그룹에서 지금 EXPLORE 인 다른 UAV (이번에 재결정하지 않는 UAV 포함, 현재 위치 기준)
+    중 d_jm < d_im 인 수, argmin_m (rank_im, d_im), 동률 슬롯 번호. d = 덩어리의 가장 가까운 셀까지 BFS
     (blob_dist — U–F 간선과 같은 셀 · 같은 거리장, 도달 불가 = ∞)."""
     group = sim.groups[sim.comp[i]]
     others = [j for j in group if j != i and sim.agents[j].alive and sim.agents[j].mode is Mode.EXPLORE]

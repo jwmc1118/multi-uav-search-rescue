@@ -25,7 +25,6 @@ class RoleCallbacks(DefaultCallbacks):
                            role_switch / task_undiscovered / task_wait / task_found_expire / task_conflict /
                            task_switch_rescue / task_switch_explore)      (fig_rewards Role / Rescue / Explore 행)
         role_explore / role_rescue / role_return : 에피소드 평균 역할 비율 (UAV-step)                 (fig_behavior f)
-        mem_nodes / mem_age : 결정 시점 그래프의 메모리 노드 수 · 평균 age (step 평균)               (fig_diagnostics)
         switch_voluntary / switch_forced : UAV 당 에피소드 역할 전환 수 (자발적 = periodic + "1", 강제)  (fig_training_performance f)
     iteration (on_train_result)
         decisions_per_batch_{role,rescue,explore} : train batch 당 네트워크별 학습 결정 수            (fig_learning c)
@@ -38,14 +37,11 @@ class RoleCallbacks(DefaultCallbacks):
 
     def on_episode_start(self, *, worker, base_env, policies, episode, env_index=None, **kwargs):
         episode.user_data["roles"] = []
-        episode.user_data["mem"] = []
 
     def on_episode_step(self, *, worker, base_env, episode, env_index=None, **kwargs):
         info = episode.last_info_for() or {}
         if "role" in info:
             episode.user_data["roles"].append(np.bincount(np.asarray(info["role"], int), minlength=3) / len(info["role"]))
-        if "mem_nodes_dec" in info:
-            episode.user_data["mem"].append((info["mem_nodes_dec"], info["mem_age_dec"]))
 
     def on_episode_end(self, *, worker, base_env, policies, episode, env_index=None, **kwargs):
         u, m = episode.user_data, episode.custom_metrics
@@ -66,10 +62,6 @@ class RoleCallbacks(DefaultCallbacks):
             m.update({f"rw_{k}": v for k, v in rw["sum"].items()})
             m["switch_voluntary"] = rw["switch_voluntary_periodic"] + rw["switch_voluntary_ev1"]
             m["switch_forced"] = rw["switch_forced"]
-        mem = np.array(u.get("mem") or [], float).reshape(-1, 2)
-        for j, k in enumerate(("mem_nodes", "mem_age")):
-            if np.isfinite(mem[:, j]).any():
-                m[k] = float(np.nanmean(mem[:, j]))
 
     # train.py 가 trainer 를 만들기 전에 넣는다 (yaml eval: {every, n_seeds}). None 이면 평가 안 함
     eval_cfg = None

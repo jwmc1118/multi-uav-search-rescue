@@ -38,14 +38,6 @@ env_config:
                                 # 추가 가능: frontier, explored, target  예) [obstacle, agents, frontier]
   global_downsample: 1          # critic 중앙 state 축소 배율
   n_hop: 4                      # 통신 hop 수. 그룹(지도 병합 · 순차 디코딩 · 공유 클러스터) 범위
-  memory:                       # 메모리 노드 (env/role/simulation.py _memory_update): UAV 마다 다른 UAV 의 마지막 기록 (위치, 용량,
-                                #   역할, 목표, depot 거리, ω^g, t_last). 매 step 현재 그룹 멤버는 지금 상태로, 그룹 밖 UAV 는 멤버들의
-                                #   기록 중 가장 최근 것을 공유 (중계). 그래프 U 노드 = 현재 그룹 + 그룹 밖 기록 (GNN 입력 전용 —
-                                #   마스크 · 결정 순서 · ω^g · 보상 · 이벤트에는 안 씀, 위치 추정 없음)
-                                #   사용 여부 (memory.enabled) 는 여기 두지 않는다 — Model 창 Memory 선택 (모델을 고르면 그 모델의 메타데이터 값으로)
-    T_age: null                 # 메모리 노드 age = min(1, (t - t_last) / T_age). null = max_episode_len
-    max_nodes: 3                # 그래프 메모리 노드 상한: 그룹 밖 기록 중 t_last 최근 순 (동률 UAV 번호 순) 상위 개수 — GNN 입력에만
-                                #   (나머지는 mem_valid 0, 할당 충돌 판정 _check_dup · 기록 공유는 기록 전체)
 
   # ---- UAV ----
   position_mode: depot          # 모든 UAV 가 depot 에서 출발
@@ -68,7 +60,7 @@ main:
   # 시작 조합 (main_gui.py CLI 가 우선) — Model 창의 Source -> 구성요소 모드 / Run 과 같은 선택
   source: saved                 # saved (marl_models/best_model) | training (marl_models/ 아래 run)
   combo: cbba_utility           # saved: 허용 조합 (eval_common/model_loader.py COMBOS) llf_minpos · cbba_utility · learn_llf_minpos ·
-                                #   learn_cbba_utility · learn_learn_learn[_nomem] (best_model 아래 폴더) — 저장된 모델이 없으면 모델 없이
+                                #   learn_cbba_utility · learn_learn_learn (best_model 아래 폴더) — 저장된 모델이 없으면 모델 없이
                                 #   (role learn 이면 역할 = 대체 규칙 rule_role, 구조 · 탐색 = 그 조합의 규칙 / 할당). learn 이 없는 조합
                                 #   (llf_minpos · cbba_utility) 은 항상 모델 없이
   model: null                   # saved 모델 버전 (예: model_v03). null = 그 폴더의 최신 버전

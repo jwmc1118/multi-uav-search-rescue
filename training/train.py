@@ -16,7 +16,7 @@ SystemExit (llf_minpos · cbba_utility 는 학습할 네트워크가 없다):
     시작 검증 (SystemExit): 모드 값 (eval_common/model_loader.py check_modes), path 가 없는 경로이거나 path 모델에서 그 구성요소가
     learn 이 아니거나 구조 불일치
     이름 (eval_common/model_loader.py combo_name) = learn_<rescue 모드>_<explore 모드> / <role 모드>_<explore 모드> (learn 에 path 가
-    있어도 learn), env.yaml env_config.memory.enabled false 면 그 뒤에 _nomem (예: learn_learn_learn_nomem)
+    있어도 learn)
     -> run 폴더 marl_models/<이름>_s<seed>_<시각> (env.yaml seed, null 이면 _s<seed> 없음) · best 모델 best_model/<이름>/model_vXX (seed 는 메타데이터 train_seed)
 best 기준 = 고정 seed 평가 (eval.every iteration 마다, main_mc 와 같은 seed 설정, 모든 네트워크 argmax) 의 구조율 최대,
           같으면 에피소드 길이가 짧은 쪽 (training/fixed_seed_eval.py, training/callbacks.py). 평가는 학습 중인 모델만 실행하고,
@@ -29,9 +29,9 @@ best 기준 = 고정 seed 평가 (eval.every iteration 마다, main_mc 와 같�
 
 저장 구조 (새 학습은 항상 새 폴더 — 기존 run 을 지우거나 덮어쓰지 않는다):
     marl_models/<이름>_<YYYYMMDD_HHMMSS>[_smoke]/   (예: learn_cbba_utility_20261111_220048, --run_root 로 바꿈)
-        run_meta.json                           combo, 구성요소별 {mode, path, path_abs, source}, memory
-                                                {enabled}, 시작 시각, config 사본 — best 모델 meta.json 도 같은 키 (로드할 때
-                                                memory 자동 적용)
+        run_meta.json                           combo, 구성요소별 {mode, path, path_abs, source}, train_seed,
+                                                provenance (git_branch · git_commit · dirty · 호스트 · 버전), 시작 시각,
+                                                config 사본 — best 모델 meta.json 도 같은 키
         checkpoints/checkpoint_XXXXXX/          CHECKPOINT_FREQ(10) iteration 마다 저장, 전부 유지
         checkpoints/best/checkpoint_XXXXXX/     eval 기준 best (갱신될 때마다 교체, best_info.json 포함)
         fig_*.png / .pdf (--plot-every 마다), eval_latest.json,
@@ -130,8 +130,6 @@ def main():
         _check_resume_meta(args.restore, config)
     resume_dir = _run_dir_of(args.restore) if args.restore else None
     comps = setup_components(config, args, resume_dir)
-    memory = bool((config["env_config"].get("memory") or {}).get("enabled", True))
-    print(f"[train] memory {'on' if memory else 'off'} (env_config.memory.enabled)")
 
     if config.get("env") != "rescue_role":
         raise SystemExit(f"[train] config env={config.get('env')!r} — 계층 구조 env 'rescue_role' 만 지원")
@@ -155,7 +153,7 @@ def main():
         seed_driver(seed)                                  # driver random · numpy · torch (모델 초기 가중치)
         config["seed"] = seed                              # RLlib: 워커 w 의 seed = seed + w
         config["env_config"]["train_seed"] = seed          # env 난수: 워커 · env 번호로 파생 (training/catalog.py make_env)
-    print(f"[train] train_seed {seed if seed is not None else 'null (고정 안 함)'}  git {(prov['git_commit'] or '?')[:10]}"
+    print(f"[train] train_seed {seed if seed is not None else 'null (고정 안 함)'}  git {prov['git_branch'] or '?'}@{(prov['git_commit'] or '?')[:10]}"
           f"{' (dirty)' if prov['dirty'] else ''}  host {prov['hostname']}  python {prov['python']}  torch {prov['torch']}  "
           f"ray {prov['ray']}  numpy {prov['numpy']}")
 
@@ -175,7 +173,7 @@ def main():
     # run 폴더: 새 학습은 항상 새 폴더 (기존 run 을 지우지 않음). run_meta.json 이 있는 run 의 체크포인트로 이어서 학습하면 그 폴더
     if args.restore:
         print(f"[train] 이어서 학습: {rel(args.restore)}")
-    combo = combo_name(comps, memory)                     # run · best_model 폴더 이름 (+ _nomem 꼬리)
+    combo = combo_name(comps)                             # run · best_model 폴더 이름
     stamp = time.strftime("%Y%m%d_%H%M%S")
     seed_tag = "" if seed is None else f"_s{seed}"
     out_dir = resume_dir or os.path.join(abs_path(args.run_root), f"{combo}{seed_tag}_{stamp}" + ("_smoke" if args.smoke else ""))
@@ -189,7 +187,7 @@ def main():
         with open(os.path.join(out_dir, "run_meta.json"), "w") as f:
             json.dump(run_meta, f, indent=2)
     else:
-        run_meta = dict(combo=combo, components=comps, memory={"enabled": memory}, train_seed=seed, provenance=prov,
+        run_meta = dict(combo=combo, components=comps, train_seed=seed, provenance=prov,
                         run_dir=rel(out_dir), started_at=time.strftime("%Y-%m-%d %H:%M:%S"),
                         resumed_from=rel(args.restore) if args.restore else None, config=yaml_cfg)
         with open(os.path.join(out_dir, "run_meta.json"), "w") as f:
@@ -325,19 +323,20 @@ def _init_weights(trainer, comps):
 
 
 def _check_resume_meta(checkpoint, config):
-    """이어서 학습할 체크포인트의 메타데이터 (run_meta.json / meta.json) 의 memory.enabled (없으면 on) 가 지금 config (env.yaml
-    env_config.memory.enabled) 와 다르거나, train_seed (없으면 null — seed 를 기록하기 전 run) 가 env.yaml seed 와 다르면 SystemExit
-    (조용히 덮지 않음 — 이어서 학습은 run 의 train_seed 로)."""
+    """이어서 학습할 체크포인트의 메타데이터 (run_meta.json / meta.json) 의 train_seed (없으면 null — seed 를 기록하기 전 run) 가
+    env.yaml seed 와 다르면 SystemExit (조용히 덮지 않음 — 이어서 학습은 run 의 train_seed 로). 메모리 노드 모델의 run 이면
+    SystemExit (eval_common/model_loader.py check_no_memory)."""
+    from eval_common.model_loader import IncompatibleModel, check_no_memory
     from eval_common.model_loader import find_meta
     meta = find_meta(checkpoint)[0] or {}
+    try:
+        check_no_memory(meta, checkpoint)
+    except IncompatibleModel as e:
+        raise SystemExit(f"[train] 이어서 학습 불가: {e}")
     saved_seed, now_seed = meta.get("train_seed"), config.get("seed")
     if saved_seed != now_seed:
         raise SystemExit(f"[train] 이어서 학습 불가: run 의 train_seed {saved_seed} (null = 기록 없음), 지금 env.yaml seed {now_seed} — "
                          f"env.yaml seed 를 run 과 같게")
-    saved = bool((meta.get("memory") or {}).get("enabled", True))
-    now = bool((config["env_config"].get("memory") or {}).get("enabled", True))
-    if saved != now:
-        raise SystemExit(f"[train] 이어서 학습 불가: run 은 memory.enabled {saved}, 지금 env.yaml 은 {now} — env.yaml 을 run 과 같게")
 
 
 def _run_dir_of(checkpoint):

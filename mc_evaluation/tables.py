@@ -94,22 +94,18 @@ def _applies(method, metric):
     return True
 
 
-def _mem(m):
-    return DASH if m["memory"] is None else ("on" if m["memory"] else "off")      # None = 모델 없는 조합 (행동과 무관)
-
-
 def table_all(rows, methods, per, policies, out):
     """부록: 모든 방법 x TABLE_METRICS (평균 ± 표준편차, 평가 seed), 학습 seed 가 2 개 이상인 방법이 있으면 학습 seed 열."""
     tmeans = {k: train_seed_means(per, policies, k) for k in TABLE_METRICS}
     multi = any(train_seed_std(tmeans["rescue_rate"][m["name"]], m) is not None for m in methods)
-    header = ["method", "label", "memory", "n_models"]
+    header = ["method", "label", "n_models"]
     for k in TABLE_METRICS:
         header.append(lab(k))
         if multi:
             header.append(f"{lab(k)} (train seeds)")
     body = []
     for m in methods:
-        line = [m["name"], m["label"], _mem(m), str(m["n_models"])]
+        line = [m["name"], m["label"], str(m["n_models"])]
         for k in TABLE_METRICS:
             line.append(pm(*_stat(rows, m["name"], k)) if _applies(m, k) else DASH)
             if multi:

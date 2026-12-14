@@ -22,20 +22,20 @@ Controls
 - O : print selected robot's obs to console        M : cycle best_model folders that have a loadable model
 - while paused: left-drag = obstacles, right-click = add/remove target
 - Change Map : new random obstacle map + targets   Targets : re-place targets only
-- Save/Load : map file   Model : policy window — Memory -> Source [Saved models] [Training] -> Rescue / Explore modes / Run -> model list
+- Save/Load : map file   Model : policy window — Source [Saved models] [Training] -> Rescue / Explore modes / Run -> model list
 - G or Assign Plots : save assignment analysis figures to results/gui_evaluation/<time>_<policy>_t<step>/ and open the folder
 - P (B) or Path : BFS 경로   C : 덩어리 · 구간 색칠 (전체 맵)   L : 할당 연결선 · CBBA 번들 경로 · 중복 추적   H : 전체 맵 범례
 - V : 센서 범위 (UAV 색 반투명) · 통신 범위 (UAV 색 점선 사각형) — 선택 UAV 가 있으면 그 UAV 만, 없으면 전체
 
 결정 정책 (Model 창 / M 키, gui/model_library.py): Source = Saved models (marl_models/best_model) / Training (marl_models/ 의 run).
-Model 창 맨 위 Memory [on][off], Source, Saved: Role [learn][llf][cbba] / Rescue [learn][llf][cbba] / Explore [learn][utility][minpos]
+Model 창 맨 위 Source, Saved: Role [learn][llf][cbba] / Rescue [learn][llf][cbba] / Explore [learn][utility][minpos]
 (허용 조합 COMBOS 만 — role llf / cbba 면 Rescue 음영 (값 = Role), Explore 는 rescue 모드로 정해짐 (llf -> minpos, cbba -> utility,
 learn -> learn, 나머지 음영): llf_minpos · cbba_utility · learn_llf_minpos · learn_cbba_utility · learn_learn_learn) -> learn 구성요소가
 있으면 그 조합의 best_model/<이름>/model_vXX 목록 + "run <조합> (no model)" (모델 없이: role learn 이면 역할 = 대체 규칙
 policies/role_rules.py rule_role, 구조 · 탐색 = 그 조합의 할당 / 규칙 — learn 인 구조 · 탐색은 대체 규칙 rule_rescue / rule_explore),
-learn 구성요소가 없으면 (llf_minpos · cbba_utility) "run <조합> (no model)" 하나 (Memory 음영 — env 기본값, 행동과 무관).
+learn 구성요소가 없으면 (llf_minpos · cbba_utility) "run <조합> (no model)" 하나.
 Training: run (marl_models/<이름>_<시각>) -> 체크포인트 (best + 최근).
-모델의 조합 (구성요소 모드 · memory) 은 모델 경로 하나로 정해진다 (eval_common/model_loader.py: meta.json / run_meta.json, 없으면 fallback).
+모델의 조합 (구성요소 모드) 은 모델 경로 하나로 정해진다 (eval_common/model_loader.py: meta.json / run_meta.json, 없으면 fallback).
 CBBA 번들 경로 (rescue cbba 조합 — role cbba 포함, L 토글 — 이 조합으로 바꾸면 켜짐): UAV -> 번들[0] (실행 중, 할당 실선) -> 번들[1] -> ... 을 같은
 UAV 색으로 잇고 두 번째 구간부터 (예약) 는 점선, 번들 생존자 옆에 방문 순서 번호. UAV 카드에 번들 목록. 매 프레임 sim.bundle 로 그린다.
 정책 / 모델을 바꾸면 같은 맵 · 조난자로 에피소드를 처음부터 다시 시작.
@@ -55,7 +55,7 @@ from env.role.simulation import RoleSimulation
 from env.core.modes import Mode
 from env.core.knowledge import frontier_map
 from gui import style
-from eval_common.model_loader import (COMPONENT_KEYS, COMPONENT_MODES, EXPLORE_OF, RULE_ROLES, combo_name, combo_of_name, memory_of_name,
+from eval_common.model_loader import (COMPONENT_KEYS, COMPONENT_MODES, EXPLORE_OF, RULE_ROLES, combo_name, combo_of_name,
                                       needs_model)
 from gui.model_library import (RunEntry, check_entry, run_checkpoints, saved_combos, saved_models,
                                saved_models_for, summary, training_runs)
@@ -138,12 +138,11 @@ class GridMap:
         self._plot_proc = None
         self._plot_q = None
         # 결정 정책 (Model 창 / M 키): current = None (모델 없이 self.free_combo — 역할 · 구조 · 탐색 대체 규칙 + 조합의 할당 / 규칙)
-        # 또는 ModelEntry (Saved model_vXX / Training 체크포인트). 모델의 조합 (구성요소 모드 · memory) 은 모델 경로로 정해진다
+        # 또는 ModelEntry (Saved model_vXX / Training 체크포인트). 모델의 조합 (구성요소 모드) 은 모델 경로로 정해진다
         # (eval_common/model_loader.py). 학습 모델 정책은 캐시
         self.current = None
         self.free_combo = FREE_DEFAULT       # 모델 없이 도는 조합 (current 가 None 일 때)
-        self.sel = {"source": "saved", "run": None, "memory": memory_of_name(self.free_combo),
-                    **combo_of_name(self.free_combo)}   # Model 창의 지금 선택 (+ 메모리 노드 사용 — env memory.enabled 의 기준, 구성요소 모드)
+        self.sel = {"source": "saved", "run": None, **combo_of_name(self.free_combo)}   # Model 창의 지금 선택 (구성요소 모드)
         self.last_saved = {}                 # best_model 폴더 -> 마지막으로 고른 ModelEntry (M 키)
         self._policy_cache = {}              # (checkpoint 경로, 수정 시각) -> LightPolicy
         self.overlay_btns = []               # Model 창 버튼 [(Button, (종류, 값))]
@@ -229,7 +228,6 @@ class GridMap:
         self.running = True
         os.makedirs(MAP_DIR, exist_ok=True)
         self.sim.set_components(combo_of_name(self.free_combo))
-        self.sim.set_memory(self.sel["memory"])             # env memory.enabled = Memory 선택 (GUI yaml 에는 없음, 모델을 고르면 모델 값)
         self._apply_start(dict(start or {}))
 
     # ---------- bottom-bar buttons ----------
@@ -307,9 +305,7 @@ class GridMap:
     def policy_text(self, sep=" · "):
         """화면 표시: "learn_cbba_utility (no model)" / "Saved · learn_cbba_utility · model_v01" / "Training ·
         learn_cbba_utility_20261111_220048 · checkpoint_000300" (상태 메시지는 ASCII 만이라 sep=" - ")."""
-        mem = self.sim.memory_cfg["enabled"]
-        text = f"{self.free_combo} (no model)" if self.current is None else summary(self.current).replace(" · ", sep)
-        return f"{text}{sep}memory {'on' if mem else 'off'}"
+        return f"{self.free_combo} (no model)" if self.current is None else summary(self.current).replace(" · ", sep)
 
     def step_once(self):
         self.sim.recorder.policy = self._policy_label()
@@ -377,11 +373,11 @@ class GridMap:
         else:                                                # Model 창: 구성요소 모드 -> Saved model_vXX 또는 Training run · 체크포인트
             c = self.current                                 # 창을 열면 지금 정책의 선택을 보여 준다
             if c is None:
-                self.sel.update(source="saved", memory=memory_of_name(self.free_combo), **combo_of_name(self.free_combo))
+                self.sel.update(source="saved", **combo_of_name(self.free_combo))
             elif c.source == "saved":
-                self.sel.update(source="saved", memory=c.spec.memory_enabled, **c.spec.modes)
+                self.sel.update(source="saved", **c.spec.modes)
             else:
-                self.sel.update(source="training", run=c.group, memory=c.spec.memory_enabled)
+                self.sel.update(source="training", run=c.group)
             self._fill_model_items()
 
     def _sel_modes(self):
@@ -398,11 +394,11 @@ class GridMap:
         mark = lambda e: ("* " if cur and e.checkpoint == cur else "  ") + e.label()
         if sel["source"] == "saved":
             modes = self._sel_modes()
-            name = combo_name(modes, memory=sel["memory"])  # 모델 없이 실행 (Memory 선택을 env 에, 모델 없는 조합은 env 기본값)
+            name = combo_name(modes)                           # 모델 없이 실행
             what = "fallback role rule" if modes["role"] == "learn" else f"role = {modes['role']} assignment"
             items.append((("* " if self.current is None and self.free_combo == name else "  ") +
                           f"run {name} (no model: {what})", ("free", name)))
-            for e in (saved_models_for(modes, sel["memory"]) if needs_model(modes) else []):
+            for e in (saved_models_for(modes) if needs_model(modes) else []):
                 check_entry(e, self.sim.cfg, self.model_config)
                 items.append((mark(e).replace(e.name, f"{e.group}/{e.name}", 1), e))
         else:
@@ -424,25 +420,21 @@ class GridMap:
             self.model_policy.seed(self.episode_seed)
 
     def sim_combo(self):
-        """지금 env 의 조합 이름 (구성요소 모드 + memory 꼬리)."""
-        return combo_name(self.sim.components, memory=self.sim.memory_cfg["enabled"])
+        """지금 env 의 조합 이름 (구성요소 모드)."""
+        return combo_name(self.sim.components)
 
     def set_free(self, name):
         """모델 없이 조합 name 으로 전환 — 역할은 대체 규칙 (rule_role), 구조 · 탐색은 그 조합의 할당 / 규칙 (learn 이면 대체 규칙
-        rule_rescue / rule_explore). 규칙 role 조합 (llf_* / cbba_*) 은 역할도 그 할당기 (env _rule_role). 장면 · 할당 규칙 확인용.
-        이름 꼬리 _nomem 이면 메모리 노드 없이 (env memory.enabled false), learn 구성요소가 없는 조합은 env 기본값 (행동과 무관)."""
-        from env.role.simulation import MEMORY_DEFAULTS
+        rule_rescue / rule_explore). 규칙 role 조합 (llf_* / cbba_*) 은 역할도 그 할당기 (env _rule_role). 장면 · 할당 규칙 확인용."""
         self.current, self.model_policy = None, None
         self.free_combo = name
-        modes = combo_of_name(name)
-        self.sim.set_components(modes)
-        self.sim.set_memory(memory_of_name(name) if needs_model(modes) else MEMORY_DEFAULTS["enabled"])
+        self.sim.set_components(combo_of_name(name))
         self.show_links = self.sim.components["rescue"] == "cbba"     # CBBA 번들 경로는 켜고 시작
         self._restart()
         self._set_status(f"policy: {name}")
 
     def select_entry(self, entry):
-        """entry (ModelEntry) 로 전환 — 조합은 모델 경로로 자동 구성 (rescue / explore 모드 + memory).
+        """entry (ModelEntry) 로 전환 — 조합은 모델 경로로 자동 구성 (role / rescue / explore 모드).
         로드 불가면 이유를 보여 주고 이전 정책 유지. 반환 성공 여부."""
         from eval_common.checkpoint_policy import SHAPE_KEYS
         err = check_entry(entry, self.sim.cfg, self.model_config)
@@ -463,14 +455,9 @@ class GridMap:
         if entry.source == "saved":
             self.last_saved[entry.group] = entry
         self.sim.set_components(policy.components)
-        self.sim.set_memory(policy.memory_enabled)                     # 모델의 학습 설정 (메타데이터 memory.enabled)
-        note = ""
-        if self.sel.get("memory") != policy.memory_enabled:          # Training run 등: 선택을 모델 설정에 맞춤
-            self.sel["memory"] = policy.memory_enabled
-            note = f"  [memory set to {'on' if policy.memory_enabled else 'off'} by the model's training setting]"
         self.show_links = self.sim.components["rescue"] == "cbba"     # CBBA 번들 경로는 켜고 시작
         self._restart()
-        self._set_status(f"policy: {self.policy_text(' - ')}  ({policy.describe()}){note}", frames=600)
+        self._set_status(f"policy: {self.policy_text(' - ')}  ({policy.describe()})", frames=600)
         return True
 
     def _combos(self):
@@ -495,7 +482,7 @@ class GridMap:
         combo = start.get("combo") or FREE_DEFAULT
         if combo_of_name(combo) is None:
             print(f"[gui] start: {combo!r} is not an allowed combination (llf_minpos / cbba_utility / learn_llf_minpos / "
-                  f"learn_cbba_utility / learn_learn_learn[_nomem]) -> {FREE_DEFAULT}")
+                  f"learn_cbba_utility / learn_learn_learn) -> {FREE_DEFAULT}")
             combo = FREE_DEFAULT
         if src == "saved":
             models = saved_models(combo) if needs_model(combo_of_name(combo)) else []
@@ -1297,9 +1284,9 @@ class GridMap:
             iy += 29
 
     def _draw_model_buttons(self, o, iy):
-        """Model 창 버튼 줄: Memory [on][off] / Source [Saved models] [Training] / Saved: Role [learn][llf][cbba] ·
-        Rescue [learn][llf][cbba] · Explore [learn][utility][minpos] (Role 이 llf / cbba 면 Rescue 음영 — 고를 수 없고 값 = Role,
-        learn 구성요소가 없는 조합이면 Memory 음영 — env 기본값; 넘치면 다음 줄로). 반환 다음 줄 y."""
+        """Model 창 버튼 줄: Source [Saved models] [Training] / Saved: Role [learn][llf][cbba] ·
+        Rescue [learn][llf][cbba] · Explore [learn][utility][minpos] (Role 이 llf / cbba 면 Rescue 음영 — 고를 수 없고 값 = Role;
+        넘치면 다음 줄로). 반환 다음 줄 y."""
         surf, sel = self.screen, self.sel
         self.overlay_btns = []
 
@@ -1318,9 +1305,6 @@ class GridMap:
             return y + 38
         saved = sel["source"] == "saved"
         modes = self._sel_modes()
-        mem_on = not saved or needs_model(modes)               # 모델 없는 조합: memory 는 env 기본값 (음영)
-        iy = row("Memory", [("on", ("memory", True), sel["memory"], mem_on), ("off", ("memory", False), not sel["memory"], mem_on)],
-                 iy)
         iy = row("Source", [("Saved models", ("source", "saved"), saved),
                             ("Training", ("source", "training"), not saved)], iy)
         if saved:
@@ -1328,11 +1312,11 @@ class GridMap:
             for comp in COMPONENT_KEYS:                          # Role -> Rescue -> Explore (허용 조합 COMBOS 만 고를 수 있음)
                 en = lambda m: not (rule and comp == "rescue") and (comp != "explore" or m == modes["explore"])
                 iy = row(comp.capitalize(), [(m, (comp, m), modes[comp] == m, en(m)) for m in COMPONENT_MODES[comp]], iy)
-            name = combo_name(modes, memory=sel["memory"])
+            name = combo_name(modes)
             hint = f"best_model/{name}/model_vXX  (* = current)" if needs_model(modes) else \
-                f"{name}: no learn component -> runs without a model (memory = env default)"
+                f"{name}: no learn component -> runs without a model"
         else:
-            hint = "runs under marl_models/ (click a run for its checkpoints, * = current; memory follows the run)"
+            hint = "runs under marl_models/ (click a run for its checkpoints, * = current)"
         if hint:
             surf.blit(self.f_xs.render(hint, True, UI["subtext"]), (o.x + 16, iy))
             iy += 22
@@ -1544,7 +1528,7 @@ class GridMap:
               f"capacity={a.capacity}/{a.capacity_max} assigned={a.assigned_target}")
         print("local_window", a.local_window.shape)
         ob = self.sim.rl_observation()["agents"][self.selected]
-        for k in ("role_self", "role_group", "role_mask", "role_needed", "explore_cur", "mem_valid", "mem_age"):
+        for k in ("role_self", "role_group", "role_mask", "role_needed", "explore_cur"):
             print(f"{k:14s}", ob[k])
 
     # ==================== main loop ====================

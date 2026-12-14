@@ -11,7 +11,7 @@
   rescue = role), rescue `learn` (구조 네트워크) | `llf` (LLF 매칭) | `cbba` (CBBA 번들), explore `learn` (탐색 네트워크) | `utility`
   (점수 규칙) | `minpos` (MinPos). 조합은 5 가지만 (`eval_common/model_loader.py COMBOS · check_modes`, 그 밖은 에러):
   `llf_minpos` · `cbba_utility` (모델 없음), `learn_llf_minpos` · `learn_cbba_utility` (role 만 학습), `learn_learn_learn`
-  (세 네트워크, memory off 면 `learn_learn_learn_nomem`). 탐색 모드는 rescue 모드로 정해진다 (llf → minpos, cbba → utility,
+  (세 네트워크). 탐색 모드는 rescue 모드로 정해진다 (llf → minpos, cbba → utility,
   learn → learn). learn 은 저장 모델의 가중치에서 시작할 수 있다.
 - **학습 구간** 결정 단위 SMDP GAE. rescue / explore 는 같은 네트워크의 다음 결정 또는 그 역할을 벗어나는 순간까지 (`training/role/ppo.py`).
 - 모든 명령은 **레포 루트에서** 실행한다. 참고 논문 `paper/` 는 저작권 때문에 git 에 올리지 않는다.
@@ -24,7 +24,7 @@ pip / setuptools / wheel 을 먼저 낮추고, torch 는 CPU / CUDA 빌드를 �
 ## 폴더 구조
 
 ```
-main_gui.py           GUI (pygame) — Model 창에서 Memory · 구성요소 모드 -> 저장 모델 / 학습 중 체크포인트 선택 (설정 gui_evaluation/config/*_gui.yaml)
+main_gui.py           GUI (pygame) — Model 창에서 구성요소 모드 -> 저장 모델 / 학습 중 체크포인트 선택 (설정 gui_evaluation/config/*_gui.yaml)
 main_mc.py            Monte Carlo 비교 평가 — 여러 정책 (모델 경로) 같은 seed 비교 + 쌍별 짝 비교 -> results/mc_evaluation/
 env/core/             공통 세계: 맵 생성 · 조난자 · 센싱 · n-hop 지도 병합 · belief · BFS · critic 관측
 env/role/             RoleSimulation (역할 마스크 · 재결정 이벤트 · 결정 순서 · 보상 · 관측), explore (덩어리 · 구간),
@@ -88,18 +88,14 @@ python -m training.train --resume marl_models/<run>/checkpoints/checkpoint_00030
 ## 모델 폴더 이름
 
 이름 = `learn_<rescue 모드>_<explore 모드>` (예: `learn_llf_minpos`, `learn_cbba_utility`, `learn_learn_learn`, learn 에 path 가
-있어도 learn), 규칙 role 이면 `<role 모드>_<explore 모드>` (`llf_minpos` · `cbba_utility`)
-+ env.yaml `memory.enabled: false` 로 학습하면 꼬리 `_nomem` (예: `learn_learn_learn_nomem`). 허용 조합 밖의 이름 (예전 조합 폴더) 은
-조합으로 보지 않는다 (GUI 목록 · 평가에서 빠짐). learn 구성요소가 없는 조합 (`llf_minpos` · `cbba_utility`) 은 모델 없이 실행하며 `_nomem` 꼬리가 없다 (memory 는 env 기본값 —
-메모리 노드는 GNN 입력이라 행동과 무관, 보상 할당 충돌 판정 `conflict_reward` 에만 영향).
-run_meta.json / best 모델 meta.json 에 `memory.enabled` 를 저장한다. 모델을 실행할 때 메모리 노드 사용 여부는 이 메타데이터 값 하나로
-정한다 — GUI · main_mc · CheckpointPolicy / LightPolicy 가 env 에 자동으로 쓰고, 평가 · GUI yaml 에는 `memory.enabled` 가 없다
-(학습용 env.yaml 에만). 메타데이터에 memory 가 없는 모델은 실행할 수 없다 (`MissingMemory`, GUI 목록 "(cannot load)"). 이어서 학습은
-env.yaml 과 다르면 멈춘다.
+있어도 learn), 규칙 role 이면 `<role 모드>_<explore 모드>` (`llf_minpos` · `cbba_utility`). 허용 조합 밖의 이름 (예전 조합 폴더) 은
+조합으로 보지 않는다 (GUI 목록 · 평가에서 빠짐). learn 구성요소가 없는 조합 (`llf_minpos` · `cbba_utility`) 은 모델 없이 실행한다.
+run_meta.json / best 모델 meta.json 에 학습 seed 와 provenance (git 브랜치 · 커밋 해시 · dirty · 호스트 · 버전) 를 저장한다. 이어서
+학습은 run 의 train_seed 가 env.yaml seed 와 다르면 멈춘다.
 
 ```
 marl_models/<이름>_s<seed>_<YYYYMMDD_HHMMSS>[_smoke]/   학습 run (seed null 이면 _s<seed> 없음): run_meta.json (combo, 구성요소별
-                                                {mode, path}, memory, train_seed, provenance), checkpoints/checkpoint_*,
+                                                {mode, path}, train_seed, provenance), checkpoints/checkpoint_*,
                                                 checkpoints/best/, 학습 그래프 fig_*.png, progress.csv, params.json
 marl_models/best_model/<이름>/model_vXX/        run 마다 다음 버전으로 승격된 best: checkpoint_*, meta.json, best_info.json, params.json
 ```
@@ -108,10 +104,11 @@ best_model 은 seed 와 상관없이 번호만 올라간다 — 학습 시작 �
 결과 config.yaml 에 표시, 기록하기 전 모델은 "seed 미기록" — 로드는 된다). main_mc 는 한 방법의 models 에 train_seed 가 같은 모델이
 둘 이상이면 경고한다 (미기록끼리는 제외).
 
-모델 경로 하나로 구성요소 · memory 를 정한다 (`eval_common/model_loader.py`): meta.json → run_meta.json 의 components · memory.
+모델 경로 하나로 구성요소를 정한다 (`eval_common/model_loader.py`): meta.json → run_meta.json 의 components.
 둘 다 없거나 components 가 없으면 메타데이터가 없는 옛 모델이라 지원하지 않는다 (`MissingMetadata`, 폴더 이름 · params.json 으로 추측하지 않음).
-지금 모드 이름 (`COMPONENT_MODES`) 이 아닌 예전 모델과 U 노드 차원이 다른 모델 (memory on 13 / off 11) 은 "cannot load" 로 표시되고
-로드되지 않는다 (새로 학습). `marl_models/best_model/` 아래 조합 이름이 아닌 폴더 (예: `_archive/`) 는 GUI 목록 · M 키와 평가에서 쓰지 않는다.
+지금 모드 이름 (`COMPONENT_MODES`) 이 아닌 예전 모델과 U 노드 차원이 11 이 아닌 모델은 "cannot load" 로 표시되고
+로드되지 않는다 (새로 학습). 메모리 노드 모델 (main 브랜치에서 메타데이터 `memory.enabled: true` 로 학습했거나 U 노드 13 차원) 은
+`UnsupportedMemoryModel` — "메모리 노드 모델은 지원하지 않음" 에러. `marl_models/best_model/` 아래 조합 이름이 아닌 폴더 (예: `_archive/`) 는 GUI 목록 · M 키와 평가에서 쓰지 않는다.
 
 ## GUI / 평가
 
@@ -134,9 +131,8 @@ python main_mc.py --scale --workers 16                               # mc.yaml s
 규모 확장 (`--scale`, `mc_evaluation/compare.py scale_env`): 학습한 모델을 다시 학습하지 않고 면적 배율 k 의 문제에 적용한다.
 `scale.rules` 로 항목마다 규칙을 정한다 — `k` = round(k x 기준), `sqrt` = round(√k x 기준), `none` = 그대로, `max` = n_hop 전용
 (n_uav − 1). 항목 (전부 있어야 함): n_uav · num_targets · max_targets · rows · cols · target_golden_time · max_episode_len ·
-comm_range · sensor_range · capacity · s_max · k_max · T_age · max_nodes · d_max · n_hop. 정수 항목 반올림 (최솟값 1), 범위는 양끝에 각각.
-기준 (k = 1) = 평가 env yaml, 단 d_max · T_age · max_nodes 는 학습 모델 메타데이터 값 (메모리 모델의 T_age · max_nodes 검사는 학습 값 x
-규칙과 비교 — max_nodes 규칙 sqrt 면 메모리 노드 상한 = round(3 √k) 자연수, k = 2 · 4 에서 4 · 6).
+comm_range · sensor_range · capacity · s_max · k_max · d_max · n_hop. 정수 항목 반올림 (최솟값 1), 범위는 양끝에 각각.
+기준 (k = 1) = 평가 env yaml, 단 d_max 는 학습 모델 메타데이터 값.
 UAV 는 첫 UAV 설정 복제 후 comm_range · sensor_range. s_max · k_max 는 모델 파라미터와 무관 (S · F 노드는 attention 집계 + 포인터,
 K 크기의 층이 없음 — `cluster.k_max` 도 FREE_KEYS). 거리 특징 d / d_max 는 1 에서 잘린다 (`dist_clip_frac`).
 결과: `scale_values.md` (배율별 실제 값 · 규칙), `table_scale` (방법 x 배율 x 지표, 평균 [95% CI] + 학습 seed std),
@@ -146,22 +142,18 @@ config.yaml `scale_resolved` (rules · 실제 값 · 실행 env · figures).
 `--replot <scale 결과 폴더>` 로 그림 · 표만 다시.
 `--sweep` · `--timing` · `--scale` · `--replot` 은 하나만 쓴다.
 
-mc.yaml `methods`: name (조합 이름 `learn_<rescue>_<explore>[_nomem]` / `<llf|cbba>_<explore>[_nomem]`, 모델 폴더에서 판별한 구성요소와
+mc.yaml `methods`: name (조합 이름 `learn_<rescue>_<explore>` / `<llf|cbba>_<explore>`, 모델 폴더에서 판별한 구성요소와
 같아야 함), label (논문 표기 — 표 · 범례), models (learn 구성요소가 있는 조합만 — 학습 seed 별 모델 경로 목록, 예 model_v01 ~ v05,
 평가 seed 마다 학습 seed 평균을 그 방법의 값으로). learn 구성요소가 없는 조합 (`cbba_utility` 등) 은 모델 없이 실행하고 models 를 적으면
-에러. 없거나 로드할 수 없는 모델은 경고하고 건너뛴다 (모델이 하나도 없는 방법은 비교 · 짝 · 스윕에서 뺀다). 메모리 노드 사용 여부는 모델 메타데이터
-`memory.enabled` 로만 정한다 — 메타데이터에 없음 · 학습 seed 모델끼리 다름 · name 의 `_nomem` 꼬리와 다름은 에러 (sweep 도 같음). 메모리를
-쓰는 모델의 학습 `T_age` · `max_nodes` (params.json, `T_age` null = `max_episode_len`) 가 `env_mc.yaml memory.T_age` · `memory.max_nodes` 와 다르거나 없으면 에러
-(`max_nodes` 도입 전 모델은 값이 없어 평가할 수 없음 — 재학습).
+에러. 없거나 로드할 수 없는 모델 (메모리 노드 모델 포함) 은 경고하고 건너뛴다 (모델이 하나도 없는 방법은 비교 · 짝 · 스윕에서 뺀다).
 `style` = 방법별 고정 스타일 (color · linestyle · hatch · marker, `eval_common/paper_style.py method_styles` — 모든 그림에서 같음, 같은 할당기
 짝은 같은 색 계열). `comparisons` = 논문 비교 (id · title · methods · pairs · table · figures) — methods 에 없는 이름은 에러, 모든 비교의
 방법을 합쳐 한 번만 시뮬레이션한다:
 
-| id | 비교 | 표 지표 (그림은 세 비교 모두 paired_bar · explored_bar · cumulative · roles · expire_cause · conflict) |
+| id | 비교 | 표 지표 (그림은 두 비교 모두 paired_bar · explored_bar · cumulative · roles · expire_cause · conflict) |
 |---|---|---|
 | c1_role | learn_cbba_utility 대 cbba_utility, learn_llf_minpos 대 llf_minpos (role 학습 효과) | 구조 · 만료 · 발견 · 발견 시간 · 구조 시간 |
 | c2_joint | learn_learn_learn 대 learn_cbba_utility 대 learn_llf_minpos (하위 계층 동시 학습) | 발견 · 구조 · 만료 (원인) · 시간 · 동시 추격 |
-| c3_memory | learn_learn_learn 대 learn_learn_learn_nomem (메모리 노드) | 구조 · 만료 (원인) · 발견 · 그룹 간 동시 추격 · 헛걸음 |
 
 통계: 표 칸 = 평균 [95% bootstrap CI] (평가 seed, 각 seed = 학습 seed 평균) + 학습 seed 간 표준편차 열 (학습 seed 별 평균의 std, 모델 1 개 ·
 모델 없음은 —). 짝 비교 = 평가 seed 짝 차이 (평균 · bootstrap CI · 승 / 무 / 패 (지표의 좋은 방향 `paper_style.BETTER`) · Wilcoxon p) +
@@ -181,7 +173,7 @@ mc.yaml `methods`: name (조합 이름 `learn_<rescue>_<explore>[_nomem]` / `<ll
 | t_belief_ms | 센싱 · 통신 belief 병합, 통신 그룹, 재결정 원인 · 결정 대상 |
 | t_dist_ms | BFS: UAV · depot 장, 그룹 지도 BFS (생존자 · 덩어리 · 생존자끼리 — GNN 간선용 포함), 할당 가능 생존자 슬롯, 할당 입력 |
 | t_frontier_ms | frontier DBSCAN, 덩어리 추적 (ghost · 이어 붙임), 덩어리 슬롯 |
-| t_obs_gnn_ms | GNN 관측 전용 (노드 · 간선 특징, 메모리 노드 · 기록 갱신, 패딩, 마스크, 모델 입력 · 그래프 구성) — 모델 없는 조합 0 |
+| t_obs_gnn_ms | GNN 관측 전용 (노드 · 간선 특징, 패딩, 마스크, 모델 입력 · 그래프 구성) — 모델 없는 조합 0 |
 | t_infer_ms | 네트워크 forward + 모델 출력 적용 (role learn 의 역할 단계) |
 | t_assign_ms | LLF / CBBA 구조 할당 (+ 규칙 role 의 역할 단계, 모델 안 할당 재현) |
 | t_explore_ms | 탐색 1 단계 (utility / minpos / 학습 출력 적용) + 2 단계 (k-medoids + Hungarian) + 매 step 구간 rebalance |
@@ -195,10 +187,10 @@ python 프로세스 — 있으면 경고). 일반 실행의 결정 시간 열 (t
 UAV 수 (agents 목록) · target_golden_time 을 바꿔서 main_mc 로 실행한다 (조건마다 `--tag` 를 다르게, max_targets ≥ num_targets 상한 —
 작으면 시작할 때 에러). 실제 실행 env 는 시작할 때 콘솔과 meta.json `run_env` 에 출력된다.
 
-GUI Model 창: 맨 위 Memory [on][off], Source, (Saved models) Role [learn][llf][cbba] · Rescue [learn][llf][cbba] · Explore
+GUI Model 창: 맨 위 Source, (Saved models) Role [learn][llf][cbba] · Rescue [learn][llf][cbba] · Explore
 [learn][utility][minpos] — Role 이 llf / cbba 면 Rescue 는 음영 (고를 수 없음, 값 = Role). learn 구성요소가 있으면 그 조합 best_model
 폴더의 model_vXX 목록 + "run <조합> (no model)" (모델 없이: role learn 이면 역할 = 대체 규칙 `rule_role`, 구조 · 탐색 = 그 조합의 할당 /
-규칙 — 장면 · 할당 규칙 확인용), 없으면 (`cbba_utility` 등) "run <조합> (no model)" 하나 (Memory 음영 — env 기본값).
+규칙 — 장면 · 할당 규칙 확인용), 없으면 (`cbba_utility` 등) "run <조합> (no model)" 하나.
 CBBA 번들 경로 (rescue cbba 조합 — role cbba 포함, 기본 켜짐, L 토글): UAV → 번들[0] (실선, 실행 중) → 번들[1] → … (같은 UAV 색 점선, 예약),
 생존자 옆 방문 순서 번호, UAV 카드에 번들 목록 — 매 step sim.bundle 그대로.
 
@@ -217,12 +209,11 @@ python -m tests.role.test_explore_order   # MinPos · utility 점수 · 2 단계
 python -m tests.role.test_cbba            # CBBA (용량 · 마감 순서 · 충돌 · 재계획) · learn_cbba_utility 마스크 / fallback
 python -m tests.role.test_kappa           # U 노드 κ (세 네트워크 공통 정의, 한 대 재결정)
 python -m tests.role.test_belief_rescue   # 결정의 구조 상태 = belief (모르는 그룹은 후보 유지 · 센서 / 연결로 알면 "4")
-python -m tests.role.test_memory_cap      # U 노드 13 / 11 차원 (memory on / off) · 메모리 노드 상한 max_nodes
 python -m tests.role.gui_bundle_check     # GUI CBBA 번들 경로 (헤드리스, results/gui_check/cbba_bundle.png)
 python -m tests.role.test_fast_paths      # 결정 시간 최적화가 값을 안 바꾸는지 (BFS 장 캐시 · 무효화, GNN 추론 경로 = 원래 계산)
 python -m tests.role.test_stage_timer     # 결정 시간 단계 (배타 구간 · 단계 합 = 창 시간) · 모델 없는 조합은 관측 없이 같은 할당 입력
 ```
-(그 밖의 점검: `tests/role/test_*.py`, `tests/eval/test_parallel_equiv.py`, `tests/eval/test_mc_memory.py` (main_mc memory · T_age · max_nodes 해석),
+(그 밖의 점검: `tests/role/test_*.py`, `tests/eval/test_parallel_equiv.py`,
 `tests/eval/test_mc_comparisons.py` (비교 구성 · 학습 seed 통계 · replot 거부), GUI 헤드리스 `smoke_role_gui*.py` · `gui_check.py`.)
 
 결정 시간 단계 측정은 `python main_mc.py --timing` (위 Monte Carlo 절). 추론 (no_grad) 은 같은 값을 더 적은 계산으로 낸다 — GNN 패딩 자르기 · 마지막 층의 안 쓰는 출력 생략 · 합친 투영
@@ -281,18 +272,13 @@ python -m tests.role.test_stage_timer     # 결정 시간 단계 (배타 구간 
   r(C_k) (`blob_rep`, 추정 담당 셀을 뺀 셀 기준) 가 모두 이 정의. 클러스터 값 (F 노드 위치 · 크기, U–F · F–F · S–F 거리, critic
   nearest_cluster_dist · largest 크기, utility 의 N_m, r(C_k)) 은 추정 담당 셀 (ghost) 을 뺀 셀 기준 (덩어리 슬롯 순서 · k_max 자르기는
   DBSCAN 덩어리 전체 크기 순) — F 노드 위치 = 결정 UAV 에게 가장 가까운 셀
-  (도달 가능 셀이 없으면 r(C_k)), UAV 목표 좌표 (goal_point · 메모리 기록 goal) = EXPLORE 면 r(자기 세그먼트), 세그먼트 배정 전
+  (도달 가능 셀이 없으면 r(C_k)), UAV 목표 좌표 (goal_point) = EXPLORE 면 r(자기 세그먼트), 세그먼트 배정 전
   (순차 디코딩 중 1 단계만 고름) 이면 고른 덩어리의 r(C_k) (관측 `k_rep`).
 - 그룹 context c_i = [ρ, η, ν, t/T_max]: η = 1 − (그룹 지식이 관측한 free + 장애물 셀) / (맵 전체 셀 N_r · N_c) — 실제 free 셀 수를
   쓰지 않는다.
-- 메모리 노드 (학습: env.yaml `memory.enabled`, 실행: 모델 메타데이터): 끄면 그래프 U 노드 = 현재 그룹 멤버만, 메모리 기록 갱신 없음,
-  보상의 할당 충돌 판정도 현재 그룹 멤버만 본다 (켜면 그룹 밖 UAV 의 마지막 기록도). 켜면 그래프 메모리 노드는 그룹 밖 기록 중
-  t_last 최근 순 (동률 UAV 번호 순) 상위 `memory.max_nodes` (기본 3) 개만 (관측 mem_* 의 나머지는 mem_valid 0) — 할당 충돌 판정 ·
-  기록 공유는 상한 없이 기록 전체. U 노드 입력 = 13 차원 (memory on) / 11 차원 (memory off — 상수인 linked · age 를 뺌, 모델 옵션
-  `custom_model_config.memory` = env memory.enabled). linked · age 를 빼기 전의 `_nomem` 모델 (U 13 차원) 은 로드되지 않는다 (재학습). GUI 는 Model 창 맨 위 Memory [on][off] 가 기준
-  (모델 목록 = 꼬리 없는 폴더 / `_nomem` 폴더, 모델 없는 실행의 env 값), 모델을 고르면 그 모델의 메타데이터 값으로 바뀐다.
+- 그래프 U 노드 = 결정 UAV 의 현재 통신 그룹 멤버 (그룹 밖 UAV 는 그래프에 없음), U 노드 입력 11 차원 (`env/role/graph_obs.py U_FEATURES`).
 - U 노드 κ (마지막 특징, 세 네트워크 공통): 1 = 이번 이벤트에서 재결정하지 않음 또는 앞 차례에 결정을 끝냄 (rescue learn 은 역할 +
-  생존자 / 덩어리까지), 자신 · 메모리 노드 0.
+  생존자 / 덩어리까지), 자신 0.
 - CBBA 경로 점수 Σ λ^(τ_ij − t) (마감을 넘기는 삽입 불가), 번들 길이 ≤ 남은 용량, 그룹 안 동기 합의 (동률 = 번호 작은 UAV),
   재결정 UAV 는 번들 전부 재입찰 · 재결정하지 않는 RESCUE UAV 는 실행 중인 첫 항목만 유지, 통신 그룹이 합쳐지면 다시 합의.
 
@@ -333,7 +319,7 @@ results/
 ```
 
 - 평가 환경 설정: `mc_evaluation/config/{env,role,task}_mc.yaml` 을 env → role → task 순으로 합친 값 (모든 정책에 같은 env,
-  구성요소 모드 · memory.enabled 만 정책마다 — 모델 메타데이터). 실행 설정 (seed · mode · workers · bootstrap · 그림) 은 `mc.yaml`. 평가 env yaml 은 training/config 와
+  구성요소 모드만 정책마다 — 모델 메타데이터). 실행 설정 (seed · mode · workers · bootstrap · 그림) 은 `mc.yaml`. 평가 env yaml 은 training/config 와
   같은 값으로 유지 (`tests/role/test_config.py`, 다르게 둘 키는 그 파일의 `ALLOWED` 에 추가). 조건을 바꾸려면 평가 env yaml 을 고친다.
   체크포인트는 가중치와 관측 shape 를 정하는 키에만 쓴다: state_size · local_channels · global_downsample · cluster.k_max 가
   평가 env 와 다르면 체크포인트 값으로 고정해 meta.json `forced_checkpoint_keys` 에 남기고, 모델 파라미터와 무관한 크기 키
@@ -351,7 +337,7 @@ results/
 | discover_to_rescue_mean / undiscovered | 구조된 조난자의 발견 → 구조 step 평균, 끝날 때 미발견 생존자 수 |
 | conflict_concurrent (_same_group / _cross_group) | 동시 추격: 새 구조 목표 결정 시점에 다른 UAV 가 같은 생존자를 쫓는 중 (전역 기준, 결정당 1 회; 같은 그룹은 마스크상 0) |
 | wasted_trips / wasted_steps | 헛걸음: 추격 중 다른 UAV 가 먼저 구조해 끝난 추격 수, 그 추격들 동안 움직인 step 합 |
-| conflict_reward / rescue_decisions / *_per_dec | 학습 보상 할당 충돌 (_check_dup) 판정 횟수, 새 구조 목표 결정 수, 결정 1 회당 비율 |
+| conflict_reward / rescue_decisions / *_per_dec | 학습 보상 할당 충돌 (_check_dup, 그룹 안) 판정 횟수, 새 구조 목표 결정 수, 결정 1 회당 비율 |
 | rescued_per_uav / decisions / infer_ms_per_uav | UAV 당 구조 수, 결정 수, 네트워크 추론 시간 (t_infer 합) / 결정 UAV 수 (모델이 있는 방법만) |
 | cbba_rounds / cbba_cap_hits | CBBA 합의 1 회당 번들이 바뀐 라운드 수 평균, 라운드 상한 도달 수 (rescue cbba 조합만, 참고) |
 | rescue_fallback (_explore / _return) | 구조 할당을 못 받은 RESCUE UAV 수와 그중 EXPLORE / RETURN 으로 간 수 (role learn + rescue llf / cbba 조합만) |

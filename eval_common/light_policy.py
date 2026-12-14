@@ -9,16 +9,14 @@ CheckpointPolicy (eval_common/checkpoint_policy.py) 와 같은 결정을 낸다:
 (eval_common/model_loader.py COMBOS 중 learn 구성요소가 있는 조합) 와 가중치를 한 번만 정하고,
 실행 env_config 가 바뀌면 (UAV 수 N / 맵 / s_max) 모델만 새로 만들어 같은 가중치를 싣는다 (모델 파라미터는 N · 맵 크기 ·
 s_max 와 무관 — 실행에 쓰는 actor (learn 인 구성요소) 는 strict, critic · learn 이 아닌 구성요소 네트워크는 shape 다르면 건너뜀).
-prepare 가 env_config 에 구성요소 모드와 학습 때의 memory.enabled (모델 메타데이터) 를 넣는다 (learn 이 아닌 구성요소는 env 가 결정, 모델도 그
-네트워크를 호출하지 않음).
+prepare 가 env_config 에 구성요소 모드를 넣는다 (learn 이 아닌 구성요소는 env 가 결정, 모델도 그 네트워크를 호출하지 않음).
 
     p = LightPolicy(model_path, mode="greedy")
     env = p.prepare(env_config, free_keys=())      # 실행 env_config (SHAPE_KEYS 는 체크포인트 값, free_keys 제외, 구성요소 모드) + 모델 준비
     sim = RoleSimulation(env); p.seed(s); done, info = p.step(sim)
 
 RulePolicy(combo) = 모델 없는 조합 (learn 구성요소 없음 — llf_minpos · cbba_utility): 같은 인터페이스
-(prepare · components · memory_enabled · seed · step, act 없음), 결정은 전부 env (규칙 role · 할당 · 탐색 규칙 — sim.step()).
-memory 는 실행 env_config 의 memory.enabled (평가 · GUI yaml 에는 없으니 env 기본값) — 메모리 노드는 GNN 입력이라 행동과 무관.
+(prepare · components · seed · step, act 없음), 결정은 전부 env (규칙 role · 할당 · 탐색 규칙 — sim.step()).
 make_policy(source, mode) = source 가 {"rule": 조합 이름} 이면 RulePolicy, 아니면 모델 경로로 LightPolicy (eval_common/parallel.py).
 """
 import copy
@@ -50,11 +48,10 @@ class LightPolicy:
     MODES = MODES
 
     def __init__(self, model_path, mode="greedy"):
-        from eval_common.model_loader import load_model, require_memory
-        self.spec = load_model(model_path)
+        from eval_common.model_loader import load_model
+        self.spec = load_model(model_path)                # 메모리 노드 모델이면 UnsupportedMemoryModel
         self.checkpoint_path = self.spec.checkpoint
         self.components = self.spec.modes                 # {구성요소: 모드} (COMPONENT_MODES)
-        self.memory_enabled = require_memory(self.spec)   # 학습 때 memory.enabled (메타데이터, 없으면 MissingMemory) — env 에 그대로
         self.train_cfg = components_config(self.spec.train_cfg, self.components)
         if not is_role_config(self.train_cfg):
             raise RuntimeError(f"예전 구조 체크포인트는 지원하지 않음: {model_path}")
@@ -78,8 +75,7 @@ class LightPolicy:
         """실행 env_config 로 모델 준비 (같은 관측 shape 면 재사용). 반환 실제 env_config (구성요소 모드 포함).
         self.warnings = 강제 키."""
         from eval_common.model_loader import env_with_components
-        run_env, self.warnings = runtime_env_config(self.train_env, env_with_components(env_config, self.components,
-                                                                                       self.memory_enabled), free_keys)
+        run_env, self.warnings = runtime_env_config(self.train_env, env_with_components(env_config, self.components), free_keys)
         self.env_config = run_env
         key = self._key(run_env)
         if key not in self._models:
@@ -100,7 +96,6 @@ class LightPolicy:
         mc.update(copy.deepcopy(self.train_cfg.get("model") or {}))
         cmc = mc.setdefault("custom_model_config", {})
         cmc["gnn"] = dict(cmc.get("gnn") or {}, s_max=int(env_config.get("s_max") or 16))
-        cmc["memory"] = bool(self.memory_enabled)          # U 노드 차원 = 실행 env memory.enabled (모델 메타데이터 값)
         model = RoleModel(prep.observation_space, env.action_space, 0, mc, "eval_light")
         model.eval()
         model.need_values = False                          # 행동만 쓴다 (critic 생략 — 행동 · logits 는 같음)
@@ -159,7 +154,7 @@ class LightPolicy:
 
 class RulePolicy:
     """모델 없는 조합 (learn 구성요소 없음) — 결정은 전부 env (sim.step(), 규칙 role · 구조 할당 · 탐색 규칙). LightPolicy 와 같은
-    prepare / components / memory_enabled / seed / step (act 없음 — GNN 관측을 만들지 않고 env 가 할당 입력만 직접 계산,
+    prepare / components / seed / step (act 없음 — GNN 관측을 만들지 않고 env 가 할당 입력만 직접 계산,
     RoleSimulation.assign_view)."""
     MODES = MODES
 
@@ -170,15 +165,12 @@ class RulePolicy:
             raise ValueError(f"{combo}: 모델 없는 조합이 아님 (llf_minpos · cbba_utility 만)")
         self.combo, self.components, self.mode = combo, modes, mode
         self.name = combo
-        self.memory_enabled = None                         # prepare 가 실행 env 값으로 (행동과 무관)
         self.warnings = []
 
     def prepare(self, env_config, free_keys=()):
-        """실행 env_config = env_config + 구성요소 모드 (memory 는 그대로 — env 기본값)."""
-        from env.role.simulation import MEMORY_DEFAULTS
+        """실행 env_config = env_config + 구성요소 모드."""
         from eval_common.model_loader import env_with_components
-        run_env = env_with_components(env_config, self.components, None)
-        self.memory_enabled = bool((run_env.get("memory") or {}).get("enabled", MEMORY_DEFAULTS["enabled"]))
+        run_env = env_with_components(env_config, self.components)
         self.env_config = run_env
         return run_env
 

@@ -23,14 +23,6 @@ env_config:
   global_downsample: 1          # critic 중앙 state 축소 배율
   s_max: 16                     # S (생존자) 노드 수 = 할당 행동의 생존자 슬롯 수 (training/config 는 model.custom_model_config.gnn.s_max)
   n_hop: 4                      # 통신 hop 수. 그룹(지도 병합 · 순차 디코딩 · 공유 클러스터) 범위
-  memory:                       # 메모리 노드 (env/role/simulation.py _memory_update): UAV 마다 다른 UAV 의 마지막 기록 (위치, 용량,
-                                #   역할, 목표, depot 거리, ω^g, t_last). 매 step 현재 그룹 멤버는 지금 상태로, 그룹 밖 UAV 는 멤버들의
-                                #   기록 중 가장 최근 것을 공유 (중계). 그래프 U 노드 = 현재 그룹 + 그룹 밖 기록 (GNN 입력 전용 —
-                                #   마스크 · 결정 순서 · ω^g · 보상 · 이벤트에는 안 씀, 위치 추정 없음)
-                                #   사용 여부 (memory.enabled) 는 여기 두지 않는다 — 모델 메타데이터 memory.enabled (main_mc 가 방법마다)
-    T_age: null                 # 메모리 노드 age = min(1, (t - t_last) / T_age). null = max_episode_len
-    max_nodes: 3                # 그래프 메모리 노드 상한: 그룹 밖 기록 중 t_last 최근 순 (동률 UAV 번호 순) 상위 개수 — GNN 입력에만
-                                #   (나머지는 mem_valid 0, 할당 충돌 판정 _check_dup · 기록 공유는 기록 전체)
 
   # ---- UAV ----
   position_mode: depot          # 모든 UAV 가 depot 에서 출발

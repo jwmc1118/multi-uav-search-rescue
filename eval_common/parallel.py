@@ -9,8 +9,8 @@
 워커 (multiprocessing spawn) 는 시작할 때 CUDA_VISIBLE_DEVICES="" · torch.set_num_threads(1) 로 맞추고 모델마다 가중치를 한 번만
 읽는다 (eval_common/light_policy.py — eval_common/model_loader.py 로 구성요소 모드 자동 구성, ray.init / trainer 없음).
 받은 task 마다 그 env_config 로 모델을 준비하고 (같은 관측 shape 면 재사용 — task 마다 env 가 달라도 됨)
-policies 순서대로 같은 seed 를 실행해 초기 상태 지문이 같은지 확인한다. 정책마다 그 구성요소 모드 · memory (learn 이 아닌
-구성요소는 env 의 할당 / 규칙) 로 실행하고, 모델들의 실행 env (구성요소 모드 · memory.enabled 제외 — memory.T_age 는 비교) 는 같아야 한다. 결과는 seed 순으로 정렬하므로 workers 수와 무관하게
+policies 순서대로 같은 seed 를 실행해 초기 상태 지문이 같은지 확인한다. 정책마다 그 구성요소 모드 (learn 이 아닌
+구성요소는 env 의 할당 / 규칙) 로 실행하고, 모델들의 실행 env (구성요소 모드 제외) 는 같아야 한다. 결과는 seed 순으로 정렬하므로 workers 수와 무관하게
 같다 (추론 시간 열 제외). workers = 1 이면 같은 함수를 현재 프로세스에서 실행 (torch 스레드 1).
 run_jobs(fn, tasks, workers) = run_tasks 가 쓰는 범용 풀 실행 (진행률 출력).
 """
@@ -46,11 +46,8 @@ def _init(models, mode):
 
 
 def strip_policy_keys(env):
-    """정책마다 다른 키를 뺀 env (정책끼리 비교 · 공유 sim 용): components, memory.enabled (memory 의 나머지 — T_age — 는 남김)."""
-    out = {k: v for k, v in env.items() if k != "components"}
-    if "memory" in out:
-        out["memory"] = {k: v for k, v in (out["memory"] or {}).items() if k != "enabled"}
-    return out
+    """정책마다 다른 키 (components) 를 뺀 env (정책끼리 비교 · 공유 sim 용)."""
+    return {k: v for k, v in env.items() if k != "components"}
 
 
 def _run(task):
@@ -71,8 +68,7 @@ def _run(task):
     per, ts, evs, sig = [], [], [], None
     for name in task.policies:
         pol = pols[name]
-        sim.set_components(pol.components)                    # 그 정책의 구성요소 모드 · memory (다음 reset 부터)
-        sim.set_memory(pol.memory_enabled)
+        sim.set_components(pol.components)                    # 그 정책의 구성요소 모드 (다음 reset 부터)
         pol.name = name
         ev = [] if task.events else None
         m, rows, s = run_episode_detailed(sim, pol, task.seed, timeseries=task.timeseries, event_log=ev)

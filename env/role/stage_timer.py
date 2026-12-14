@@ -14,8 +14,8 @@ skip 구간 (시뮬레이션 자체 — 구조 · 재보충 · 만료 처리, �
     dist      BFS 거리: UAV · depot BFS 장 (bfs_field), 그룹 지도 BFS (bfs_from — 생존자 · 덩어리 · 생존자끼리), 할당 가능 생존자
               슬롯 (여유 시간 · 거리 순), 구조 할당 입력 (assign_view)
     frontier  frontier DBSCAN, 덩어리 추적 (ghost · 이어 붙임), 덩어리 슬롯
-    obs_gnn   GNN 관측 전용 (rl_observation 의 나머지 — 노드 · 간선 특징, 메모리 노드, 패딩, 마스크 · 모델 입력 텐서 · 모델 안의
-              그래프 구성 (kNN · 간선 특징, models/role/net.py build) · 메모리 기록 갱신). 모델 없는 조합은 0
+    obs_gnn   GNN 관측 전용 (rl_observation 의 나머지 — 노드 · 간선 특징, 패딩, 마스크 · 모델 입력 텐서 · 모델 안의
+              그래프 구성 (kNN · 간선 특징, models/role/net.py build)). 모델 없는 조합은 0
     infer     네트워크 forward (GNN · decoder, learn 조합만) + 모델 출력 적용 (role learn 이면 env 의 역할 단계)
     assign    LLF / CBBA 구조 할당 (+ 규칙 role 이면 역할 단계 — 할당기가 역할까지)
     explore   탐색 1 단계 (utility / minpos / 학습 출력 적용) + 2 단계 (구간 분할 k-medoids + Hungarian) + 매 step 구간 rebalance

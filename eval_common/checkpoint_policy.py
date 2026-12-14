@@ -18,7 +18,7 @@ ray 가 없거나 복원 실패 시 예외를 던지므로 호출부에서 잡�
     그래서 체크포인트 config 로 원래 trainer 를 복원해 가중치를 꺼낸 뒤, 실행용 env_config (호출자 UAV 구성) 로
     새 trainer 를 만들어 가중치를 옮겨 싣는다. 실행에 쓰는 actor (learn 인 구성요소 — eval_common/model_loader.py
     actor_prefixes) 는 strict 로 전부 일치해야 하고, 실행에 안 쓰는 critic / value_norm · learn 이 아닌 구성요소 네트워크는 건너뛴다.
-    실행 env_config 의 구성요소 모드 · memory.enabled 는 모델 (학습 때, 메타데이터) 값.
+    실행 env_config 의 구성요소 모드는 모델 (학습 때, 메타데이터) 값.
 """
 import glob
 import os
@@ -140,7 +140,7 @@ def restore_or_explain(trainer, checkpoint_path):
 
 
 RECENT_CHANGES = ("    (지금 구조: role / rescue / explore 세 네트워크 (rescue 후보 S, explore 후보 F, query 에 역할 one-hot 없음, critic V^res /\n"
-                  "     V^exp 따로), U 노드 12 (linked / age, 메모리 노드), 그룹 context [ρ, η, ν, t / T_max], S–F 간선 — 이 구조 전에\n"
+                  "     V^exp 따로), U 노드 11 (κ 포함, 현재 그룹만), 그룹 context [ρ, η, ν, t / T_max], S–F 간선 — 이 구조 전에\n"
                   "     저장된 체크포인트는 rescue / explore 가 learned 면 로드 불가)")
 
 
@@ -251,9 +251,9 @@ class CheckpointPolicy:
                      include_dashboard=False)
         register_all()
 
-        from eval_common.model_loader import actor_prefixes, inspect_model, require_memory
-        spec = inspect_model(checkpoint_path, with_weights=True)        # 예전 모델 · 메타데이터 없음 · U 차원 불일치면 여기서 에러
-        self.components, self.memory_enabled = spec.modes, require_memory(spec)   # memory 메타데이터가 없으면 MissingMemory
+        from eval_common.model_loader import actor_prefixes, inspect_model
+        spec = inspect_model(checkpoint_path, with_weights=True)        # 예전 모델 · 메타데이터 없음 · U 차원 불일치 · 메모리 노드 모델이면 에러
+        self.components = spec.modes
         prefixes = actor_prefixes(self.components)
         train_cfg = components_config(train_cfg, self.components)
         train_env = train_cfg.get("env_config", {})
@@ -267,7 +267,7 @@ class CheckpointPolicy:
         else:
             run_env, self.warnings = runtime_env_config(train_env, env_config, free_keys)
         from eval_common.model_loader import env_with_components
-        run_env = env_with_components(run_env, self.components, self.memory_enabled)   # 모델의 구성요소 모드 · memory
+        run_env = env_with_components(run_env, self.components)          # 모델의 구성요소 모드
         self.env_priority = env_priority
         self.trained_n = len(train_env.get("agents", []))
         self.running_n = len(run_env.get("agents", []))
@@ -306,8 +306,6 @@ class CheckpointPolicy:
         mc = cfg.setdefault("model", {}).setdefault("custom_model_config", {})
         if env_config.get("s_max") is not None:        # S 노드 수는 env_config.s_max = model.gnn.s_max (RoleNet 이 확인). 가중치는 무관
             mc["gnn"] = dict(mc.get("gnn") or {}, s_max=int(env_config["s_max"]))
-        from env.role.simulation import MEMORY_DEFAULTS     # U 노드 차원 = env memory.enabled (실행 env = 모델 메타데이터 값)
-        mc["memory"] = bool((env_config.get("memory") or {}).get("enabled", MEMORY_DEFAULTS["enabled"]))
         # RLlib 1.3 TorchPolicy 는 num_gpus 와 상관없이 CUDA 가 보이면 모델을 GPU 에 올린다 -> 학습이 GPU 를 쓰는 중이면
         # CUDA out of memory. 추론 trainer 를 만드는 동안만 CUDA 를 안 보이게 해서 CPU 에 올린다
         import torch

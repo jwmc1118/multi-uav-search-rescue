@@ -121,7 +121,7 @@ class ConflictTracker:
       헛걸음      UAV i 의 추격 (같은 생존자 k 를 RESCUE 목표로 둔 연속 step, 그 step 에 실제로 향한 목표 = sim.last_ctx.chosen_target)
                   이 끝났을 때 (목표 변경 · 역할 변경 · 에피소드 끝) k 가 다른 UAV 에게 구조되어 있으면 1 회,
                   낭비 step = 그 추격 동안 실제로 움직인 step 수 (k 가 구조된 뒤 모르고 계속 간 step 포함)
-      보상 기준   학습 보상 할당 충돌 항 (task_conflict) 과 같은 판정 _check_dup 의 횟수 (rw_stats dup_in + dup_out, 구조 할당이
+      보상 기준   학습 보상 할당 충돌 항 (task_conflict) 과 같은 판정 _check_dup 의 횟수 (rw_stats dup_in, 구조 할당이
                   llf / cbba 여도 같은 _decide 경로라 똑같이 판정됨)"""
 
     def __init__(self, sim):
@@ -167,7 +167,7 @@ class ConflictTracker:
              "conflict_concurrent_same_group": st["concurrent_same"],
              "conflict_concurrent_cross_group": st["concurrent_cross"],
              "wasted_trips": self.wasted_trips, "wasted_steps": self.wasted_steps,
-             "conflict_reward": sim.rw_stats["dup_in"] + sim.rw_stats["dup_out"], "rescue_decisions": n}
+             "conflict_reward": sim.rw_stats["dup_in"], "rescue_decisions": n}
         m.update({f"{k}_per_dec": m[k] / n if n else float("nan") for k in CONFLICT_KEYS})
         return m
 

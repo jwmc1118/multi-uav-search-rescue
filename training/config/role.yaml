@@ -71,7 +71,7 @@ env_config:
       w_sw: 0.2                 # 자발적 역할 전환 penalty (/ N_T, 전환한 UAV 만)
 
 # ---- 네트워크 (models/role/net.py): 역할 선택 네트워크 (독립 encoder · GNN, env.yaml model.gnn 설정)
-#   노드 U (연결 + 메모리 노드) · S · F, 관계 S→U, U→S, F→U, U→F, U→U, S→S, F→F, S↔F (U–S / U–F 간선 층마다 갱신), attention 집계
+#   노드 U (결정 UAV 의 현재 통신 그룹) · S · F, 관계 S→U, U→S, F→U, U→F, U→U, S→S, F→F, S↔F (U–S / U–F 간선 층마다 갱신), attention 집계
 #   logits = ξ_dec(h_i^L ‖ ξ_ctx(c_i)) ∈ R^3 (c_i = 그룹 context [ρ, η, ν, t / T_max]) -> role_mask -> softmax. RETURN 의 목표 = depot
 model:
   custom_model_config:

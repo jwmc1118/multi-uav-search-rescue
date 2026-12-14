@@ -21,9 +21,6 @@ UAV 별 (agents 튜플, 좌표는 절대 정규화 (x / W, y / H), BFS 거리는
        k_size (K,) size_feat (추정 담당 셀을 뺀 셀 수) / uk_d (N, K) / kk_dist (K, K) /
        explore_mask (K,) / explore_cur (1,) 지금 영역 슬롯 / explore_kcap (K,) /
        sf_dist (S, K) 생존자 -> 덩어리의 가장 가까운 셀 BFS
-    메모리 노드 (그룹 밖 UAV k 의 i 쪽 마지막 기록, mem_valid 0 이면 없음): mem_valid / mem_age min(1, (t - t_last) / T_age) /
-       mem_pos (N, 2) / mem_cap / mem_role / mem_goal (N, 2) / mem_depot_d / mem_omega / mem_target (목표 생존자, -1).
-       us_d / us_sigma / uk_d 의 그 행은 기록된 위치 · 용량 기준
 팀
     team_ctx (N, 8) [role one-hot, goal 셀 x, y, 결정 대상, 위치 x, y] / team_cap (N,) / team_comm (N,) R_c /
     team_target (N,) 목표 생존자 (-1) / team_slot (N,) 영역 슬롯 (-1) / team_gpos (N, 2) 목표 지점 g_l / team_has_goal (N,) /
@@ -80,15 +77,6 @@ class RoleEnv(gym.Env):
             "explore_cur": box(-1.0, float(K), (1,)),
             "explore_kcap": box(0.0, float(M), (K,)),
             "sf_dist": box(0.0, 1.0, (S, K)),
-            "mem_valid": box(0.0, 1.0, (n,)),
-            "mem_age": box(0.0, 1.0, (n,)),
-            "mem_pos": box(-1.0, 1.0, (n, 2)),
-            "mem_cap": box(0.0, 1.0, (n,)),
-            "mem_role": box(0.0, float(N_ROLES - 1), (n,)),
-            "mem_goal": box(-1.0, 1.0, (n, 2)),
-            "mem_depot_d": box(0.0, 1.0, (n,)),
-            "mem_omega": box(0.0, 1.0, (n,)),
-            "mem_target": box(-1.0, np.inf, (n,)),
         })
         self.observation_space = spaces.Dict({
             "agents": spaces.Tuple(tuple(agent_space for _ in range(n))),

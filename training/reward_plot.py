@@ -16,7 +16,7 @@
                               (a) 역할 비율 (b) 누적 발견 · 구조율 (c) 평균 그룹 연결도 ω^g
                               (d) 귀환 시작 시점의 남은 용량 분포 (e) iteration 별 에피소드 평균 역할 비율
     fig_undiscovered          최근 평가에서 끝까지 발견 못 한 생존자 위치 (여러 seed 누적, 학습 모델)
-    fig_diagnostics           (진단, 논문용 아님) 네트워크별 approx KL · clip 비율, 결정 시점 메모리 노드 수 · 평균 age
+    fig_diagnostics           (진단, 논문용 아님) 네트워크별 approx KL · clip 비율
 각 그림은 .png (dpi 200) + .pdf. 원시값은 얇고 연하게 (alpha 0.25), EMA (창 = env.yaml plot.ema_window) 는 진하게. 보조 축 없음,
 범위 음영은 평가 ± std 만. 값이 없는 패널은 "no data". train.py 가 --plot-every iteration 마다 save_figures 를 부른다.
 """
@@ -353,17 +353,13 @@ def fig_learning(logdir, rows, x, window):
 
 
 def fig_diagnostics(logdir, rows, x, window):
-    """진단 (논문용 아님): 네트워크별 approx KL · clip 비율 (learn 인 네트워크만), 결정 시점 메모리 노드 수 · 평균 age."""
+    """진단 (논문용 아님): 네트워크별 approx KL · clip 비율 (learn 인 네트워크만)."""
     nets = _nets(logdir)
-    fig, ax = plt.subplots(2, 2, figsize=(11, 7.5))
-    _panel(ax[0][0], x, rows, _net_lines(nets, _STATS + "approx_kl_{}"), "Approx. KL (old → new policy)", "approx KL (nats)",
+    fig, ax = plt.subplots(1, 2, figsize=(11, 4.2))
+    _panel(ax[0], x, rows, _net_lines(nets, _STATS + "approx_kl_{}"), "Approx. KL (old → new policy)", "approx KL (nats)",
            window)
-    _panel(ax[0][1], x, rows, _net_lines(nets, _STATS + "clip_frac_{}"), "PPO clip fraction", "fraction of samples clipped",
+    _panel(ax[1], x, rows, _net_lines(nets, _STATS + "clip_frac_{}"), "PPO clip fraction", "fraction of samples clipped",
            window)
-    _panel(ax[1][0], x, rows, [(CM + "mem_nodes_mean", "memory nodes", "#7f7f7f")],
-           "Memory nodes per decision", "nodes per decision graph", window)
-    _panel(ax[1][1], x, rows, [(CM + "mem_age_mean", "memory age", "#7f7f7f")],
-           "Mean memory-node age at decision", "age (t − t_last) / T_age", window)
     _save(fig, logdir, "fig_diagnostics")
 
 

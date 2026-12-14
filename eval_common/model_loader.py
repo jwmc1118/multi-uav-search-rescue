@@ -10,10 +10,9 @@
     explore  learn (탐색 네트워크) | utility (점수 규칙) | minpos (MinPos) — policies/role_rules.py, 네트워크 호출 · 학습 없음
     learn 은 path 가 있으면 그 가중치에서 시작 — 저장된 모델에서는 그 run 이 학습한 구성요소.
 조합 (check_modes — config 로드 · 명령줄 · GUI 공통): COMBOS 5 가지만 (role / rescue / explore)
-    llf_minpos (llf / llf / minpos), cbba_utility (cbba / cbba / utility)          모델 없이 실행 (needs_model False — 메모리 노드는
-                                                                                   GNN 입력이라 행동과 무관, _nomem 꼬리 없음)
+    llf_minpos (llf / llf / minpos), cbba_utility (cbba / cbba / utility)          모델 없이 실행 (needs_model False)
     learn_llf_minpos (learn / llf / minpos), learn_cbba_utility (learn / cbba / utility)   role 만 학습
-    learn_learn_learn (learn / learn / learn)                                       세 네트워크 (memory off 면 learn_learn_learn_nomem)
+    learn_learn_learn (learn / learn / learn)                                       세 네트워크
     탐색 모드는 rescue 모드로 정해진다 (EXPLORE_OF: llf -> minpos, cbba -> utility, learn -> learn). 그 밖의 조합은 ValueError.
 
     spec = load_model(path)        path = best 모델 폴더 (best_model/<이름>/model_vXX), 학습 체크포인트 폴더
@@ -21,34 +20,26 @@
     spec.components                {"role" | "rescue" | "explore": {"mode": 모드, "path": 시작 가중치 모델 | None}}
     spec.modes                     {구성요소: 모드}
     spec.weights                   {파라미터 이름: numpy}
-    spec.combo                     이름 "learn_<rescue 모드>_<explore 모드>[_nomem]" (예: learn_cbba_utility, learn_learn_learn_nomem)
+    spec.combo                     이름 "learn_<rescue 모드>_<explore 모드>" (예: learn_cbba_utility, learn_learn_learn)
     spec.describe()                "role learn(from best_model/learn_cbba_utility/model_v01) · rescue cbba · explore utility"
     inspect_model(path)            가중치 없이 같은 판정 (목록 · 요약용)
-    env_with_components(env, m, memory)  env_config 에 구성요소 모드 · memory.enabled 를 넣은 사본 (learn 이 아닌 결정은 env 가,
-                                   memory None = env 의 값 그대로 — 모델 없는 조합)
-    combo_name(modes, memory)      {구성요소: 모드} (+ memory) -> 이름 (run 폴더 marl_models/<이름>_<시각>, best_model/<이름>/model_vXX)
+    env_with_components(env, m)    env_config 에 구성요소 모드를 넣은 사본 (learn 이 아닌 결정은 env 가)
+    combo_name(modes)              {구성요소: 모드} -> 이름 (run 폴더 marl_models/<이름>_<시각>, best_model/<이름>/model_vXX)
     combo_of_name(name)            폴더 이름 (<이름> 또는 <이름>_<YYYYMMDD_HHMMSS>[_smoke]) -> {구성요소: 모드} 또는 None
-                                   (COMBOS 밖의 조합, cbba_cbba_utility 처럼 role 규칙 조합을 세 마디로 쓰면 None, 모델 없는 조합의
-                                   _nomem 도 None)
-    memory_of_name(name)           폴더 이름의 메모리 꼬리 _nomem -> False, 없으면 True
+                                   (COMBOS 밖의 조합, cbba_cbba_utility 처럼 role 규칙 조합을 세 마디로 쓰면 None)
     needs_model(modes)             learn 구성요소가 있는가 (없으면 모델 없이 실행)
-    spec.memory_enabled            학습 때 env_config.memory.enabled (메타데이터 memory.enabled), 메타데이터에 없으면 None
     spec.train_seed / seed_label   학습 seed (메타데이터 train_seed, training/seeding.py) — 기록 전 모델은 spec.seed_recorded False
                                    ("seed 미기록", 로드는 막지 않음)
-    require_memory(spec)           spec.memory_enabled (None 이면 MissingMemory — 모델을 env 에서 실행하는 곳은 이 값만 쓴다)
     load_prefixes(model, weights, prefixes)  접두어로 고른 파라미터를 strict 로드 (이름 · shape 불일치는 에러)
     actor_prefixes(modes)          실행에 쓰는 actor 네트워크 접두어 (learn 인 구성요소)
 네트워크 단위 (접두어 PREFIXES): role · rescue · explore — 로드 · 고정 · 시작 가중치 모두.
 구성요소: 모델 폴더의 meta.json -> run 폴더의 run_meta.json 의 components (training/train.py 가 저장). 둘 다 없거나 components 가
 없으면 메타데이터가 없는 옛 모델이라 지원하지 않음 (MissingMetadata).
-이름: role learn = learn_<rescue>_<explore>[_nomem], role llf / cbba = <role>_<explore>[_nomem] (run 폴더는 뒤에
-_<YYYYMMDD_HHMMSS>[_smoke]). _nomem = 메모리 노드 없이 학습 (env_config.memory.enabled false) — learn 구성요소가 있는 조합만.
-메타데이터 (run 폴더 run_meta.json · best 모델 폴더 meta.json, training/train.py 가 저장): memory {"enabled": bool}. 모델을 실행할 때
-env 의 memory.enabled 는 이 값 하나로 정한다 (env_with_components — 평가 · GUI yaml 에는 memory.enabled 가 없다). 메타데이터에 memory 가
-없는 모델은 실행할 수 없다 (MissingMemory, spec.combo = None).
+이름: role learn = learn_<rescue>_<explore>, role llf / cbba = <role>_<explore> (run 폴더는 뒤에 _s<seed>_<YYYYMMDD_HHMMSS>[_smoke]).
 로드 불가 (IncompatibleModel, GUI 목록에서는 "(cannot load)"): 모드 · 조합이 지금 규칙이 아님 (COMPONENT_MODES 밖의 예전 모드 이름,
-COMBOS 밖의 조합), learn 구성요소의 U 노드 입력 차원이 메타데이터 memory.enabled 의 지금 그래프 (env/role/graph_obs.py fu —
-memory on 13 / off 11) 와 다름 (κ 추가 전 12 차원 모델, linked · age 를 빼기 전 13 차원 _nomem 모델) — 새로 학습해야 한다.
+COMBOS 밖의 조합), learn 구성요소의 U 노드 입력 차원이 지금 그래프 (env/role/graph_obs.py FU = 11) 와 다름 (κ 추가 전 12 차원 모델),
+메모리 노드 모델 (UnsupportedMemoryModel — 메타데이터 memory.enabled true 이거나 U 노드 입력 13 차원: 이 버전은 메모리 노드를 지원하지
+않음) — 새로 학습해야 한다.
 """
 import json
 import os
@@ -63,8 +54,7 @@ RULE_ROLES = ("llf", "cbba")                                                    
 EXPLORE_OF = {"llf": "minpos", "cbba": "utility", "learn": "learn"}               # rescue 모드 -> 탐색 모드 (조합 규칙)
 COMBOS = (("llf", "llf", "minpos"), ("cbba", "cbba", "utility"), ("learn", "llf", "minpos"), ("learn", "cbba", "utility"),
           ("learn", "learn", "learn"))                                           # 허용 조합 (role, rescue, explore)
-COMBO_RE = re.compile(r"^(?:learn_(learn|llf|cbba)|(llf|cbba))_(learn|utility|minpos)(_nomem)?(?:_s\d+)?(?:_\d{8}_\d{6})?(?:_smoke)?$")
-NOMEM = "_nomem"                                                                 # 메모리 노드 없이 (memory.enabled false) 이름 꼬리
+COMBO_RE = re.compile(r"^(?:learn_(learn|llf|cbba)|(llf|cbba))_(learn|utility|minpos)(?:_s\d+)?(?:_\d{8}_\d{6})?(?:_smoke)?$")
 ROLE_PREFIXES = ("net.role_net.", "net.critic_role.", "net.value_norm_role.")    # role 부분 (actor · critic · ValueNorm)
 RESCUE_PREFIXES = ("net.rescue_net.", "net.critic_rescue.", "net.value_norm_rescue.")      # rescue 네트워크
 EXPLORE_PREFIXES = ("net.explore_net.", "net.critic_explore.", "net.value_norm_explore.")   # explore 네트워크
@@ -81,8 +71,8 @@ class MissingMetadata(IncompatibleModel):
     """메타데이터 (meta.json / run_meta.json) 에 구성요소 (components) 가 없는 옛 모델 — 지원하지 않음."""
 
 
-class MissingMemory(IncompatibleModel):
-    """메타데이터 (meta.json / run_meta.json) 에 memory.enabled 가 없는 모델 — 메모리 노드 사용 여부를 정할 수 없어 실행 불가."""
+class UnsupportedMemoryModel(IncompatibleModel):
+    """메모리 노드 모델 (메타데이터 memory.enabled true, 또는 U 노드 입력 13 차원) — 이 버전은 메모리 노드를 지원하지 않음."""
 
 
 def check_modes(m):
@@ -106,12 +96,12 @@ def modes_of(components):
     return check_modes({k: (v["mode"] if isinstance(v, dict) else v) for k, v in components.items()})
 
 
-def combo_name(modes, memory=True):
+def combo_name(modes):
     """{구성요소: 모드} (또는 {구성요소: {mode, path}}) -> "learn_<rescue>_<explore>" / "<role>_<explore>" (role llf / cbba,
-    learn 에 path 가 있어도 learn). memory false 면 꼬리 _nomem — learn 구성요소가 있는 조합만 (모델 없는 조합은 꼬리 없음)."""
+    learn 에 path 가 있어도 learn)."""
     m = modes_of(modes)
     parts = [m[k] for k in COMPONENT_KEYS] if m["role"] == "learn" else [m["role"], m["explore"]]
-    return "_".join(parts) + ("" if memory or not needs_model(m) else NOMEM)
+    return "_".join(parts)
 
 
 def combo_of_name(name):
@@ -119,21 +109,13 @@ def combo_of_name(name):
     mt = COMBO_RE.match(name or "")
     if not mt:
         return None
-    rescue, role, explore, nomem = mt.groups()
+    rescue, role, explore = mt.groups()
     m = {"role": "learn", "rescue": rescue, "explore": explore} if role is None else \
         {"role": role, "rescue": role, "explore": explore}
-    if nomem and not needs_model(m):
-        return None                                          # 모델 없는 조합에는 _nomem 꼬리가 없다
     try:
         return check_modes(m)
     except ValueError:
         return None
-
-
-def memory_of_name(name):
-    """폴더 · 조합 이름의 _nomem 꼬리 -> False (메모리 노드 없음), 없으면 True."""
-    mt = COMBO_RE.match(name or "")
-    return not (mt and mt.group(4))
 
 
 def describe_components(components):
@@ -165,13 +147,9 @@ def actor_prefixes(modes):
     return tuple(ACTOR[k] for k in COMPONENT_KEYS if modes[k] == "learn")
 
 
-def env_with_components(env_config, modes, memory=True):
-    """env_config 사본에 구성요소 모드 ({구성요소: 모드}), memory.enabled (env/role/simulation.py) 를 넣는다. memory None 이면
-    env_config 의 memory 그대로 (모델 없는 조합 — 평가 · GUI yaml 에는 enabled 가 없으니 env 기본값)."""
-    out = dict(env_config, components=check_modes(modes))
-    if memory is not None:
-        out["memory"] = dict(env_config.get("memory") or {}, enabled=bool(memory))
-    return out
+def env_with_components(env_config, modes):
+    """env_config 사본에 구성요소 모드 ({구성요소: 모드}) 를 넣는다."""
+    return dict(env_config, components=check_modes(modes))
 
 
 def rel(path):
@@ -226,10 +204,12 @@ def iteration_of(checkpoint):
     return int(m.group(1)) if m else None
 
 
-def memory_of_meta(meta):
-    """메타데이터의 memory.enabled (bool), 없으면 None."""
-    v = ((meta or {}).get("memory") or {}).get("enabled")
-    return None if v is None else bool(v)
+def check_no_memory(meta, path):
+    """메모리 노드 모델 거부: 메인 브랜치에서 학습한 모델의 메타데이터 (meta.json / run_meta.json) 에 memory.enabled true 가 있으면
+    UnsupportedMemoryModel. (memory.enabled false 로 학습한 모델은 U 노드 11 차원 · 같은 그래프라 그대로 로드된다.)"""
+    if (((meta or {}).get("memory") or {}).get("enabled")) is True:
+        raise UnsupportedMemoryModel(f"cannot load: {rel(path)} — 메모리 노드 모델은 지원하지 않음 (메타데이터 memory.enabled true, "
+                                     f"이 버전은 메모리 노드가 없음) — 새로 학습하세요")
 
 
 def seed_text(recorded, seed):
@@ -237,20 +217,11 @@ def seed_text(recorded, seed):
     return "seed 미기록" if not recorded else f"seed {'null' if seed is None else seed}"
 
 
-def require_memory(spec):
-    """spec.memory_enabled — 메타데이터에 없으면 MissingMemory."""
-    if spec.memory_enabled is None:
-        raise MissingMemory(f"cannot load: {spec.path} — 메타데이터 (meta.json / run_meta.json) 에 memory.enabled 가 없음 "
-                            f"(메모리 노드 사용 여부를 정할 수 없음) — 새로 학습하세요")
-    return spec.memory_enabled
-
-
 class ModelSpec:
     def __init__(self, path, checkpoint, components, meta, meta_kind, weights, train_cfg):
         self.path, self.checkpoint, self.components = path, checkpoint, components
         self.modes = {k: v["mode"] for k, v in components.items()}
-        self.memory_enabled = memory_of_meta(meta)
-        self.combo = None if self.memory_enabled is None else combo_name(self.modes, self.memory_enabled)
+        self.combo = combo_name(self.modes)
         self.meta, self.meta_kind, self.weights, self.train_cfg = meta, meta_kind, weights, train_cfg
         self.iteration = iteration_of(checkpoint)
         self.seed_recorded = "train_seed" in (meta or {})
@@ -266,9 +237,9 @@ class ModelSpec:
 
 def inspect_model(path, with_weights=False, use=COMPONENT_KEYS):
     """모델 경로 -> ModelSpec. with_weights=False 면 가중치를 읽지 않는다 (조합 요약 · 목록용). 구성요소: meta.json -> run_meta.json
-    (components_from_meta — 없으면 MissingMetadata). 모드 이름이 지금 규칙이 아니면 IncompatibleModel, with_weights 면 learn
-    구성요소 (use 중) 의 U 노드 입력 차원도 확인 (다르면 IncompatibleModel). use = 쓸 구성요소 (학습의 path 로드는 그 구성요소
-    하나)."""
+    (components_from_meta — 없으면 MissingMetadata). 모드 이름이 지금 규칙이 아니면 IncompatibleModel, 메모리 노드 모델이면
+    UnsupportedMemoryModel (check_no_memory), with_weights 면 learn 구성요소 (use 중) 의 U 노드 입력 차원도 확인 (13 차원 = 메모리 노드
+    모델 UnsupportedMemoryModel, 그 밖에 11 이 아니면 IncompatibleModel). use = 쓸 구성요소 (학습의 path 로드는 그 구성요소 하나)."""
     ck = find_checkpoint(path)
     meta, kind, _ = find_meta(ck)
     pj = find_params_json(ck)
@@ -280,19 +251,20 @@ def inspect_model(path, with_weights=False, use=COMPONENT_KEYS):
     except ValueError as e:
         raise IncompatibleModel(f"cannot load: {rel(path)} — 지금 모드 이름 · 허용 조합 ({COMBOS}) 이 아닌 모델 "
                                 f"({str(e).splitlines()[0]}) — 새로 학습하세요") from None
+    check_no_memory(meta, path)
     weights = None
     if with_weights:
         weights = read_weights(ck)
-        from env.role.graph_obs import fu
-        mem = memory_of_meta(meta)
-        want = None if mem is None else fu(mem)                  # memory 메타데이터가 없으면 require_memory 가 MissingMemory
+        from env.role.graph_obs import FU
         for k in use:
             w = weights.get(f"{ACTOR[k]}gnn.enc.U.0.weight") if comp[k]["mode"] == "learn" else None
-            if w is not None and want is not None and tuple(w.shape)[-1] != want:
-                raise IncompatibleModel(
-                    f"cannot load: {rel(path)} — {k} 네트워크의 U 노드 입력이 {tuple(w.shape)[-1]} 차원, 지금 그래프는 memory "
-                    f"{'on' if mem else 'off'} 에서 {want} 차원 (memory off = linked · age 를 뺀 11 차원, 예전 _nomem 모델은 13 차원 · "
-                    f"κ 추가 전 모델은 12 차원) — 새로 학습하세요")
+            got = None if w is None else tuple(w.shape)[-1]
+            if got == FU + 2:
+                raise UnsupportedMemoryModel(f"cannot load: {rel(path)} — 메모리 노드 모델은 지원하지 않음 ({k} 네트워크의 U 노드 입력 "
+                                             f"{got} 차원 = linked · age 포함, 이 버전은 {FU} 차원) — 새로 학습하세요")
+            if got is not None and got != FU:
+                raise IncompatibleModel(f"cannot load: {rel(path)} — {k} 네트워크의 U 노드 입력이 {got} 차원, 지금 그래프는 {FU} 차원 "
+                                        f"(κ 추가 전 모델은 12 차원) — 새로 학습하세요")
     return ModelSpec(rel(path), ck, comp, meta, kind, weights, train_cfg)
 
 

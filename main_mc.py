@@ -9,10 +9,9 @@
     python main_mc.py --replot results/mc_evaluation/<결과 폴더>   # 저장된 per_seed.csv · progress.csv 로 표 · 그림만 다시 (비교 ·
                                                                     # 그림 · style · label 은 지금 mc.yaml)
 
-방법 = mc.yaml methods 의 {name (조합 이름 learn_<rescue>_<explore>[_nomem] / <llf|cbba>_<explore>[_nomem]), label, models}. 순서 =
-methods 순서, 그림 스타일 = mc.yaml style (방법 이름 -> color / linestyle / hatch / marker). memory.enabled 는 모델 메타데이터 (이름 꼬리 ·
-학습 seed 끼리와 다르면 에러, mc_evaluation/compare.py resolve_methods). learn 구성요소가 없는 조합 (cbba_utility 등) 은 모델 없이 정책
-하나 (models 를 적으면 에러, memory 는 env 기본값). models 의 모델 (학습 seed) 마다 정책 하나 — 모델 폴더에서 판별한 조합이 name 과
+방법 = mc.yaml methods 의 {name (조합 이름 learn_<rescue>_<explore> / <llf|cbba>_<explore>), label, models}. 순서 =
+methods 순서, 그림 스타일 = mc.yaml style (방법 이름 -> color / linestyle / hatch / marker). learn 구성요소가 없는 조합 (cbba_utility 등)
+은 모델 없이 정책 하나 (models 를 적으면 에러, mc_evaluation/compare.py resolve_methods). models 의 모델 (학습 seed) 마다 정책 하나 — 모델 폴더에서 판별한 조합이 name 과
 다르면 에러, 없거나 로드할 수 없는 경로는 경고하고 건너뜀 (모델이 하나도 없으면 그 방법을 건너뛰고 비교 · 짝에서도 뺌). 평가 seed 마다
 학습 seed 평균을 그 방법의 값으로 쓴다 (mc_evaluation/compare.py aggregate).
 비교 = mc.yaml comparisons 의 {id, title, methods, pairs, table, figures} (compare.resolve_comparisons — methods 에 없는 이름은 에러).
@@ -75,11 +74,6 @@ def _read_rows(path):
     return out
 
 
-def _mem(v):
-    """memory 표시: on / off, None (모델 없는 조합 — env 기본값, 행동과 무관) 은 n/a."""
-    return "n/a" if v is None else ("on" if v else "off")
-
-
 def eval_seeds(cfg, n):
     """평가 seed seed_start .. seed_start + n - 1 (mc.yaml seed_start, 기본 0 — 학습 중 고정 seed 평가 (best 선택, training env.yaml
     eval.n_seeds = seed 0 ..) 와 겹치지 않게 그 뒤에서 시작). ValueError: 0 이상 정수가 아님."""
@@ -125,7 +119,7 @@ def build_outputs(out, cfg, methods, comparisons, policies, per, prog, boot, fig
     n_seeds = len({r["seed"] for r in rows})
     text = [f"methods ({n_seeds} evaluation seeds; training seeds per method in n_models)"]
     for m in methods:
-        text.append(f"  {m['name']:<24} label {m['label']}  memory {_mem(m['memory'])}  models "
+        text.append(f"  {m['name']:<24} label {m['label']}  models "
                     + ", ".join(f"{x} ({sd})" for x, sd in zip(m["models"], m["train_seeds"])))
     for c in comparisons:
         files += tables.comparison_main(c, rows, methods, per, policies, boot, out)
@@ -440,7 +434,7 @@ def _env_table(vals, rules):
 def run_scale(cfg, methods, policies, declared, workers, boot, figures=True):
     """mc.yaml scale: 면적 배율 k 마다 scale_env (mc_evaluation/compare.py, scale.rules) 로 scale.methods 를 실행 (zero-shot) ->
     per_seed.csv (scale 열), table_scale · table_scale_pairs, figures/<scale.figures name>, config.yaml (배율별 실제 값 전체 +
-    rules). 메모리 모델의 T_age · max_nodes 검사는 학습 값 x 규칙 값과 비교."""
+    rules)."""
     from eval_common.io import git_info, make_run_dir, write_csv, write_json
     from mc_evaluation import compare
     try:
@@ -466,8 +460,7 @@ def run_scale(cfg, methods, policies, declared, workers, boot, figures=True):
     out = make_run_dir("mc_evaluation", f"{cfg.get('tag') or 'mc'}_scale")
     print(f"[mc] scale: k = {', '.join(f'{k:g}' for k in values)}  methods {len(sel)} / policies {len(pols)}  seeds {len(seeds)}  "
           f"workers {workers}  -> {os.path.relpath(out, ROOT)}")
-    print(f"       기준값: 평가 env yaml, d_max {bases['d_max']} · T_age {bases['T_age']} · max_nodes {bases['max_nodes']} = 학습 모델 "
-          f"메타데이터")
+    print(f"       기준값: 평가 env yaml, d_max {bases['d_max']} = 학습 모델 메타데이터")
     print("\n".join("       " + ln for ln in _env_table(vals, rules)))
     for w in warn:
         print(f"[mc] warning: {w}")
@@ -476,11 +469,10 @@ def run_scale(cfg, methods, policies, declared, workers, boot, figures=True):
     order = {p["label"]: k for k, p in enumerate(pols)}
     per_seed, elapsed = [], {}
     for k in values:
-        m_rule = lambda item, v, k=k: compare.scale_value(int(v), compare.scale_factor(rules[item], k))   # 학습 값 x 규칙
         t0 = time.time()
         try:
             per, _, _, _, _ = compare.run_parallel(pols, seeds, workers, cfg.get("mode", "greedy"), env_config=envs[k],
-                                                   label=f"k={k:g}", mem_rule=m_rule)
+                                                   label=f"k={k:g}")
         except (ValueError, RuntimeError) as e:
             raise SystemExit(f"[mc] scale k={k:g}: {str(e).splitlines()[0]}")
         elapsed[k] = time.time() - t0
@@ -496,7 +488,7 @@ def run_scale(cfg, methods, policies, declared, workers, boot, figures=True):
                                     "pairs": [list(p) for p in pairs], "figures": figs, "n_seeds": n_seeds, "bases_from_models": bases,
                                     "values_used": {f"{k:g}": vals[k] for k in values},
                                     "env_config_used": {f"{k:g}": envs[k] for k in values}},
-               methods_resolved=[{x: m[x] for x in ("name", "label", "no_model", "memory", "models", "train_seeds")} for m in sel])
+               methods_resolved=[{x: m[x] for x in ("name", "label", "no_model", "models", "train_seeds")} for m in sel])
     with open(os.path.join(out, "config.yaml"), "w") as f:
         yaml.safe_dump(cfg, f, allow_unicode=True, sort_keys=False)
     with open(os.path.join(out, "scale_values.md"), "w") as f:
@@ -808,7 +800,7 @@ def main():
           f"workers {workers}  -> "
           f"{os.path.relpath(out, ROOT)}")
     for p in policies:
-        print(f"       {p['label']:<26} {p['describe']} · memory {_mem(p['memory'])} · {p['seed_label']}  {p['model']}"
+        print(f"       {p['label']:<26} {p['describe']} · {p['seed_label']}  {p['model']}"
               + (f"  iteration {p['iteration']}" if p["iteration"] is not None else ""))
     print("       env: " + "  ".join(f"{k} {v}" for k, v in run_env.items()))
     if forced:
@@ -827,7 +819,7 @@ def main():
     prog = compare.progress_bins(ts)
     write_csv(os.path.join(out, "per_seed.csv"), per_seed)
     write_csv(os.path.join(out, "progress.csv"), sorted(prog, key=lambda r: (r["seed"], order[r["policy"]], r["bin"])))
-    cfg["methods_resolved"] = [{k: m[k] for k in ("name", "label", "no_model", "memory", "models", "train_seeds")} for m in methods]
+    cfg["methods_resolved"] = [{k: m[k] for k in ("name", "label", "no_model", "models", "train_seeds")} for m in methods]
     cfg["comparisons_resolved"] = [dict(c, pairs=[list(p) for p in c["pairs"]]) for c in comparisons]
     with open(os.path.join(out, "config.yaml"), "w") as f:
         yaml.safe_dump(cfg, f, allow_unicode=True, sort_keys=False)

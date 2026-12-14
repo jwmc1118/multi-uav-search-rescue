@@ -1,6 +1,6 @@
 """GUI 모델 선택 창 (Source -> 구성요소 모드 / Run) 의 목록 — 모델 경로 하나로 조합을 정하는 건 eval_common/model_loader.py.
 
-    Saved models   Memory · Role (learn | llf | cbba) · Rescue (learn | llf | cbba, Role 이 llf / cbba 면 Role 과 같음) · Explore
+    Saved models   Role (learn | llf | cbba) · Rescue (learn | llf | cbba, Role 이 llf / cbba 면 Role 과 같음) · Explore
                    (learn | utility | minpos) 를 고르면 그 조합의 marl_models/best_model/<이름>/model_vXX 목록 (iter, eval rescue,
                    구성요소 요약) + 모델 없이 실행 (role learn 이면 역할 = 대체 규칙 policies/role_rules.py rule_role, 구조 · 탐색 =
                    그 조합의 규칙 / 할당 — 모델이 없을 때 장면 확인용). learn 구성요소가 없는 조합은 모델 없이만 (gui/grid_map.py)
@@ -10,23 +10,22 @@
 
     saved_combos()                      -> 모델이 있는 best_model 하위 조합 이름 폴더 (이름 순, 조합 이름이 아닌 폴더 · _archive 제외)
     saved_models(folder)                -> [ModelEntry] (이름 순), 폴더가 없거나 비면 []
-    saved_models_for(modes, memory)     -> 구성요소 모드가 modes 이고 메모리 설정이 memory 인 폴더 (memory false = _nomem 폴더) 의
-                                           [ModelEntry]
+    saved_models_for(modes)             -> 구성요소 모드가 modes 인 폴더의 [ModelEntry]
     training_runs()                     -> [RunEntry] (최근 순)
     run_checkpoints(run)                -> [ModelEntry] (best 먼저 + 최근 순)
     check_entry(entry, env, model_config)  지금 코드 · GUI 설정으로 로드 가능한지 (이유 문자열 또는 None, 같은 학습 run 은 한 번)
     summary(entry)                      current 줄 ("Saved · learn_cbba_utility · model_v01" / "Training · <run> · checkpoint_000300")
-로드할 수 없는 모델 (지금 모드 이름 (COMPONENT_MODES) 이 아닌 예전 모델 · U 차원이 다름 · 메타데이터에 components / memory.enabled 없음 —
-eval_common/model_loader.py IncompatibleModel / MissingMemory / MissingMetadata) 은 "(cannot load)" 로
-표시되고 선택되지 않는다. 모델을 고르면 env 의 memory.enabled 는 그 모델의 메타데이터 값 (Memory 선택도 그 값으로 바뀜).
+로드할 수 없는 모델 (지금 모드 이름 (COMPONENT_MODES) 이 아닌 예전 모델 · U 차원이 다름 · 메타데이터에 components 없음 · 메모리 노드
+모델 — eval_common/model_loader.py IncompatibleModel / MissingMetadata / UnsupportedMemoryModel) 은 "(cannot load)" 로
+표시되고 선택되지 않는다.
 """
 import glob
 import json
 import os
 import re
 
-from eval_common.model_loader import (RUN_META, MissingMetadata, combo_name, combo_of_name, components_from_meta, find_checkpoint,
-                                      inspect_model, iteration_of, memory_of_meta, memory_of_name)
+from eval_common.model_loader import (RUN_META, MissingMetadata, UnsupportedMemoryModel, check_no_memory, combo_name, combo_of_name,
+                                      components_from_meta, find_checkpoint, inspect_model, iteration_of)
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUN_ROOT = os.path.join(REPO_ROOT, "marl_models")
@@ -57,9 +56,7 @@ class ModelEntry:
         try:
             self.checkpoint = find_checkpoint(path)              # 구조 불일치여도 목록에는 보이게 (선택만 막음)
             self.iteration = info.get("training_iteration", iteration_of(self.checkpoint))
-            self.spec = inspect_model(path)
-            if self.spec.memory_enabled is None:
-                self.error = "no memory.enabled in model metadata (meta.json / run_meta.json)"
+            self.spec = inspect_model(path)                      # 메모리 노드 모델이면 UnsupportedMemoryModel (RuntimeError)
         except (FileNotFoundError, ValueError, RuntimeError) as e:
             self.error = str(e).split("\n")[0][:200]
         self.rescue = info.get("eval_rescue_rate")
@@ -90,10 +87,12 @@ class RunEntry:
     def __init__(self, path):
         self.path, self.name = path, os.path.basename(path)
         meta = _read_json(os.path.join(path, RUN_META))
-        self.memory = memory_of_meta(meta)                       # None = run_meta 에 memory 없음 (체크포인트 로드 불가)
         try:
             comps = components_from_meta(meta, path)
-            self.combo = combo_name(comps, self.memory) if self.memory is not None else "no memory metadata"
+            check_no_memory(meta, path)
+            self.combo = combo_name(comps)
+        except UnsupportedMemoryModel:                           # 메모리 노드 모델의 run (지원하지 않음)
+            self.combo = "unsupported (memory-node model)"
         except MissingMetadata:                                  # 구성요소 메타데이터가 없는 옛 run (지원하지 않음)
             self.combo = "unsupported (no metadata)"
         except ValueError:                                       # 예전 모드 이름 (로드 불가 — 체크포인트 목록에서 이유 표시)
@@ -121,10 +120,9 @@ def saved_models(folder):
     return [ModelEntry("saved", folder, n, os.path.join(base, n)) for n in names]
 
 
-def saved_models_for(modes, memory=True):
-    """구성요소 모드가 modes 이고 메모리 설정이 memory 인 best_model 폴더 (이름 = 조합, memory false = _nomem 꼬리) 의 모델 (이름 순)."""
-    return [e for c in saved_combos() if combo_of_name(c) == dict(modes) and memory_of_name(c) == bool(memory)
-            for e in saved_models(c)]
+def saved_models_for(modes):
+    """구성요소 모드가 modes 인 best_model 폴더 (이름 = 조합) 의 모델 (이름 순)."""
+    return [e for c in saved_combos() if combo_of_name(c) == dict(modes) for e in saved_models(c)]
 
 
 def training_runs():
