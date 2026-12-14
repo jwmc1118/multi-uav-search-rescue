@@ -2,8 +2,8 @@
 
     python -m tests.role.test_rule_role
 
-[1] 이름: 허용 조합 (COMBOS) 5 가지 (+ learn_learn_learn_nomem) 만 통과, 그 밖 (cbba_learn · llf_utility · cbba_minpos ·
-    learn_learn_minpos · learn_llf_utility · cbba_cbba_utility · cbba_utility_nomem …) 은 조합이 아님 (None), check_modes 는 COMBOS 밖이면
+[1] 이름: 허용 조합 (COMBOS) 5 가지만 통과, 그 밖 (cbba_learn · llf_utility · cbba_minpos · learn_learn_minpos · learn_llf_utility ·
+    cbba_cbba_utility · 예전 꼬리 learn_learn_learn_nomem …) 은 조합이 아님 (None), check_modes 는 COMBOS 밖이면
     ValueError
 [2] cbba_utility · llf_minpos 를 seed 몇 개 끝까지 (모델 없이, sim.step()) — 재결정 이벤트마다:
       용량 0 인 재결정 UAV = RETURN, 용량 > 0 인 재결정 UAV 는 전부 구조 할당에 참여 (_res_pending — 역할 네트워크 · 마스크 없음),
@@ -23,7 +23,7 @@ def _env(combo, seed):
     from eval_common.model_loader import combo_of_name, env_with_components
     from training.config_loader import MC_FILES, load_config
     env = load_config(MC_FILES)["env_config"]
-    env = env_with_components(dict(env, events=dict(env.get("events") or {}, log_dir=None)), combo_of_name(combo), None)
+    env = env_with_components(dict(env, events=dict(env.get("events") or {}, log_dir=None)), combo_of_name(combo))
     sim = RoleSimulation(env)
     sim.random_state = np.random.RandomState(seed)
     sim.reset()
@@ -32,14 +32,14 @@ def _env(combo, seed):
 
 def check_names():
     from eval_common.model_loader import check_modes, combo_name, combo_of_name, needs_model
-    ok = ("cbba_utility", "llf_minpos", "learn_llf_minpos", "learn_cbba_utility", "learn_learn_learn", "learn_learn_learn_nomem",
+    ok = ("cbba_utility", "llf_minpos", "learn_llf_minpos", "learn_cbba_utility", "learn_learn_learn",
           "learn_cbba_utility_s1_20261126_011030")
     for n in ok:
         m = combo_of_name(n)
-        assert m is not None and combo_name(m, "_nomem" not in n) == n.split("_s1_")[0], (n, m)
+        assert m is not None and combo_name(m) == n.split("_s1_")[0], (n, m)
     bad = ("cbba_learn", "llf_learn_nomem", "llf_utility", "cbba_minpos", "learn_learn_minpos", "learn_learn_utility",
            "learn_llf_learn", "learn_llf_utility", "learn_cbba_learn", "learn_cbba_minpos", "cbba_cbba_utility",
-           "cbba_learn_utility", "llf_llf_minpos", "cbba_utility_nomem", "alloc_utility")
+           "cbba_learn_utility", "llf_llf_minpos", "cbba_utility_nomem", "learn_learn_learn_nomem", "alloc_utility")
     for n in bad:
         assert combo_of_name(n) is None, n
     assert not needs_model(combo_of_name("cbba_utility")) and needs_model(combo_of_name("learn_llf_minpos"))

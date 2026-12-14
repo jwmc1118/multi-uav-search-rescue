@@ -77,7 +77,7 @@ def check_episode(seeds=(0, 1), steps=200):
     from eval_common.model_loader import combo_of_name, env_with_components
     from training.config_loader import MC_FILES, load_config
     env = load_config(MC_FILES)["env_config"]
-    env = env_with_components(dict(env, events=dict(env.get("events") or {}, log_dir=None)), combo_of_name("llf_minpos"), None)
+    env = env_with_components(dict(env, events=dict(env.get("events") or {}, log_dir=None)), combo_of_name("llf_minpos"))
     n = {"split": 0, "whole": 0}
     for seed in seeds:
         sim = RoleSimulation(env)

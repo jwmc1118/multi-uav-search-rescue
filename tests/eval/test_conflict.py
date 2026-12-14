@@ -6,7 +6,8 @@ UAV 0 은 생존자 V 바로 옆, UAV 1 은 멀리 (통신 범위 밖 = 다른 �
 [1] 동시 추격: 두 번째로 고른 UAV 의 결정 1 회 (첫 step, 다른 그룹), 같은 그룹 0, 새 구조 목표 결정 수 = info rescue_valid 합
 [2] UAV 0 이 V 를 구조한 뒤 UAV 1 은 모르고 계속 가다 목표가 무효가 되면 헛걸음 1 회, 낭비 step = 그동안 UAV 1 이 실제로 움직인
     step 수 (테스트가 위치로 따로 셈)
-[3] 보상 기준 충돌 (_check_dup): 다른 그룹 UAV 는 메모리 기록이 없으므로 0 (전역 기준 동시 추격과 다른 판정임을 확인)
+[3] 보상 기준 중복 추격 step (conflict_reward = rw_stats dup_steps, env _dup_chase): 그룹 무관 · 실제 지도 기준이라 UAV 1 이 V 를
+    향한 step 마다 1 (V 구조 전 = (B) UAV 0 이 더 가까움, 구조 뒤 = (A)), UAV 0 은 0 — 합 = UAV 1 이 V 를 향한 step 수
 """
 from env.core.modes import Mode
 from eval_common.episode import ConflictTracker
@@ -44,7 +45,7 @@ def main():
     sim._set_decide_order()
     dec = ChaseV(v)
     tr = ConflictTracker(sim)
-    moved1, chasing1, step_conc, n_res = 0, True, [], 0
+    moved1, chasing1, step_conc, n_res, on1 = 0, True, [], 0, 0
     for _ in range(80):
         tr.before(sim)
         p1 = sim.agents[1].pos
@@ -55,6 +56,9 @@ def main():
         on_v = ctx.chosen_mode[1] is Mode.RESCUE and ctx.chosen_target[1] == v
         if chasing1 and on_v:
             moved1 += int(sim.agents[1].pos != p1)
+        on1 += int(on_v)
+        assert info["dup_chase"][0] == 0 and info["dup_chase"][1] == (0 if not on_v else (1 if sim.targets[v].rescued_at is not None else 2)), \
+            (sim.time, info["dup_chase"], on_v)
         chasing1 = chasing1 and on_v
         if done or (not chasing1 and sim.targets[v].rescued_at is not None):
             break
@@ -69,8 +73,10 @@ def main():
     assert m["wasted_trips"] == 1 and m["wasted_steps"] == moved1 > 0, (m, moved1)
     print(f"[2] UAV 0 rescued V at t={t.rescued_at}; UAV 1 wasted trip {m['wasted_trips']}, wasted steps {m['wasted_steps']} "
           f"(= {moved1} moves counted from positions)")
-    assert m["conflict_reward"] == 0, m
-    print(f"[3] reward-based conflict (_check_dup, group + memory): {m['conflict_reward']}")
+    st = sim.rw_stats
+    assert m["conflict_reward"] == st["dup_steps"] == on1 > 0 and st["dup_steps_A"] >= 1 and st["dup_steps_B"] >= 1, (m, st, on1)
+    print(f"[3] reward-based duplicate-chase steps: {m['conflict_reward']} (= UAV 1 steps heading to V {on1}; B {st['dup_steps_B']} "
+          f"before the rescue, A {st['dup_steps_A']} after), wasted steps {m['wasted_steps']}")
     print("test_conflict: all ok")
 
 

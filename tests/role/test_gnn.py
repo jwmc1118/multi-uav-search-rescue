@@ -3,10 +3,9 @@
     python -m tests.role.test_gnn
 
 [1] 그래프 구성 (모델이 직접 env 를 굴리며 순차 디코딩 trace 를 매 step 검사):
-    노드 · 간선 차원 (U 12, S 3, F 3 / UU 4, US 3, UF 2, SS 3, FF 3, SF 3), U 노드 = 그룹 (linked 1) + 메모리 노드 (linked 0,
-    역할 무관, 세 네트워크 같음), S 노드 = 그룹이 아는 생존자만, 값: 연결 노드 절대 위치 / 메모리 노드 기록 위치, depot BFS, ω^g,
-    그룹 context [ρ, η, ν, t / T_max], U–S BFS 와 ETA 기반 σ (메모리 노드 = 기록 위치 · 용량), 목표 중복 간선 (차례 처음 = 관측의 목표 /
-    슬롯 기준, 메모리 노드는 기록된 목표), 앞 차례 RESCUE 결정이 뒤 그래프에 반영
+    노드 · 간선 차원 (U 11, S 3, F 3 / UU 4, US 3, UF 2, SS 3, FF 3, SF 3), U 노드 = 결정 UAV 의 현재 통신 그룹 (역할 무관, 세 네트워크
+    같음), S 노드 = 그룹이 아는 생존자만, 값: 절대 위치, depot BFS, ω^g, 그룹 context [ρ, η, ν, t / T_max], U–S BFS 와 ETA 기반 σ,
+    목표 중복 간선 (차례 처음 = 관측의 목표 / 슬롯 기준), 앞 차례 RESCUE 결정이 뒤 그래프에 반영
 [1b] σ: 용량 0 이면 depot 경유 ETA = BFS(l, depot) + BFS(depot, s), 용량 > 0 이면 ETA = BFS(l, s)
 [2] attention 집계 순열 불변, 패딩 노드 무영향 (출력 0), U–S 간선 갱신도 순열 불변
 [3] 2-hop: A–B–C 사슬에서 L = 1 이면 C 가 A 에 안 닿고 L = 2 면 닿음
@@ -25,7 +24,7 @@ from ray.rllib.models import ModelCatalog
 
 from env.core.modes import Mode
 from env.core.targets import deadline
-from env.role.graph_obs import EFF, ESF, ESS, EUF, EUS, EUU, FF, FS, fu
+from env.role.graph_obs import EFF, ESF, ESS, EUF, EUS, EUU, FF, FS, FU
 from env.role.gym_env import RoleEnv
 from models.role.gnn import HeteroGNN
 from models.role.net import BASE
@@ -33,9 +32,7 @@ from models.role.rllib_model import RoleModel
 from training.catalog import register_all
 from training.config_loader import load_config
 
-FU = fu(True)                    # 기본 config (memory on) 의 U 차원
-
-U_CAP, U_ROLE, U_GOAL, U_DEPOT, U_OMEGA, U_LINK, U_AGE = 2, slice(3, 6), slice(6, 8), 8, 9, 10, 11
+U_CAP, U_ROLE, U_GOAL, U_DEPOT, U_OMEGA = 2, slice(3, 6), slice(6, 8), 8, 9
 REL_US = (("S2U", "S", "U", "US"), ("U2S", "U", "S", "US"), ("U2U", "U", "U", "UU"), ("S2S", "S", "S", "SS"))   # GNN 단위 점검용
 
 
@@ -62,7 +59,7 @@ def check_graph(steps=200):
     obs = env.reset()
     sim = env.sim
     T = sim.s_max
-    n_rows = n_seq = n_ov = n_mem = 0
+    n_rows = n_seq = n_ov = 0
     kinds = set()
     for t in range(steps):
         trace = []
@@ -84,24 +81,15 @@ def check_graph(steps=200):
             for r, i in enumerate(g["ii"].tolist()):
                 n_rows += 1
                 mU = g["mask"]["U"][r].numpy()
-                mem = set(sim.memory_nodes(i))
-                link = group[i]
-                assert (mU == (link | np.isin(np.arange(sim.n_agents), list(mem)))).all() and mU[i], (st, mU)
+                link = group[i]                                  # U 노드 = 현재 그룹
+                assert (mU == link).all() and mU[i], (st, mU)
                 xU = g["x"]["U"][r].numpy()
                 role_now = xU[:, U_ROLE].argmax(-1)
                 assert np.allclose(g["ctx"][r].numpy(), [bel["team_rho"][i], bel["team_eta"][i], bel["team_nu"][i], bel["team_time"][i]], atol=1e-6)
                 for l in np.flatnonzero(mU):
-                    assert xU[l, U_LINK] == float(link[l])
-                    if link[l]:
-                        assert np.allclose(xU[l, 0:2], sim.frame.normalized(sim.agents[l].pos), atol=1e-6) and xU[l, U_AGE] == 0
-                        assert abs(xU[l, U_DEPOT] - sim._nd(sim._dist(l, sim.depot))) < 1e-6
-                        assert abs(xU[l, U_OMEGA] - sim.group_connectivity()[l]) < 1e-6
-                    else:
-                        rec = sim.memory[i][l]
-                        n_mem += 1
-                        assert np.allclose(xU[l, 0:2], sim.frame.normalized(rec["pos"]), atol=1e-6)
-                        assert abs(xU[l, U_AGE] - min(1.0, (sim.time - rec["t"]) / sim.t_age)) < 1e-6
-                        assert int(role_now[l]) == rec["role"] and abs(xU[l, U_OMEGA] - rec["omega"]) < 1e-6
+                    assert np.allclose(xU[l, 0:2], sim.frame.normalized(sim.agents[l].pos), atol=1e-6)
+                    assert abs(xU[l, U_DEPOT] - sim._nd(sim._dist(l, sim.depot))) < 1e-6
+                    assert abs(xU[l, U_OMEGA] - sim.group_connectivity()[l]) < 1e-6
                 sid = [int(x) for x in ob["agents"][i]["s_ids"] if x >= 0]
                 assert set(sid) <= set(sim._group_known(sim.comp[i])), "그룹이 모르는 생존자"
                 eUS = g["edge"]["US"][r].numpy()
@@ -111,20 +99,14 @@ def check_graph(steps=200):
                     assert abs(g["x"]["S"][r, s_, 2] - min(1.0, sim.time / tau)) < 1e-6
                     d_ds = int(sim.group_depot_field[sim.comp[i]][tg.pos])
                     for l in np.flatnonzero(mU):
-                        if link[l]:
-                            d = sim._dist(l, tg.pos)
-                            eta = sim.eta(l, d, d_ds)
-                        else:                                       # 메모리 노드: 기록 위치 · 용량 (그룹 지도 BFS)
-                            rec = sim.memory[i][l]
-                            d = int(sim._memory_field(sim.comp[i], rec["pos"])[tg.pos])
-                            eta = None if d < 0 else (float(d) if rec["cap"] > 0 else
-                                                      (None if rec["depot_d"] is None or d_ds < 0 else float(rec["depot_d"] + d_ds)))
+                        d = sim._dist(l, tg.pos)
+                        eta = sim.eta(l, d, d_ds)
                         assert abs(eUS[l, s_, 0] - sim._nd(d)) < 1e-6, "U–S BFS"
                         sig = -1.0 if eta is None else float(np.clip((tau - sim.time - eta) / tau, -1, 1))
                         assert abs(eUS[l, s_, 1] - sig) < 1e-5, ("σ", eUS[l, s_, 1], sig)
                 if st == "role" and first_role:                    # 첫 차례: 목표 중복 = 관측의 목표 생존자 / 영역 슬롯 기준
-                    tgt = [ob["team_target"][l] if link[l] else ob["agents"][i]["mem_target"][l] for l in range(sim.n_agents)]
-                    slot = [ob["team_slot"][l] if link[l] else -1 for l in range(sim.n_agents)]
+                    tgt = [ob["team_target"][l] for l in range(sim.n_agents)]
+                    slot = [ob["team_slot"][l] for l in range(sim.n_agents)]
                     ov = g["edge"]["UU"][r, :, :, 3].numpy()
                     for a in np.flatnonzero(mU):
                         for b in np.flatnonzero(mU):
@@ -133,7 +115,7 @@ def check_graph(steps=200):
                             n_ov += int(want and a != b)
                 if st == "role":                                     # 앞 차례 RESCUE 결정 반영 (역할 · 목표)
                     for j, gp in rescued_before.items():
-                        if mU[j] and link[j]:
+                        if mU[j]:
                             n_seq += 1
                             assert int(role_now[j]) == Mode.RESCUE.value and np.allclose(xU[j, U_GOAL], gp, atol=1e-6)
             if st == "role":
@@ -149,9 +131,9 @@ def check_graph(steps=200):
         if done:
             obs = env.reset()
     m.net.debug_trace = None
-    assert kinds == {"role", "rescue", "s1"} and n_seq > 0 and n_ov > 0 and n_mem > 0, (kinds, n_seq, n_ov, n_mem)
-    print(f"[1] graph: {n_rows} decision graphs (role / rescue / frontier) checked — dims, U = group + memory nodes "
-          f"({n_mem} memory-node rows: recorded pos / role / ω^g / age, U–S σ from record), context [ρ, η, ν, t / T_max], depot BFS, "
+    assert kinds == {"role", "rescue", "s1"} and n_seq > 0 and n_ov > 0, (kinds, n_seq, n_ov)
+    print(f"[1] graph: {n_rows} decision graphs (role / rescue / frontier) checked — dims, U = current group "
+          f"(U input {FU}), context [ρ, η, ν, t / T_max], depot BFS, "
           f"U–S BFS + ETA sigma, {n_ov} goal-overlap pairs, {n_seq} sequential RESCUE updates")
 
 

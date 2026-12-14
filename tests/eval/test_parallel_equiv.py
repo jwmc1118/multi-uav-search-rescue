@@ -3,12 +3,11 @@
     python -m tests.eval.test_parallel_equiv [--checkpoint <모델 폴더 · checkpoint_XXXXXX 폴더 또는 파일>] [--workers 4]
 
 [1] main_mc 경로 (mc_evaluation.compare.run_parallel — 모델 없는 조합 llf_minpos · cbba_utility + marl_models/best_model 에서
-    로드되고 main_mc 메모리 설정 검사 (check_memory_cfg — 학습 T_age · max_nodes = 평가 env) 를 통과하는 모델, 구조 할당 learn /
-    llf / cbba 조합을 하나씩 (있으면), (정책 × seed) 작업), seed 0-9: workers = 1 과 workers = W 의 per_episode / timeseries 행이 완전히 같다
+    지금 코드로 로드되는 모델 (메모리 노드 모델 제외), 구조 할당 learn / llf / cbba 조합을 하나씩 (있으면), (정책 × seed) 작업), seed 0-9: workers = 1 과 workers = W 의 per_episode / timeseries 행이 완전히 같다
     (결정 시간 열 — infer_ms_per_uav · decision_ms · t_<단계>_ms 제외), 행 순서 = 정책 · seed 순
 [2] 경량 정책 (LightPolicy) = ray CheckpointPolicy: seed 0-1 greedy 에서 지표 · 시계열 · 초기 상태 지문이 같다 (--skip-ray 로 생략)
 --checkpoint 를 안 주면 [2] 는 marl_models/best_model 에서 지금 코드로 로드되는 가장 최근 모델. 로드되는 모델이 없으면 건너뛴다
-(U 노드 차원이 다르거나 메타데이터가 없는 모델은 로드되지 않음).
+(U 노드 차원이 다르거나 메타데이터가 없는 모델 · 메모리 노드 모델은 로드되지 않음).
 """
 import argparse
 import glob
@@ -42,12 +41,12 @@ def _same(a, b):
 
 
 def _loadable_models():
-    """marl_models/best_model 에서 지금 코드로 로드되는 model_vXX (메타데이터에 memory.enabled 가 있는 것, 최근 순)."""
-    from eval_common.model_loader import load_model, require_memory
+    """marl_models/best_model 에서 지금 코드로 로드되는 model_vXX (최근 순)."""
+    from eval_common.model_loader import load_model
     out = []
     for p in sorted(glob.glob("marl_models/best_model/*/model_v*"), key=os.path.getmtime, reverse=True):
         try:
-            require_memory(load_model(p))
+            load_model(p)
             out.append(os.path.abspath(p))
         except Exception:
             continue
@@ -73,16 +72,8 @@ def main():
         if cur is None or (spec.modes["explore"] == "learn" and inspect_model(cur).modes["explore"] != "learn"):
             by_rescue[spec.modes["rescue"]] = p
     base = rc.eval_env_config()
-    items, excluded = [{"name": "llf_minpos"}, {"name": "cbba_utility"}], []
-    for p in by_rescue.values():                                      # main_mc 이 평가할 수 있는 모델만 (메모리 설정 일치)
-        it = {"name": inspect_model(p).combo, "models": [p]}
-        try:
-            rc.check_memory_cfg(rc.resolve_methods([it])[1], base)
-            items.append(it)
-        except ValueError as e:
-            excluded.append(f"{it['name']} ({str(e)[:40]}...)")
-    if excluded:
-        print(f"[1] models excluded (main_mc memory check): {'; '.join(excluded)}")
+    items = [{"name": "llf_minpos"}, {"name": "cbba_utility"}] + [{"name": inspect_model(p).combo, "models": [p]}
+                                                                   for p in by_rescue.values()]
     _, pols, warn = rc.resolve_methods(items)
     assert not warn, warn
     labels = [p["label"] for p in pols]

@@ -142,7 +142,6 @@ def main():
         pol = RulePolicy(combo)
         sim = RoleSimulation(pol.prepare(base, free))
         sim.set_components(pol.components)
-        sim.set_memory(pol.memory_enabled)
         m, ev, calls = _run(sim, pol, 0, check_view=True)
         assert calls["obs"] == 0, f"{combo}: rl_observation {calls['obs']} 회"
         assert all(r["t_obs_gnn_ms"] == 0 and r["t_infer_ms"] == 0 for r in ev), combo
@@ -150,14 +149,19 @@ def main():
         w, i = _windows(sim, pol, 1)
         print(f"[2][3] {combo}: no rl_observation, assign_view == view(rl_observation()) on {calls['view_checked']} events; "
               f"decision {m['decision_ms']:.2f} ms/event; windows {1000 * w:.1f} ms vs measured act + _decide {1000 * i:.1f} ms")
-    paths = sorted(glob.glob(os.path.join(ROOT, "marl_models", "best_model", "learn_cbba_utility", "model_v*")))
-    if not paths:
-        print("[4] skipped (no learn_cbba_utility model)")
+    from eval_common.model_loader import IncompatibleModel
+    pol = None
+    for p in sorted(glob.glob(os.path.join(ROOT, "marl_models", "best_model", "learn_cbba_utility", "model_v*"))):
+        try:
+            pol = LightPolicy(p)
+            break
+        except IncompatibleModel:                         # 메모리 노드 모델 · 예전 구조 — 지금 코드로 로드 불가
+            continue
+    if pol is None:
+        print("[4] skipped (no loadable learn_cbba_utility model)")
     else:
-        pol = LightPolicy(paths[0])
         sim = RoleSimulation(pol.prepare(base, free))
         sim.set_components(pol.components)
-        sim.set_memory(pol.memory_enabled)
         m, ev, calls = _run(sim, pol, 0)
         assert calls["obs"] >= len(ev) and m["t_obs_gnn_ms"] > 0 and m["t_infer_ms"] > 0, (calls, m)
         w, i = _windows(sim, pol, 1)

@@ -103,7 +103,7 @@ def check_episodes(seeds=(0, 1, 2), comm_range=4):
     env = load_config(MC_FILES)["env_config"]
     env = env_with_components(dict(env, events=dict(env.get("events") or {}, log_dir=None),
                                    agents=[dict(a, comm_range=comm_range) for a in env["agents"]]),
-                              combo_of_name("llf_minpos"), None)
+                              combo_of_name("llf_minpos"))
     stale = parked_max = n_ev = 0
     for seed in seeds:
         sim = RoleSimulation(env)

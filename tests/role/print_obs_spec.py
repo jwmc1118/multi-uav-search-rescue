@@ -13,7 +13,7 @@ import numpy as np
 import torch
 from ray.rllib.models import ModelCatalog
 
-from env.role.graph_obs import CONTEXT_FEATURES, EDGE_FEATURES, F_FEATURES, S_FEATURES, u_features
+from env.role.graph_obs import CONTEXT_FEATURES, EDGE_FEATURES, F_FEATURES, S_FEATURES, U_FEATURES
 from env.role.gym_env import RoleEnv
 from env.role.simulation import ROLE_GROUP_FEATURES, ROLE_SELF_FEATURES
 from models.role.rllib_model import RoleModel
@@ -76,7 +76,7 @@ def main(seed=0, steps=120):
     ag = env.observation_space["agents"][0].spaces
     print(f"정규화: 좌표 (x / W, y / H), 거리 BFS / d_max (d_max = {sim.d_max:.0f}), U–U 거리 / R_c (상한 4), "
           f"시간 / T (T = {sim.cfg['max_episode_len']}), 크기 = min(1, log(1+n) / log(1+{sim.size_ref:g})), 배정 수 / N (N = {sim.n_agents})")
-    print(f"그래프 크기: U = N {sim.n_agents} (연결 + 메모리 노드), S = s_max {sim.s_max}, F = k_max {sim.k_max}.  "
+    print(f"그래프 크기: U = N {sim.n_agents} (결정 UAV 의 현재 그룹), S = s_max {sim.s_max}, F = k_max {sim.k_max}.  "
           f"결정 그래프 수 {n_graph} (role = 역할 선택, rescue = rescue 네트워크, s1 = explore 네트워크)")
     print("== per-agent keys ==")
     for k, sp in ag.items():
@@ -88,7 +88,7 @@ def main(seed=0, steps=120):
     print("== action ==")
     for k, sp in env.action_space.spaces.items():
         print(f"  {k:<12} N x Discrete({sp.spaces[0].n})")
-    names = {"U": u_features(model.net.memory), "S": S_FEATURES, "F": F_FEATURES}   # U = memory on 13 / off 11
+    names = {"U": U_FEATURES, "S": S_FEATURES, "F": F_FEATURES}
     for st, title in (("role", "역할 선택 (U · S · F)"), ("rescue", "rescue 네트워크 (U · S · F)"),
                       ("s1", "explore 네트워크 — 1 단계 (U · S · F)")):
         print(f"\n######## {title} ########")

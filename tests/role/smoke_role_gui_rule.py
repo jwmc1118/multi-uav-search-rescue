@@ -1,5 +1,5 @@
 """GUI Model 창의 구성요소 선택 (헤드리스) — 허용 조합 (COMBOS) 만: Role cbba / llf 면 Rescue 버튼이 음영 (값 = Role), Explore 는
-rescue 모드로 정해짐 (나머지 음영), learn 이 없는 조합은 모델 목록 없이 "run <조합> (no model)" 하나 (Memory 음영), 그 조합으로 실행
+rescue 모드로 정해짐 (나머지 음영), learn 이 없는 조합은 모델 목록 없이 "run <조합> (no model)" 하나, 그 조합으로 실행. Memory 버튼 없음
 (CBBA 번들 경로 켜짐 · 상단 조합 표시 새 이름).
 
     python -m tests.role.smoke_role_gui_rule          # results/gui_check/rule_role_model_window.png, rule_role_cbba_utility.png
@@ -36,9 +36,9 @@ def main(steps=30):
     gm.sel.update(source="saved")
     gm._fill_model_items()
     b = _buttons(gm)
-    assert set(b) >= {"memory", "source", "role", "rescue", "explore"}, b.keys()
+    assert set(b) == {"source", "role", "rescue", "explore"}, b.keys()            # Memory 버튼 없음
     rows = [w for w, _ in ((w, v) for _, (w, v) in gm.overlay_btns)]
-    assert rows.index("role") < rows.index("rescue") < rows.index("explore") and rows.index("memory") < rows.index("role"), rows
+    assert rows.index("source") < rows.index("role") < rows.index("rescue") < rows.index("explore"), rows
     assert all(en for en, _, _ in b["rescue"].values()), "role learn 인데 Rescue 가 음영"
     _click(gm, b["role"]["cbba"][2])                          # Role = cbba 클릭
     b = _buttons(gm)
@@ -51,12 +51,11 @@ def main(steps=30):
     _click(gm, b["explore"]["learn"][2])                      # 허용 조합 밖 (cbba_learn) -> 음영, 무시
     b = _buttons(gm)
     assert gm._sel_modes() == {"role": "cbba", "rescue": "cbba", "explore": "utility"}, gm._sel_modes()
-    assert not any(en for en, _, _ in b["memory"].values()), "모델 없는 조합인데 Memory 를 고를 수 있음"
     names = [n for n, _ in gm.overlay_items]
     assert len(names) == 1 and "run cbba_utility (no model" in names[0], names
     pygame.image.save(gm.screen, _save("rule_role_model_window.png"))
     print(f"[1] Role cbba: Rescue buttons disabled (shown = cbba), click on disabled ignored; Explore fixed to utility "
-          f"(learn / minpos disabled) -> list {names}, Memory disabled")
+          f"(learn / minpos disabled) -> list {names}; no Memory buttons")
     _click(gm, _buttons(gm)["role"]["learn"][2])
     b = _buttons(gm)
     assert all(en for en, _, _ in b["rescue"].values()) and gm.sel["role"] == "learn"
@@ -64,7 +63,7 @@ def main(steps=30):
         _click(gm, _buttons(gm)["rescue"][resc][2])
         b = _buttons(gm)
         assert [v for v, (en, _, _) in b["explore"].items() if en] == [exp] and b["explore"][exp][1], (resc, b["explore"])
-        assert all(en for en, _, _ in b["memory"].values())
+        assert "memory" not in b
     print("[2] Role learn -> Rescue enabled; Rescue llf / cbba / learn -> Explore only minpos / utility / learn (others disabled)")
 
     gm.overlay = None

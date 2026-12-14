@@ -271,7 +271,7 @@ def check_episode_sum(seeds=(0, 1, 2)):
     from eval_common.model_loader import combo_of_name, env_with_components
     from training.config_loader import MC_FILES
     env = load_config(MC_FILES)["env_config"]
-    env = env_with_components(dict(env, events=dict(env.get("events") or {}, log_dir=None)), combo_of_name("llf_minpos"), None)
+    env = env_with_components(dict(env, events=dict(env.get("events") or {}, log_dir=None)), combo_of_name("llf_minpos"))
     rows = []
     for seed in seeds:
         sim = RoleSimulation(env)

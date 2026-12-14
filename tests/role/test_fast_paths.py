@@ -2,9 +2,8 @@
 
     python -m tests.role.test_fast_paths
 
-[1] BFS 장 캐시 (env/role/explore.py bfs_from · _field_store, env/role/simulation.py _memory_field): 무작위 지도 여러 개에서
-    출발 셀별 거리 = 캐시 없는 scipy dijkstra = bfs_field 거리 (도달 불가 inf / -1), 메모리 노드 장 = bfs_field 거리 (int32,
-    막힌 출발 셀 포함). parent 는 bfs_field (바꾸지 않음) 만 만든다.
+[1] BFS 장 캐시 (env/role/explore.py bfs_from · _field_store): 무작위 지도 여러 개에서
+    출발 셀별 거리 = 캐시 없는 scipy dijkstra = bfs_field 거리 (도달 불가 inf / -1). parent 는 bfs_field (바꾸지 않음) 만 만든다.
 [2] 캐시 무효화: 지도 (알려진 장애물) 가 바뀌면 다른 키라 새 지도의 거리로 다시 계산 (옛 값을 돌려주지 않음), 같은 내용으로
     돌아오면 그 표를 다시 씀, 바이트가 같은 다른 shape 지도는 다른 키, 지도 수 상한 (FIELD_STORE_MAPS) 을 넘으면 오래된 것부터 버림.
 [3] GNN 추론 경로 (models/role/gnn.py _forward_fast: 패딩 자르기 · 마지막 층 need · 합친 투영) = 원래 계산 (_forward) — 무작위
@@ -21,18 +20,16 @@ import torch
 
 import env.role.explore as ex
 from env.core.pathfinding import bfs_field
-from env.role.simulation import RoleSimulation
 
 
 from env.role.stage_timer import StageTimer  # noqa: E402
 
 
 class _Map:
-    """bfs_from / _memory_field 만 쓰는 최소 객체 (그룹 0 = UAV 0, 지도 = known_obstacle[0])."""
+    """bfs_from 만 쓰는 최소 객체 (그룹 0 = UAV 0, 지도 = known_obstacle[0])."""
     bfs_from = ex.ExploreMixin.bfs_from
     _field_store = ex.ExploreMixin._field_store
     _grid_graph = ex.ExploreMixin._grid_graph
-    _memory_field = RoleSimulation._memory_field
 
     def __init__(self, bl):
         self.rows, self.cols = bl.shape
@@ -70,17 +67,12 @@ def check_bfs_store():
             for k, c in enumerate(cells):
                 f = bfs_field(c, bl, *shape)[0]
                 assert np.array_equal(np.where(np.isfinite(D[k]), D[k], -1).astype(np.int32), f), "dijkstra != bfs_field"
-                assert np.array_equal(m._memory_field(0, c), f), "_memory_field != bfs_field"
-            blocked = list(zip(*np.nonzero(bl)))
-            for c in blocked[:3]:                                           # 막힌 출발 셀: bfs_field 그대로
-                c = tuple(c)
-                assert np.array_equal(m._memory_field(0, c), bfs_field(c, bl, *shape)[0])
             D2 = m.bfs_from(0, cells[::-1])                                 # 캐시 적중 (같은 step) — 순서대로
             assert np.array_equal(D2, ref[::-1])
             n_maps += 1
             n_cells += len(cells)
     print(f"[1] BFS field cache: {n_maps} random maps, {n_cells} sources — cached bfs_from == uncached dijkstra == "
-          f"bfs_field distances, memory-node field == bfs_field (int32, blocked start too)")
+          f"bfs_field distances")
 
 
 def check_invalidation():
@@ -89,14 +81,12 @@ def check_invalidation():
     m = _Map(bl)
     src, far = (2, 15), (10, 15)                                            # 오른쪽 틈 (열 18-19) 가까이
     d_a = m.bfs_from(0, [src])[0]
-    mem_a = m._memory_field(0, src)
     bl2 = bl.copy()
     bl2[5, 18:20] = True                                                    # 지도 변경: 오른쪽 틈을 막음 -> 왼쪽으로 돌아감
     m.knowledge.known_obstacle[0] = bl2
     m.new_step()
     d_b = m.bfs_from(0, [src])[0]
     assert np.array_equal(d_b, _reference(bl2, [src])[0]) and not np.array_equal(d_a, d_b), "지도 변경 뒤 옛 값"
-    assert np.array_equal(m._memory_field(0, src), bfs_field(src, bl2, 20, 20)[0])
     assert d_b[far] != d_a[far]
     st = m._fields_by_map
     assert len(st) == 2
@@ -104,7 +94,7 @@ def check_invalidation():
     m.new_step()
     table = m._field_store(0)
     assert src[0] * 20 + src[1] in table and ex.GRAPH_KEY in table
-    assert np.array_equal(m.bfs_from(0, [src])[0], d_a) and np.array_equal(m._memory_field(0, src), mem_a)
+    assert np.array_equal(m.bfs_from(0, [src])[0], d_a)
     a, b = _Map(np.zeros((4, 6), bool)), _Map(np.zeros((6, 4), bool))     # 같은 바이트, 다른 shape
     a._field_store(0)
     b._field_store(0)
@@ -122,17 +112,17 @@ def check_invalidation():
 
 
 def _gnn():
-    from models.role.net import BASE, EDGE_DIMS, EDGE_UPDATE, RELATIONS, node_dims
+    from models.role.net import BASE, EDGE_DIMS, EDGE_UPDATE, RELATIONS, NODE_DIMS
     from models.role.gnn import HeteroGNN
     torch.manual_seed(0)
-    return HeteroGNN(node_dims(True), EDGE_DIMS, BASE, RELATIONS, 128, 2, 4, edge_update=EDGE_UPDATE)
+    return HeteroGNN(NODE_DIMS, EDGE_DIMS, BASE, RELATIONS, 128, 2, 4, edge_update=EDGE_UPDATE)
 
 
 def _graph(G, nU, nS, nF, vS, vF, rng):
     """노드 수 nU / nS / nF (패딩 포함), 그래프별 유효 S / F 수 vS / vF (앞쪽), 무작위 특징 (패딩에도 값)."""
-    from models.role.net import BASE, EDGE_DIMS, node_dims
+    from models.role.net import BASE, EDGE_DIMS, NODE_DIMS
     n = {"U": nU, "S": nS, "F": nF}
-    x = {t: torch.as_tensor(rng.rand(G, n[t], f).astype(np.float32) * 3) for t, f in node_dims(True).items()}
+    x = {t: torch.as_tensor(rng.rand(G, n[t], f).astype(np.float32) * 3) for t, f in NODE_DIMS.items()}
     mask = {"U": torch.as_tensor(rng.rand(G, nU) < 0.9), "S": torch.zeros(G, nS, dtype=torch.bool),
             "F": torch.zeros(G, nF, dtype=torch.bool)}
     for g in range(G):
@@ -190,7 +180,6 @@ def _model_env():
     cfg = load_config()
     ec = copy.deepcopy(cfg["env_config"])
     ec["components"] = {"role": "learn", "rescue": "learn", "explore": "learn"}
-    ec["memory"] = dict(ec.get("memory") or {}, enabled=True)
     env = RoleEnv(ec)
     prep = ModelCatalog.get_preprocessor_for_space(env.observation_space)
     torch.manual_seed(0)
