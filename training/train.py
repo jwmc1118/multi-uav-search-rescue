@@ -25,7 +25,8 @@ best 기준 = 고정 seed 평가 (eval.every iteration 마다, main_mc 와 같�
 이어서 학습: --resume <run>/checkpoints/checkpoint_XXXXXX. run_meta.json 이 있는 run 의 체크포인트면 그 run 폴더에 이어 쓰고
 그 run 의 구성요소 설정을 쓴다 (지금 config 와 다르면 경고, 폴더 이름과 무관 — 옮겨진 run 도 됨). 그 밖의 체크포인트 (run_meta.json
 없음) 는 지금 config 로 새 run 폴더를
-만든다 (기존 폴더는 건드리지 않음).
+만든다 (기존 폴더는 건드리지 않음). run 폴더에 이어 쓰면 best 모델도 그 run 이 예약한 best_model/<이름>/model_vXX 를 이어 쓰고
+(run_model_dir, 없으면 새로 예약), best 기준은 그 run 의 checkpoints/best/best_info.json 에서 이어 간다 (더 좋을 때만 교체).
 
 저장 구조 (새 학습은 항상 새 폴더 — 기존 run 을 지우거나 덮어쓰지 않는다):
     marl_models/<이름>_<YYYYMMDD_HHMMSS>[_smoke]/   (예: learn_cbba_utility_20261111_220048, --run_root 로 바꿈)
@@ -193,9 +194,14 @@ def main():
         with open(os.path.join(out_dir, "run_meta.json"), "w") as f:
             json.dump(run_meta, f, indent=2)
     print(f"[train] run 폴더: {rel(out_dir)}")
-    best_dir = None if args.smoke else reserve_model_dir(combo, {"combo": combo, "run_dir": rel(out_dir), "train_seed": seed})
-    if best_dir:
-        print(f"[train] best 모델 버전 예약: {rel(best_dir)}")
+    best_dir = None
+    if not args.smoke:
+        best_dir = run_model_dir(combo, rel(out_dir)) if resume_dir else None    # 이어서 학습: 그 run 이 예약한 버전을 이어 씀
+        if best_dir:
+            print(f"[train] best 모델 버전 (이 run 이 예약한 것 이어 씀): {rel(best_dir)}")
+        else:
+            best_dir = reserve_model_dir(combo, {"combo": combo, "run_dir": rel(out_dir), "train_seed": seed})
+            print(f"[train] best 모델 버전 예약: {rel(best_dir)}")
 
     trainer = RolePPOTrainer(config=config, logger_creator=lambda cfg: UnifiedLogger(cfg, out_dir, loggers=None))
     if args.restore:
@@ -368,6 +374,22 @@ def reserve_model_dir(combo, info=None, root=None):
         with open(os.path.join(path, "reserved.json"), "w") as f:
             json.dump(dict(info or {}, reserved_at=time.strftime("%Y-%m-%d %H:%M:%S")), f, indent=2)
         return path
+
+
+def run_model_dir(combo, run_dir, root=None):
+    """best_model/<조합>/model_vXX 중 run_dir (레포 기준 상대 경로) 이 예약한 버전 (reserved.json 또는 meta.json 의 run_dir) — 없으면
+    None. 이어서 학습이 같은 run 의 best 를 새 버전으로 갈라 놓지 않게 한다."""
+    base = os.path.join(root or BEST_ROOT, combo)
+    if not os.path.isdir(base):
+        return None
+    for n in sorted(os.listdir(base)):
+        for fn in ("reserved.json", "meta.json"):
+            p = os.path.join(base, n, fn)
+            if n.startswith("model_v") and os.path.isfile(p):
+                with open(p) as f:
+                    if json.load(f).get("run_dir") == run_dir:
+                        return os.path.join(base, n)
+    return None
 
 
 def _last_result(out_dir):
