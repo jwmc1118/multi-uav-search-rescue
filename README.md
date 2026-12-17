@@ -283,6 +283,7 @@ python -m tests.role.test_stage_timer     # 결정 시간 단계 (배타 구간 
 - GNN 구조 설정 (`env.yaml model.custom_model_config.gnn`): `knn_edges` (기본 false) — true 면 S–S / F–F / S–F kNN 간선과 관계
   (S→S, F→F, S→F, F→S) 를 더한다. false 면 관계는 S→U, U→S, F→U, U→F, U→U 5 개이고 env 도 kNN 간선 거리 (`ss_dist` · `kk_dist` ·
   `sf_dist`) 를 계산하지 않고 1 로 채운다 (관측 키 · shape 는 그대로). 평가에서는 체크포인트의 값을 따른다.
+  `edge_update` (기본 false) — true 면 U–S / U–F 간선을 층마다 갱신, false 면 rescue / explore pointer key 의 간선은 encoder 임베딩.
 - U 노드 κ (마지막 특징, 세 네트워크 공통): 1 = 이번 이벤트에서 재결정하지 않음 또는 앞 차례에 결정을 끝냄 (rescue learn 은 역할 +
   생존자 / 덩어리까지), 자신 0.
 - CBBA 경로 점수 Σ λ^(τ_ij − t) (마감을 넘기는 삽입 불가), 번들 길이 ≤ 남은 용량, 그룹 안 동기 합의 (동률 = 번호 작은 UAV),

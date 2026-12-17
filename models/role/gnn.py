@@ -8,7 +8,8 @@
       q_v = W_q h_v,  k_uv = W_k [h_u ‖ e_uv],  val_uv = W_v [h_u ‖ e_uv]
       a_v^r = W_o MHA(q_v, {k_uv}, {val_uv})   (adj 마스크로 실제 이웃만, 이웃이 없으면 0)
     노드 갱신   h_v' = LayerNorm(h_v + MLP_upd,type([h_v ‖ a_v^{r1} ‖ a_v^{r2} ‖ ...]))
-    간선 갱신 (edge_update 의 키들, 세 네트워크 모두 U–S · U–F)  e_ij' = LayerNorm(e_ij + MLP([e_ij ‖ h_i ‖ h_j]))   (노드 갱신 뒤)
+    간선 갱신 (edge_update 의 키들 — RoleNet 은 gnn.edge_update true 면 U–S · U–F, false 면 없음 (출력 e = encoder 임베딩 e^0))
+              e_ij' = LayerNorm(e_ij + MLP([e_ij ‖ h_i ‖ h_j]))   (노드 갱신 뒤)
 패딩 노드는 메시지를 보내지도 받지도 않고 (adj 마스크) 출력도 0. 집계는 이웃 순서에 무관 (순열 불변).
 간선 텐서는 BASE 방향 [a, b] (a 행 · b 열) 로 들고, 관계 src -> dst 의 메시지는 [n_dst, n_src] 가 필요하므로
 (dst, src) != (a, b) 면 전치한다. S–S / F–F / U–U 의 행 = 받는 노드.

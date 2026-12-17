@@ -15,7 +15,7 @@
 [8] 크기 특징 size_feat(n) = min(1, log(1 + n) / log(1 + C_ref)), C_ref = explore.size_ref (null = H + W): 40 x 60 맵이면 100 (이전 고정값과
     같음), critic largest_cluster_size (role_group) 도 같은 함수, size_ref 를 숫자로 주면 그 값, 잘못된 값은 에러
 [9] 세 네트워크는 파라미터를 공유하지 않고, 각 네트워크 loss 는 자기 네트워크에만 gradient 를 준다
-[10] GNN 구조 설정 조합 (STRUCTURES: gnn.knn_edges): 관계 · 간선 키, env kNN 간선 거리 (false 면 전부 1),
+[10] GNN 구조 설정 조합 (STRUCTURES: gnn.knn_edges · edge_update): 관계 · 간선 키 · 간선 갱신 모듈, env kNN 간선 거리 (false 면 전부 1),
     추론 (no_grad) forward 와 학습 재생 (grad, taken 행동) forward 가 같은 logits, 손실 backward
 """
 import copy
@@ -38,8 +38,10 @@ U_CAP, U_ROLE, U_GOAL, U_DEPOT = 2, slice(3, 6), slice(6, 8), 8
 REL_US = (("S2U", "S", "U", "US"), ("U2S", "U", "S", "US"), ("U2U", "U", "U", "UU"), ("S2S", "S", "S", "SS"))   # GNN 단위 점검용
 
 
-STRUCTURES = ({"knn_edges": False},                                   # 기본
-              {"knn_edges": True})
+STRUCTURES = ({"knn_edges": False, "edge_update": False},              # 기본
+              {"knn_edges": True, "edge_update": False},
+              {"knn_edges": False, "edge_update": True},
+              {"knn_edges": True, "edge_update": True})
 
 
 def make(n_agents=None, seed=0, gnn=None):
@@ -398,17 +400,31 @@ def check_structures(steps=30):
             rel = tuple(r[0] for r in net.gnn.rel)
             assert rel == tuple(r[0] for r in UAV_RELATIONS + (KNN_RELATIONS if knn else ())), rel
             assert set(net.gnn.enc_e) == {"UU", "US", "UF"} | (set(KNN_KEYS) if knn else set())
+            assert net.gnn.edge_update == (("US", "UF") if gs["edge_update"] else ()) and hasattr(net.gnn, "e_upd") == gs["edge_update"]
         env.seed(2)
         obs = env.reset()
-        n_dec = n_knn = 0
+        n_dec = n_knn = n_ptr = 0
         for _ in range(steps):
             for ob in obs["agents"]:                                   # knn 끔: kNN 간선 거리는 계산하지 않음 (1)
                 kd = [ob[k] for k in ("ss_dist", "kk_dist", "sf_dist")]
                 n_knn += sum(int((v < 1).sum()) for v in kd)
                 assert knn or all((v == 1).all() for v in kd)
             x = obs_t(prep, obs)
+            trace = []
+            m.net.debug_trace = trace
             with torch.no_grad():
                 m({"obs": x}, [], None)
+            m.net.debug_trace = None
+            for e in trace:                                            # pointer key 의 간선: edge_update false = encoder 임베딩
+                if e["stage"] not in ("rescue", "s1"):
+                    continue
+                net, key = (m.net.rescue_net, "US") if e["stage"] == "rescue" else (m.net.explore_net, "UF")
+                g = e["graph"]
+                with torch.no_grad():
+                    _, _, eo = net.gnn(g["x"], g["mask"], g["edge"], g["adj"], need=net.need)
+                    e0 = net.gnn.enc_e[key](g["edge"][key]) * g["adj"][key].unsqueeze(-1).float()
+                assert torch.allclose(eo[key], e0, atol=1e-6) != gs["edge_update"] or not bool(g["adj"][key].any())
+                n_ptr += 1
             out = m.last_out
             act = {k: out["actions"][k] for k in ("role", "task")}
             taken = torch.cat([act["role"], act["task"]], 1)
@@ -422,7 +438,7 @@ def check_structures(steps=30):
             obs, _, done, _ = env.step({k: [int(v) for v in act[k][0]] for k in act})
             if done:
                 break
-        assert n_dec > 0 and (n_knn > 0) == knn, (gs, n_dec, n_knn)
+        assert n_dec > 0 and n_ptr > 0 and (n_knn > 0) == knn, (gs, n_dec, n_knn, n_ptr)
         n_par = {k: sum(p.numel() for p in net.parameters()) for k, net in m.net.head_networks().items()}
         rows.append(f"{gs} -> relations {len(m.net.role_net.gnn.rel)}, actor params {n_par}")
     print("[10] GNN structures: forward (no_grad) == replay (grad), backward ok; " + "; ".join(rows))
