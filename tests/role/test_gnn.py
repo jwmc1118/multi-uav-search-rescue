@@ -15,7 +15,8 @@
 [8] 크기 특징 size_feat(n) = min(1, log(1 + n) / log(1 + C_ref)), C_ref = explore.size_ref (null = H + W): 40 x 60 맵이면 100 (이전 고정값과
     같음), critic largest_cluster_size (role_group) 도 같은 함수, size_ref 를 숫자로 주면 그 값, 잘못된 값은 에러
 [9] 세 네트워크는 파라미터를 공유하지 않고, 각 네트워크 loss 는 자기 네트워크에만 gradient 를 준다
-[10] GNN 구조 설정 조합 (STRUCTURES: gnn.knn_edges · edge_update): 관계 · 간선 키 · 간선 갱신 모듈, env kNN 간선 거리 (false 면 전부 1),
+[10] GNN 구조 설정 조합 (STRUCTURES: gnn.knn_edges · edge_update · n_layers — 기본 (false, false, 1), 이전 구조 (true, true, 2)):
+    관계 · 간선 키 · 간선 갱신 모듈 · 층 수, env kNN 간선 거리 (false 면 전부 1),
     추론 (no_grad) forward 와 학습 재생 (grad, taken 행동) forward 가 같은 logits, 손실 backward
 """
 import copy
@@ -38,10 +39,11 @@ U_CAP, U_ROLE, U_GOAL, U_DEPOT = 2, slice(3, 6), slice(6, 8), 8
 REL_US = (("S2U", "S", "U", "US"), ("U2S", "U", "S", "US"), ("U2U", "U", "U", "UU"), ("S2S", "S", "S", "SS"))   # GNN 단위 점검용
 
 
-STRUCTURES = ({"knn_edges": False, "edge_update": False},              # 기본
-              {"knn_edges": True, "edge_update": False},
-              {"knn_edges": False, "edge_update": True},
-              {"knn_edges": True, "edge_update": True})
+STRUCTURES = ({"knn_edges": False, "edge_update": False, "n_layers": 1},     # 기본
+              {"knn_edges": True, "edge_update": False, "n_layers": 1},
+              {"knn_edges": False, "edge_update": True, "n_layers": 1},
+              {"knn_edges": False, "edge_update": False, "n_layers": 2},
+              {"knn_edges": True, "edge_update": True, "n_layers": 2})      # 이전 구조
 
 
 def make(n_agents=None, seed=0, gnn=None):
@@ -401,6 +403,7 @@ def check_structures(steps=30):
             assert rel == tuple(r[0] for r in UAV_RELATIONS + (KNN_RELATIONS if knn else ())), rel
             assert set(net.gnn.enc_e) == {"UU", "US", "UF"} | (set(KNN_KEYS) if knn else set())
             assert net.gnn.edge_update == (("US", "UF") if gs["edge_update"] else ()) and hasattr(net.gnn, "e_upd") == gs["edge_update"]
+            assert net.gnn.L == len(net.gnn.agg) == len(net.gnn.upd) == gs["n_layers"]
         env.seed(2)
         obs = env.reset()
         n_dec = n_knn = n_ptr = 0
