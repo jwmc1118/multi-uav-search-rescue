@@ -61,7 +61,7 @@ Explore goal latch: 목표 셀은 관측되어 frontier 가 아니게 됨 / 도�
     3) 이동 (BFS 1 칸) -> 관측 -> 구조 / 만료 -> 덩어리 · 구간 · 이벤트 갱신 -> 보상
 보상    role_rewards() (env_config.rewards) — step 갱신 (이동 -> 센싱 -> 발견 -> 구조 -> 재보충 -> 만료) 이 끝난 상태로 계산.
         그룹 연결도 ω^g_{i,t} = (|U_{i,t}| - 1) / (|U| - 1), U_{i,t} = belief 를 병합하는 i 의 통신 그룹 (n-hop, comm hysteresis
-        포함 = self.groups[self.comp[i]]), |U| = UAV 수 — UAV 노드 특징 omega_group (보상에는 쓰지 않음).
+        포함 = self.groups[self.comp[i]]), |U| = UAV 수 — GNN 그룹 context omega_group (관측 team_omega, 보상에는 쓰지 않음).
           role    r_role_{i,t} = (|ΔR_t| - w_x |ΔE_t|) / N_T + (w_d / N_T²) Σ_{k ∈ ΔF_t} 1[τ_k - t > r_sen]
                                  - (w_sw / N_T) 1[i 가 step t 에 자발적 역할 전환]
                   앞 두 항은 팀 공통 (끝날 때 미구조 = 마지막 step 의 E). 늦지 않은 발견 보상: 발견 시점에 골든타임이 r_sen
@@ -1712,7 +1712,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
 
     def group_connectivity(self):
         """ω^g_{i,t} = (|U_{i,t}| - 1) / (|U| - 1) (N,) — U_{i,t} = i 의 통신 그룹 (belief 병합 범위, n-hop · hysteresis 포함),
-        |U| = UAV 수 (1 대면 0). UAV 노드 특징 omega_group · 행동 곡선 공통."""
+        |U| = UAV 수 (1 대면 0). GNN 그룹 context omega_group · 행동 곡선 공통."""
         n = self.n_agents
         if n <= 1:
             return [0.0] * n
@@ -2104,7 +2104,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
             "team_slot": np.array([self.slot_of(j) for j in range(n)], np.float32),
             "team_gpos": gpos, "team_has_goal": has_goal,
             "team_depot_d": np.array([self._nd(self._dist(j, self.depot)) for j in range(n)], np.float32),
-            "team_omega": np.array(self.group_connectivity(), np.float32),   # ω^g (U 노드 omega_group, 보상과 같은 값)
+            "team_omega": np.array(self.group_connectivity(), np.float32),   # ω^g (그룹 context omega_group, 보상과 같은 값)
             "team_kappa": asg["team_kappa"],                                          # κ 시작값 (재결정 안 함 = 1)
             "team_avail": np.array([self.avail_g.get(self.comp[j], 0) for j in range(n)], np.float32),   # |A_g| (RESCUE 마스크)
             "team_capn": asg["team_capn"],                                            # 남은 용량 (구조 할당 입력)

@@ -4,7 +4,7 @@
 env/role/graph_obs.py). 세 네트워크의 그래프는 같은 구성:
     노드 U (결정 UAV 의 현재 통신 그룹 멤버, 역할 무관) · S (생존자) · F (frontier 덩어리)
     관계 S→U, U→S, F→U, U→F, U→U, S→S, F→F, S→F, F→S, U–S / U–F 간선 층마다 갱신
-    encoder = 노드 종류별 · 간선 종류별 2 층 MLP (ReLU) -> D, 그룹 context c_i = [ρ_i, η_i, ν_i, t / T_max] 는 ξ_ctx (2 층 MLP) -> D
+    encoder = 노드 종류별 · 간선 종류별 2 층 MLP (ReLU) -> D, 그룹 context c_i = [ρ_i, η_i, ν_i, ω_i, t / T_max] 는 ξ_ctx (2 층 MLP) -> D
 [역할 선택]   logits = ξ^role_dec( h_i^(L) ‖ ξ_ctx(c_i) ) ∈ R^3 -> role_mask -> softmax
 [rescue]      후보 = S (생존자), pointer attention q_i = W_Q [h_i^(L) ‖ ξ_ctx(c_i)], k_j = W_K [h_j^(L) ‖ e_ij^(L)] (U–S 간선),
               u_ij = C tanh(q_iᵀ k_j / √D), π(j | i) = softmax_S(u_ij + M_ij), M = rescue_mask (같은 그룹 앞 차례가 고른 생존자 제외)
@@ -46,7 +46,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as Fn
 
-from env.role.graph_obs import DIST_CLIP, EFF, ESF, ESS, EUF, EUS, EUU, FC, FF, FS, FU
+from env.role.graph_obs import EFF, ESF, ESS, EUF, EUS, EUU, FC, FF, FS, FU
 from policies.decision_order import id_front
 from models.role.gnn import HeteroGNN, mlp2
 from models.common.critic import RichCentralCritic, CRITIC_TASK_DIM, CRITIC_GLOBAL_DIM
@@ -83,7 +83,7 @@ RELATIONS = (("S2U", "S", "U", "US"), ("U2S", "U", "S", "US"), ("F2U", "F", "U",
              ("S2F", "S", "F", "SF"), ("F2S", "F", "S", "SF"))
 
 
-NODE_DIMS = {"U": FU, "S": FS, "F": FF}            # 노드 종류별 입력 차원 (env/role/graph_obs.py U_FEATURES 11)
+NODE_DIMS = {"U": FU, "S": FS, "F": FF}            # 노드 종류별 입력 차원 (env/role/graph_obs.py U_FEATURES 10)
 EDGE_DIMS = {"UU": EUU, "US": EUS, "UF": EUF, "SS": ESS, "FF": EFF, "SF": ESF}
 EDGE_UPDATE = ("US", "UF")
 
@@ -287,7 +287,8 @@ class RoleNet(nn.Module):
         B, N = ob["role_self"].shape[:2]
         T, K, dev = self.T, self.K, ob["role_self"].device
         role_ctx = torch.cat([ob["role_self"], ob["role_group"]], dim=-1)
-        ctx = torch.stack([ob["team_rho"], ob["team_eta"], ob["team_nu"], ob["team_time"]], -1)   # 그룹 context c_i (B,N,FC=4)
+        ctx = torch.stack([ob["team_rho"], ob["team_eta"], ob["team_nu"], ob["team_omega"], ob["team_time"]],
+                          -1)                                               # 그룹 context c_i (B,N,FC=5), ω = 결정 UAV 자신의 team_omega
         cur_role = ob["team_ctx"][..., 0:3].argmax(-1)                       # 현재 역할
         group = ob["group"] > 0.5
         eye = torch.eye(N, dtype=torch.bool, device=dev)[None]
@@ -295,9 +296,6 @@ class RoleNet(nn.Module):
         r_mask0, res_mask0, exp_mask = ob["role_mask"] > 0.5, ob["rescue_mask"] > 0.5, ob["explore_mask"] > 0.5
         ids = ob["s_ids"]
         pos = ob["team_ctx"][..., 6:8]                                      # 절대 정규화 위치
-        scale = ob["geo"][:, 0:2]                                           # (cols, rows) — 정규화 좌표 -> 셀
-        comm = ob["team_comm"]
-        rc = torch.minimum(comm[:, :, None], comm[:, None, :]).clamp(min=1e-6)   # 쌍별 R_c
         cap = ob["team_cap"]
         ar_k = torch.arange(K, device=dev)
         no_s = torch.zeros(B, N, T, dtype=torch.bool, device=dev)
@@ -340,11 +338,8 @@ class RoleNet(nn.Module):
             me = torch.arange(N, device=dev)[None, :] == ii[:, None]          # 결정하는 UAV 자신
             kap = mU & fin[bi] & ~me                                          # κ: 자신은 0
             xU = torch.cat([p, cap[bi][..., None], Fn.one_hot(role_act[bi], N_ROLES).float(), goal[bi],
-                            ob["team_depot_d"][bi][..., None], ob["team_omega"][bi][..., None], kap.float()[..., None]], -1)
+                            ob["team_depot_d"][bi][..., None], kap.float()[..., None]], -1)
             dp = p[:, None, :, :] - p[:, :, None, :]                        # [a, b] = p_b - p_a
-            dist = (dp * scale[bi][:, None, None, :]).norm(dim=-1) / rc[bi]
-            overlap = ((tg[:, :, None] == tg[:, None, :]) & (tg[:, :, None] >= 0)) | \
-                      ((sl[:, :, None] == sl[:, None, :]) & (sl[:, :, None] >= 0))
             sid = A("s_ids")
             mS = sid >= 0
             sp = A("s_pos")
@@ -354,7 +349,7 @@ class RoleNet(nn.Module):
             asg = (sl[:, :, None] == ar_k) & (sl[:, :, None] >= 0)
             x = {"U": xU, "S": torch.cat([sp, A("s_elapsed")[..., None]], -1), "F": torch.cat([kp, A("k_size")[..., None]], -1)}
             mask = {"U": mU, "S": mS, "F": mF}
-            edge = {"UU": torch.cat([dp, dist.clamp(max=DIST_CLIP)[..., None], overlap.float()[..., None]], -1),
+            edge = {"UU": dp,
                     "US": torch.stack([A("us_d"), A("us_sigma"), is_t.float()], -1),
                     "UF": torch.stack([A("uk_d"), asg.float()], -1),
                     "SS": torch.cat([sp[:, None, :, :] - sp[:, :, None, :], A("ss_dist")[..., None]], -1),

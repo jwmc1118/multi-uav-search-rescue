@@ -3,9 +3,9 @@
     python -m tests.role.test_gnn
 
 [1] 그래프 구성 (모델이 직접 env 를 굴리며 순차 디코딩 trace 를 매 step 검사):
-    노드 · 간선 차원 (U 11, S 3, F 3 / UU 4, US 3, UF 2, SS 3, FF 3, SF 3), U 노드 = 결정 UAV 의 현재 통신 그룹 (역할 무관, 세 네트워크
-    같음), S 노드 = 그룹이 아는 생존자만, 값: 절대 위치, depot BFS, ω^g, 그룹 context [ρ, η, ν, t / T_max], U–S BFS 와 ETA 기반 σ,
-    목표 중복 간선 (차례 처음 = 관측의 목표 / 슬롯 기준), 앞 차례 RESCUE 결정이 뒤 그래프에 반영
+    노드 · 간선 차원 (U 10, S 3, F 3, context 5 / UU 2, US 3, UF 2, SS 3, FF 3, SF 3), U 노드 = 결정 UAV 의 현재 통신 그룹 (역할 무관,
+    세 네트워크 같음), S 노드 = 그룹이 아는 생존자만, 값: 절대 위치, depot BFS, 그룹 context [ρ, η, ν, ω^g_i, t / T_max] (ω = 결정
+    UAV 자신의 team_omega), U–U 간선 = 상대 위치 (Δx, Δy) 만, U–S BFS 와 ETA 기반 σ, 앞 차례 RESCUE 결정이 뒤 그래프에 반영
 [1b] σ: 용량 0 이면 depot 경유 ETA = BFS(l, depot) + BFS(depot, s), 용량 > 0 이면 ETA = BFS(l, s)
 [2] attention 집계 순열 불변, 패딩 노드 무영향 (출력 0), U–S 간선 갱신도 순열 불변
 [3] 2-hop: A–B–C 사슬에서 L = 1 이면 C 가 A 에 안 닿고 L = 2 면 닿음
@@ -24,7 +24,7 @@ from ray.rllib.models import ModelCatalog
 
 from env.core.modes import Mode
 from env.core.targets import deadline
-from env.role.graph_obs import EFF, ESF, ESS, EUF, EUS, EUU, FF, FS, FU
+from env.role.graph_obs import EFF, ESF, ESS, EUF, EUS, EUU, FC, FF, FS, FU
 from env.role.gym_env import RoleEnv
 from models.role.gnn import HeteroGNN
 from models.role.net import BASE
@@ -32,7 +32,7 @@ from models.role.rllib_model import RoleModel
 from training.catalog import register_all
 from training.config_loader import load_config
 
-U_CAP, U_ROLE, U_GOAL, U_DEPOT, U_OMEGA = 2, slice(3, 6), slice(6, 8), 8, 9
+U_CAP, U_ROLE, U_GOAL, U_DEPOT = 2, slice(3, 6), slice(6, 8), 8
 REL_US = (("S2U", "S", "U", "US"), ("U2S", "U", "S", "US"), ("U2U", "U", "U", "UU"), ("S2S", "S", "S", "SS"))   # GNN 단위 점검용
 
 
@@ -59,7 +59,7 @@ def check_graph(steps=200):
     obs = env.reset()
     sim = env.sim
     T = sim.s_max
-    n_rows = n_seq = n_ov = 0
+    n_rows = n_seq = n_uu = 0
     kinds = set()
     for t in range(steps):
         trace = []
@@ -75,7 +75,7 @@ def check_graph(steps=200):
         for e in trace:
             g, st = e["graph"], e["stage"]
             kinds.add(st)
-            assert g["x"]["U"].shape[-1] == FU and g["edge"]["UU"].shape[-1] == EUU
+            assert g["x"]["U"].shape[-1] == FU and g["edge"]["UU"].shape[-1] == EUU == 2 and g["ctx"].shape[-1] == FC == 5
             assert g["x"]["S"].shape[-1] == FS and g["x"]["F"].shape[-1] == FF
             assert tuple(g["edge"][k].shape[-1] for k in ("US", "UF", "SS", "FF", "SF")) == (EUS, EUF, ESS, EFF, ESF)
             for r, i in enumerate(g["ii"].tolist()):
@@ -85,11 +85,12 @@ def check_graph(steps=200):
                 assert (mU == link).all() and mU[i], (st, mU)
                 xU = g["x"]["U"][r].numpy()
                 role_now = xU[:, U_ROLE].argmax(-1)
-                assert np.allclose(g["ctx"][r].numpy(), [bel["team_rho"][i], bel["team_eta"][i], bel["team_nu"][i], bel["team_time"][i]], atol=1e-6)
+                omega = sim.group_connectivity()
+                assert np.allclose(g["ctx"][r].numpy(), [bel["team_rho"][i], bel["team_eta"][i], bel["team_nu"][i], omega[i],
+                                                         bel["team_time"][i]], atol=1e-6)
                 for l in np.flatnonzero(mU):
                     assert np.allclose(xU[l, 0:2], sim.frame.normalized(sim.agents[l].pos), atol=1e-6)
                     assert abs(xU[l, U_DEPOT] - sim._nd(sim._dist(l, sim.depot))) < 1e-6
-                    assert abs(xU[l, U_OMEGA] - sim.group_connectivity()[l]) < 1e-6
                 sid = [int(x) for x in ob["agents"][i]["s_ids"] if x >= 0]
                 assert set(sid) <= set(sim._group_known(sim.comp[i])), "그룹이 모르는 생존자"
                 eUS = g["edge"]["US"][r].numpy()
@@ -104,15 +105,14 @@ def check_graph(steps=200):
                         assert abs(eUS[l, s_, 0] - sim._nd(d)) < 1e-6, "U–S BFS"
                         sig = -1.0 if eta is None else float(np.clip((tau - sim.time - eta) / tau, -1, 1))
                         assert abs(eUS[l, s_, 1] - sig) < 1e-5, ("σ", eUS[l, s_, 1], sig)
-                if st == "role" and first_role:                    # 첫 차례: 목표 중복 = 관측의 목표 생존자 / 영역 슬롯 기준
-                    tgt = [ob["team_target"][l] for l in range(sim.n_agents)]
-                    slot = [ob["team_slot"][l] for l in range(sim.n_agents)]
-                    ov = g["edge"]["UU"][r, :, :, 3].numpy()
-                    for a in np.flatnonzero(mU):
-                        for b in np.flatnonzero(mU):
-                            want = (tgt[a] == tgt[b] and tgt[a] >= 0) or (slot[a] == slot[b] and slot[a] >= 0)
-                            assert ov[a, b] == float(want), (a, b, ov[a, b], want)
-                            n_ov += int(want and a != b)
+                eUU, aUU = g["edge"]["UU"][r].numpy(), g["adj"]["UU"][r].numpy()   # U–U 간선 = p_b - p_a (정규화 좌표)
+                for a in np.flatnonzero(mU):
+                    for b in np.flatnonzero(mU):
+                        assert aUU[a, b] == (a != b)
+                        if a != b:
+                            want = np.subtract(sim.frame.normalized(sim.agents[b].pos), sim.frame.normalized(sim.agents[a].pos))
+                            assert np.allclose(eUU[a, b], want, atol=1e-6), (a, b, eUU[a, b], want)
+                            n_uu += 1
                 if st == "role":                                     # 앞 차례 RESCUE 결정 반영 (역할 · 목표)
                     for j, gp in rescued_before.items():
                         if mU[j]:
@@ -131,10 +131,10 @@ def check_graph(steps=200):
         if done:
             obs = env.reset()
     m.net.debug_trace = None
-    assert kinds == {"role", "rescue", "s1"} and n_seq > 0 and n_ov > 0, (kinds, n_seq, n_ov)
+    assert kinds == {"role", "rescue", "s1"} and n_seq > 0 and n_uu > 0, (kinds, n_seq, n_uu)
     print(f"[1] graph: {n_rows} decision graphs (role / rescue / frontier) checked — dims, U = current group "
-          f"(U input {FU}), context [ρ, η, ν, t / T_max], depot BFS, "
-          f"U–S BFS + ETA sigma, {n_ov} goal-overlap pairs, {n_seq} sequential RESCUE updates")
+          f"(U input {FU}), context {FC} [ρ, η, ν, ω, t / T_max], depot BFS, "
+          f"U–S BFS + ETA sigma, {n_uu} U–U (Δx, Δy) pairs, {n_seq} sequential RESCUE updates")
 
 
 def check_sigma_depot():

@@ -9,7 +9,7 @@
     벽을 모르는 직선 (Chebyshev) 거리로는 반대
 [b] 다른 UAV 가 구조한 뒤에도 모르고 계속 가는 UAV: 목표를 바꿀 때까지 매 step (A) penalty, 바꾼 step 부터 0. 구조한 UAV 는 그 step 0
 [c] 실제 지도 거리가 같으면 번호 큰 쪽만 penalty
-[d] UAV 노드 특징 11 차원 (모델 그래프), 관측 · info 에 mem_* 키 없음, 에피소드 통계 dup_steps = A + B
+[d] UAV 노드 특징 10 차원 (모델 그래프), 관측 · info 에 mem_* 키 없음, 에피소드 통계 dup_steps = A + B
 [e] 메모리 노드 모델 (메타데이터 memory.enabled true / U 노드 입력 13 차원) 로드 -> UnsupportedMemoryModel ("메모리 노드 모델은
     지원하지 않음"), 구성요소 메타데이터 없음 -> MissingMetadata, GUI run 목록 표시 (best_model 에 메모리 모델이 없으면 [e] 일부 생략)
 """
@@ -128,7 +128,7 @@ def check_no_memory_keys():
         assert len(info["dup_chase"]) == env.sim.n_agents
         if done:
             break
-    assert dims == {11} and n_graph > 0, dims
+    assert dims == {10} and n_graph > 0, dims
     assert "dup_chase" in info_keys and not hasattr(env.sim, "memory") and not hasattr(env.sim, "memory_cfg")
     st = env.sim.rw_stats
     assert st["dup_steps"] == st["dup_steps_A"] + st["dup_steps_B"]

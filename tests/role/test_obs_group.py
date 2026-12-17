@@ -3,7 +3,7 @@
     python -m tests.role.test_obs_group
 
 [1] η = 1 - (그룹 지식이 관측한 free + 장애물 셀) / (N_r · N_c): 아무것도 관측하지 않으면 1, 일부 관측이면 정의대로, 전부 관측하면 0
-[2] 모델 그래프의 U 노드 = 결정 UAV 의 현재 그룹 멤버만 (그룹 밖 UAV 없음), U 입력 11 차원 (κ 마지막)
+[2] 모델 그래프의 U 노드 = 결정 UAV 의 현재 그룹 멤버만 (그룹 밖 UAV 없음), U 입력 10 차원 (κ 마지막)
 """
 import torch
 
@@ -60,8 +60,8 @@ def check_graph():
     ob, mask, x = u_mask(sim)
     assert not any(k.startswith("mem_") for a in ob["agents"] for k in a), "관측에 mem_* 키"
     assert mask.tolist() == [True, True, True, True, False], mask       # 그룹 밖 UAV 4 없음
-    assert x.shape[-1] == 11 and set(x[:4, 10].tolist()) <= {0.0, 1.0}  # 열 10 = κ (마지막)
-    print(f"[2] U nodes = group members {mask.astype(int).tolist()} (out-of-group UAV 4 not in the graph), U input 11 (κ last), "
+    assert x.shape[-1] == 10 and set(x[:4, 9].tolist()) <= {0.0, 1.0}   # 열 9 = κ (마지막)
+    print(f"[2] U nodes = group members {mask.astype(int).tolist()} (out-of-group UAV 4 not in the graph), U input 10 (κ last), "
           f"no mem_* observation keys")
 
 

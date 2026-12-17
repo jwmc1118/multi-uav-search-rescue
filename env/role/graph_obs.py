@@ -9,26 +9,24 @@ depot 은 노드가 아니다 (U 노드의 depot BFS 특징 · σ 의 depot 경�
 
 노드 (종류별 특징)
     U (UAV)   x, y, c / c_max, 역할 one-hot (3), 목표 위치 (x_g, y_g) (goal_point, 없으면 현재 위치), depot 까지 BFS,
-              그룹 연결도 ω^g = (|U_l| - 1) / (|U| - 1),
               확정 κ (UAV i 가 결정하는 그래프에서, role · rescue · explore 그래프 공통 — 그룹 안 번호 순):
                 1 = 이번 이벤트에서 재결정하지 않음 (env 관측 team_kappa) 또는 i 보다 먼저 결정을 끝냄 (rescue learn 은 역할 + 생존자 /
                 1 단계 덩어리까지, rescue llf / cbba 는 역할만 — RESCUE 는 목표 없음)
-                i 자신은 0                                                                                    = 11
+                i 자신은 0                                                                                    = 10
               U 노드 = i 의 현재 통신 그룹 멤버 (n-hop 연결 성분)
     S (생존자, s_max)  x, y, 골든타임 경과 비율 min(t / τ, 1)                                                      = 3
     F (frontier 덩어리, k_max)  p^f_m = c* 의 x, y, size_feat(추정 담당 셀을 뺀 셀 수) (C_ref = H + W)                         = 3
               c* = argmin_{c ∈ 덩어리 m 의 도달 가능 셀} BFS(i → c) — i = 이 그래프를 만드는 결정 UAV, BFS · 셀은 U–F 거리와
               같은 장 (i 의 BFS 장, 추정 담당 셀을 뺀 덩어리 셀). 동률이면 셀 인덱스가 작은 쪽. 도달 가능 셀이 없으면 대표 셀
               r(C_m) (fallback, info fpos_fallback). UAV 마다 자기 기준으로 계산하므로 같은 덩어리라도 UAV 마다 위치가 다르다
-그룹 context (노드 아님, 결정하는 UAV i 의 그룹 belief): c_i = [ρ_i, η_i, ν_i, t / T_max]                           = 4
+그룹 context (노드 아님, 결정하는 UAV i 의 그룹 belief): c_i = [ρ_i, η_i, ν_i, ω_i, t / T_max]                      = 5
     ρ 미발견 비율 (N_T - |D_i|) / N_T (D_i = i 의 지도에 들어온 생존자 ∪ 구조됨을 아는 생존자 — 미발견 상태로 만료된 생존자도 칸을
     보면 셈, 전역 발견은 보지 않음), η 미관측 비율 1 - (|K_i^free| + |K_i^obs|) / (N_r · N_c) (그룹 지식이 관측한 free · 장애물 셀
-    / 맵 전체 셀 수), ν 발견 · 미구조 비율 |N_i^s| / N_T,
+    / 맵 전체 셀 수), ν 발견 · 미구조 비율 |N_i^s| / N_T, ω 그룹 연결도 ω^g = (|U_i| - 1) / (|U| - 1) (env 관측 team_omega 의 i 값),
     t / T_max 에피소드 경과 비율 (t = 결정 시점 step, T_max = max_episode_len, [0, 1] clip) — 같은 그룹이면 같은 값
     — 역할 / 할당 decoder 입력
 간선 (엣지 텐서 E[a, b] 는 a 행 · b 열, 상대 위치 = pos_b - pos_a — 받는 노드 기준 보내는 노드의 위치)
-    U–U  Δx, Δy, 거리 / R_c (R_c = 두 UAV 통신 반경 중 작은 쪽, DIST_CLIP 상한), 목표 중복 (같은 생존자 RESCUE 목표 /
-         같은 덩어리 슬롯 EXPLORE 배정)                                                                              = 4
+    U–U  Δx, Δy                                                                                               = 2
     U–S  BFS(l, s), 골든타임 여유 σ = (τ - t - ETA) / τ ∈ [-1, 1] (ETA = BFS(l, s), 용량 0 이면 BFS(l, depot) + BFS(depot, s),
          v = 1 칸 / step), s 가 l 의 현재 목표                                                                         = 3
     U–F  덩어리의 가장 가까운 셀까지 BFS, l 이 지금 배정된 덩어리                                                   = 2
@@ -51,9 +49,8 @@ S 노드 순서 (UAV 마다): i 의 할당 가능 후보 (아직 아무도 맡�
 """
 import math
 
-FS, FF, FC = 3, 3, 4
-EUU, EUS, EUF, ESS, EFF, ESF = 4, 3, 2, 3, 3, 3
-DIST_CLIP = 4.0                  # U–U 거리 / R_c 상한
+FS, FF, FC = 3, 3, 5
+EUU, EUS, EUF, ESS, EFF, ESF = 2, 3, 2, 3, 3, 3
 
 
 def size_feat(n, c_ref):
@@ -64,16 +61,15 @@ def size_feat(n, c_ref):
 
 
 # 특징 이름 (tests/role/print_obs_spec.py 와 모델 build 순서가 같다)
-U_FEATURES = ("x", "y", "cap", "role_explore", "role_rescue", "role_return", "goal_x", "goal_y", "depot_bfs", "omega_group",
-              "kappa")
-FU = len(U_FEATURES)                         # U 노드 입력 차원 11
+U_FEATURES = ("x", "y", "cap", "role_explore", "role_rescue", "role_return", "goal_x", "goal_y", "depot_bfs", "kappa")
+FU = len(U_FEATURES)                         # U 노드 입력 차원 10
 
 S_FEATURES = ("x", "y", "elapsed")
 F_FEATURES = ("x", "y", "size")
-CONTEXT_FEATURES = ("rho_undiscovered", "eta_unobserved", "nu_found_unrescued", "time_elapsed")
-EDGE_FEATURES = {"UU": ("dx", "dy", "dist_rc", "goal_overlap"), "US": ("bfs", "sigma", "is_target"),
+CONTEXT_FEATURES = ("rho_undiscovered", "eta_unobserved", "nu_found_unrescued", "omega_group", "time_elapsed")
+EDGE_FEATURES = {"UU": ("dx", "dy"), "US": ("bfs", "sigma", "is_target"),
                  "UF": ("bfs", "assigned"), "SS": ("dx", "dy", "bfs"), "FF": ("dx", "dy", "bfs"),
                  "SF": ("dx", "dy", "bfs")}
 EDGE_DIMS = {k: len(v) for k, v in EDGE_FEATURES.items()}
-assert (FU, len(S_FEATURES), len(F_FEATURES), len(CONTEXT_FEATURES)) == (11, FS, FF, FC)
+assert (FU, len(S_FEATURES), len(F_FEATURES), len(CONTEXT_FEATURES)) == (10, FS, FF, FC)
 assert tuple(EDGE_DIMS[k] for k in ("UU", "US", "UF", "SS", "FF", "SF")) == (EUU, EUS, EUF, ESS, EFF, ESF)

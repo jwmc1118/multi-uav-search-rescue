@@ -140,7 +140,7 @@ def restore_or_explain(trainer, checkpoint_path):
 
 
 RECENT_CHANGES = ("    (지금 구조: role / rescue / explore 세 네트워크 (rescue 후보 S, explore 후보 F, query 에 역할 one-hot 없음, critic V^res /\n"
-                  "     V^exp 따로), U 노드 11 (κ 포함, 현재 그룹만), 그룹 context [ρ, η, ν, t / T_max], S–F 간선 — 이 구조 전에\n"
+                  "     V^exp 따로), U 노드 10 (κ 포함, 현재 그룹만), 그룹 context [ρ, η, ν, ω, t / T_max], U–U 간선 (Δx, Δy), S–F 간선 — 이 구조 전에\n"
                   "     저장된 체크포인트는 rescue / explore 가 learned 면 로드 불가)")
 
 

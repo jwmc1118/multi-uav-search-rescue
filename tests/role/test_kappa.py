@@ -21,7 +21,7 @@ from tests.role.test_cbba import _model, as_torch
 from tests.role.test_events_targeted import add_victim, fresh
 from tests.role.test_explore import connect, line, place, set_front, tick
 
-K = U_FEATURES.index("kappa")                     # U 노드 κ 열 (마지막, 10)
+K = U_FEATURES.index("kappa")                     # U 노드 κ 열 (마지막, 9)
 
 E, R, D = Mode.EXPLORE.value, Mode.RESCUE.value, Mode.RETURN.value
 LLL = {"role": "learn", "rescue": "learn", "explore": "learn"}

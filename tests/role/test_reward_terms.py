@@ -4,7 +4,7 @@
 
 [1] role 전환: periodic / "1" 에서 이전 역할이 허용되는데 바꾸면 role 보상 -w_sw / N_T (원인별 수), 이벤트 "2" / "3" / "4"
     (periodic 과 함께여도) 또는 이전 역할이 마스크로 막힘 -> 0 (강제), 역할은 같고 목표 (생존자) 만 바뀜 -> 0
-[3] 특징: U 노드 특징 omega_group, 관측 team_omega = (|U_i| - 1) / (|U| - 1)
+[3] 특징: 그룹 context omega_group (U 노드에는 없음), 관측 team_omega = (|U_i| - 1) / (|U| - 1)
 """
 import numpy as np
 
@@ -64,8 +64,8 @@ def check_switch():
 
 
 def check_feature():
-    from env.role.graph_obs import FU, U_FEATURES
-    assert FU == len(U_FEATURES) and "omega_group" in U_FEATURES
+    from env.role.graph_obs import CONTEXT_FEATURES, FU, U_FEATURES
+    assert FU == len(U_FEATURES) and "omega_group" not in U_FEATURES and "omega_group" in CONTEXT_FEATURES
     sim = fresh(3)
     place(sim, [(10, 5), (10, 7), (25, 35)])
     connect(sim, [[0, 1], [2]])
@@ -74,7 +74,7 @@ def check_feature():
     assert want == [0.5, 0.5, 0.0], want
     obs = sim.rl_observation()
     assert np.allclose(obs["team_omega"], want), obs["team_omega"]
-    print(f"[3] U node feature omega_group; team_omega {list(map(float, obs['team_omega']))} = (|U_i|-1)/(|U|-1)")
+    print(f"[3] group-context feature omega_group; team_omega {list(map(float, obs['team_omega']))} = (|U_i|-1)/(|U|-1)")
 
 
 if __name__ == "__main__":

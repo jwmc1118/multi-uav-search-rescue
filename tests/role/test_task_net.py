@@ -2,7 +2,7 @@
 
     python -m tests.role.test_task_net
 
-[1] 특징: U 노드 11 차원 (이름 순서, κ 마지막), 그룹 context 4 차원, S–F 간선 = 생존자마다 가까운 덩어리 kNN (동률 포함) · 차원 3
+[1] 특징: U 노드 10 차원 (이름 순서, κ 마지막), 그룹 context 5 차원 (ω 포함), U–U 간선 (Δx, Δy), S–F 간선 = 생존자마다 가까운 덩어리 kNN (동률 포함) · 차원 3
 [3] rescue / explore 네트워크: RESCUE 차례면 F logit 전부 마스크, EXPLORE 차례면 S 전부 마스크, 출력 확률 합 1
 """
 import torch
@@ -33,9 +33,10 @@ def rollout_traces(steps=40, seed=1):
 
 def check_features(traces):
     from models.role.net import knn_adj
-    base = ("x", "y", "cap", "role_explore", "role_rescue", "role_return", "goal_x", "goal_y", "depot_bfs", "omega_group")
-    assert U_FEATURES == base + ("kappa",) and FU == 11
-    assert CONTEXT_FEATURES == ("rho_undiscovered", "eta_unobserved", "nu_found_unrescued", "time_elapsed") and FC == 4
+    base = ("x", "y", "cap", "role_explore", "role_rescue", "role_return", "goal_x", "goal_y", "depot_bfs")
+    assert U_FEATURES == base + ("kappa",) and FU == 10
+    assert CONTEXT_FEATURES == ("rho_undiscovered", "eta_unobserved", "nu_found_unrescued", "omega_group", "time_elapsed") and FC == 5
+    assert EDGE_FEATURES["UU"] == ("dx", "dy")
     assert EDGE_FEATURES["SF"] == ("dx", "dy", "bfs")
     n_sf = 0
     for trace, ob, k, _ in traces:

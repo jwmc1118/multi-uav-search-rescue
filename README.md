@@ -106,7 +106,8 @@ best_model 은 seed 와 상관없이 번호만 올라간다 — 학습 시작 �
 
 모델 경로 하나로 구성요소를 정한다 (`eval_common/model_loader.py`): meta.json → run_meta.json 의 components.
 둘 다 없거나 components 가 없으면 메타데이터가 없는 옛 모델이라 지원하지 않는다 (`MissingMetadata`, 폴더 이름 · params.json 으로 추측하지 않음).
-지금 모드 이름 (`COMPONENT_MODES`) 이 아닌 예전 모델과 U 노드 차원이 11 이 아닌 모델은 "cannot load" 로 표시되고
+지금 모드 이름 (`COMPONENT_MODES`) 이 아닌 예전 모델과 입력 차원 (U 노드 10 · 그룹 context 5 · U–U 간선 2) 이 다른 모델
+(gnn-slim 이전 = U 11 · context 4 · U–U 4) 은 "cannot load" 로 표시되고
 로드되지 않는다 (새로 학습). 메모리 노드 모델 (main 브랜치에서 메타데이터 `memory.enabled: true` 로 학습했거나 U 노드 13 차원) 은
 `UnsupportedMemoryModel` — "메모리 노드 모델은 지원하지 않음" 에러. `marl_models/best_model/` 아래 조합 이름이 아닌 폴더 (예: `_archive/`) 는 GUI 목록 · M 키와 평가에서 쓰지 않는다.
 
@@ -209,7 +210,7 @@ python -m tests.role.test_explore_order   # MinPos · utility 점수 · 2 단계
 python -m tests.role.test_cbba            # CBBA (용량 · 마감 순서 · 충돌 · 재계획) · learn_cbba_utility 마스크 / fallback
 python -m tests.role.test_kappa           # U 노드 κ (세 네트워크 공통 정의, 한 대 재결정)
 python -m tests.role.test_belief_rescue   # 결정의 구조 상태 = belief (모르는 그룹은 후보 유지 · 센서 / 연결로 알면 "4")
-python -m tests.role.test_dup_chase      # 중복 추격 penalty (매 step, 실제 지도 BFS · 구조 뒤 · 동률) · U 노드 11 차원 · 메모리 노드 모델 로드 에러
+python -m tests.role.test_dup_chase      # 중복 추격 penalty (매 step, 실제 지도 BFS · 구조 뒤 · 동률) · U 노드 10 차원 · 메모리 노드 모델 로드 에러
 python -m tests.role.gui_bundle_check     # GUI CBBA 번들 경로 (헤드리스, results/gui_check/cbba_bundle.png)
 python -m tests.role.test_fast_paths      # 결정 시간 최적화가 값을 안 바꾸는지 (BFS 장 캐시 · 무효화, GNN 추론 경로 = 원래 계산)
 python -m tests.role.test_stage_timer     # 결정 시간 단계 (배타 구간 · 단계 합 = 창 시간) · 모델 없는 조합은 관측 없이 같은 할당 입력
@@ -275,9 +276,10 @@ python -m tests.role.test_stage_timer     # 결정 시간 단계 (배타 구간 
   DBSCAN 덩어리 전체 크기 순) — F 노드 위치 = 결정 UAV 에게 가장 가까운 셀
   (도달 가능 셀이 없으면 r(C_k)), UAV 목표 좌표 (goal_point) = EXPLORE 면 r(자기 세그먼트), 세그먼트 배정 전
   (순차 디코딩 중 1 단계만 고름) 이면 고른 덩어리의 r(C_k) (관측 `k_rep`).
-- 그룹 context c_i = [ρ, η, ν, t/T_max]: η = 1 − (그룹 지식이 관측한 free + 장애물 셀) / (맵 전체 셀 N_r · N_c) — 실제 free 셀 수를
+- 그룹 context c_i = [ρ, η, ν, ω, t/T_max] (ω = 결정 UAV 의 그룹 연결도 (|U_i| − 1)/(|U| − 1), 관측 `team_omega`): η = 1 − (그룹 지식이 관측한 free + 장애물 셀) / (맵 전체 셀 N_r · N_c) — 실제 free 셀 수를
   쓰지 않는다.
-- 그래프 U 노드 = 결정 UAV 의 현재 통신 그룹 멤버 (그룹 밖 UAV 는 그래프에 없음), U 노드 입력 11 차원 (`env/role/graph_obs.py U_FEATURES`).
+- 그래프 U 노드 = 결정 UAV 의 현재 통신 그룹 멤버 (그룹 밖 UAV 는 그래프에 없음), U 노드 입력 10 차원 (`env/role/graph_obs.py U_FEATURES`).
+  U–U 간선 = (Δx, Δy) 만 (거리 · 목표 중복 없음).
 - U 노드 κ (마지막 특징, 세 네트워크 공통): 1 = 이번 이벤트에서 재결정하지 않음 또는 앞 차례에 결정을 끝냄 (rescue learn 은 역할 +
   생존자 / 덩어리까지), 자신 0.
 - CBBA 경로 점수 Σ λ^(τ_ij − t) (마감을 넘기는 삽입 불가), 번들 길이 ≤ 남은 용량, 그룹 안 동기 합의 (동률 = 번호 작은 UAV),

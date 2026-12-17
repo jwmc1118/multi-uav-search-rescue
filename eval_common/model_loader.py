@@ -37,7 +37,8 @@
 없으면 메타데이터가 없는 옛 모델이라 지원하지 않음 (MissingMetadata).
 이름: role learn = learn_<rescue>_<explore>, role llf / cbba = <role>_<explore> (run 폴더는 뒤에 _s<seed>_<YYYYMMDD_HHMMSS>[_smoke]).
 로드 불가 (IncompatibleModel, GUI 목록에서는 "(cannot load)"): 모드 · 조합이 지금 규칙이 아님 (COMPONENT_MODES 밖의 예전 모드 이름,
-COMBOS 밖의 조합), learn 구성요소의 U 노드 입력 차원이 지금 그래프 (env/role/graph_obs.py FU = 11) 와 다름 (κ 추가 전 12 차원 모델),
+COMBOS 밖의 조합), learn 구성요소의 입력 차원 (U 노드 · 그룹 context · U–U 간선) 이 지금 그래프 (env/role/graph_obs.py FU = 10,
+FC = 5, EUU = 2) 와 다름 (gnn-slim 이전 모델 = U 11 · context 4 · U–U 4, κ 추가 전 = U 12),
 메모리 노드 모델 (UnsupportedMemoryModel — 메타데이터 memory.enabled true 이거나 U 노드 입력 13 차원: 이 버전은 메모리 노드를 지원하지
 않음) — 새로 학습해야 한다.
 """
@@ -61,10 +62,11 @@ EXPLORE_PREFIXES = ("net.explore_net.", "net.critic_explore.", "net.value_norm_e
 PREFIXES = {"role": ROLE_PREFIXES, "rescue": RESCUE_PREFIXES, "explore": EXPLORE_PREFIXES}   # 구성요소 -> 접두어
 ACTOR = {"role": "net.role_net.", "rescue": "net.rescue_net.", "explore": "net.explore_net."}
 META, RUN_META = "meta.json", "run_meta.json"
+MEMORY_U_DIM = 13                                                                # 메모리 노드 모델의 U 노드 입력 차원 (main 브랜치)
 
 
 class IncompatibleModel(RuntimeError):
-    """지금 코드로 로드할 수 없는 모델 — COMPONENT_MODES 밖의 예전 모드 이름 또는 U 노드 입력 차원이 다름 (κ 추가 전)."""
+    """지금 코드로 로드할 수 없는 모델 — COMPONENT_MODES 밖의 예전 모드 이름 또는 입력 차원이 다름 (gnn-slim · κ 추가 전)."""
 
 
 class MissingMetadata(IncompatibleModel):
@@ -206,7 +208,7 @@ def iteration_of(checkpoint):
 
 def check_no_memory(meta, path):
     """메모리 노드 모델 거부: 메인 브랜치에서 학습한 모델의 메타데이터 (meta.json / run_meta.json) 에 memory.enabled true 가 있으면
-    UnsupportedMemoryModel. (memory.enabled false 로 학습한 모델은 U 노드 11 차원 · 같은 그래프라 그대로 로드된다.)"""
+    UnsupportedMemoryModel. (memory.enabled false 로 학습한 모델도 gnn-slim 이전이면 입력 차원 검사에서 IncompatibleModel.)"""
     if (((meta or {}).get("memory") or {}).get("enabled")) is True:
         raise UnsupportedMemoryModel(f"cannot load: {rel(path)} — 메모리 노드 모델은 지원하지 않음 (메타데이터 memory.enabled true, "
                                      f"이 버전은 메모리 노드가 없음) — 새로 학습하세요")
@@ -238,8 +240,9 @@ class ModelSpec:
 def inspect_model(path, with_weights=False, use=COMPONENT_KEYS):
     """모델 경로 -> ModelSpec. with_weights=False 면 가중치를 읽지 않는다 (조합 요약 · 목록용). 구성요소: meta.json -> run_meta.json
     (components_from_meta — 없으면 MissingMetadata). 모드 이름이 지금 규칙이 아니면 IncompatibleModel, 메모리 노드 모델이면
-    UnsupportedMemoryModel (check_no_memory), with_weights 면 learn 구성요소 (use 중) 의 U 노드 입력 차원도 확인 (13 차원 = 메모리 노드
-    모델 UnsupportedMemoryModel, 그 밖에 11 이 아니면 IncompatibleModel). use = 쓸 구성요소 (학습의 path 로드는 그 구성요소 하나)."""
+    UnsupportedMemoryModel (check_no_memory), with_weights 면 learn 구성요소 (use 중) 의 입력 차원도 확인 (U 노드 13 차원 = 메모리 노드
+    모델 UnsupportedMemoryModel, 그 밖에 U 노드 · 그룹 context · U–U 간선 차원이 FU · FC · EUU 와 다르면 IncompatibleModel).
+    use = 쓸 구성요소 (학습의 path 로드는 그 구성요소 하나)."""
     ck = find_checkpoint(path)
     meta, kind, _ = find_meta(ck)
     pj = find_params_json(ck)
@@ -255,16 +258,19 @@ def inspect_model(path, with_weights=False, use=COMPONENT_KEYS):
     weights = None
     if with_weights:
         weights = read_weights(ck)
-        from env.role.graph_obs import FU
+        from env.role.graph_obs import EUU, FC, FU
+        want = {"U 노드": (f"gnn.enc.U.0.weight", FU), "그룹 context": ("ctx.0.weight", FC), "U–U 간선": ("gnn.enc_e.UU.0.weight", EUU)}
         for k in use:
-            w = weights.get(f"{ACTOR[k]}gnn.enc.U.0.weight") if comp[k]["mode"] == "learn" else None
-            got = None if w is None else tuple(w.shape)[-1]
-            if got == FU + 2:
+            if comp[k]["mode"] != "learn":
+                continue
+            got = {n: (lambda w: None if w is None else tuple(w.shape)[-1])(weights.get(ACTOR[k] + key)) for n, (key, _) in want.items()}
+            if got["U 노드"] == MEMORY_U_DIM:
                 raise UnsupportedMemoryModel(f"cannot load: {rel(path)} — 메모리 노드 모델은 지원하지 않음 ({k} 네트워크의 U 노드 입력 "
-                                             f"{got} 차원 = linked · age 포함, 이 버전은 {FU} 차원) — 새로 학습하세요")
-            if got is not None and got != FU:
-                raise IncompatibleModel(f"cannot load: {rel(path)} — {k} 네트워크의 U 노드 입력이 {got} 차원, 지금 그래프는 {FU} 차원 "
-                                        f"(κ 추가 전 모델은 12 차원) — 새로 학습하세요")
+                                             f"{MEMORY_U_DIM} 차원 = linked · age 포함, 이 버전은 {FU} 차원) — 새로 학습하세요")
+            bad = [f"{n} {got[n]} (지금 {d})" for n, (_, d) in want.items() if got[n] is not None and got[n] != d]
+            if bad:
+                raise IncompatibleModel(f"cannot load: {rel(path)} — {k} 네트워크의 입력 차원이 지금 그래프와 다름: {', '.join(bad)} "
+                                        f"(gnn-slim 이전 모델 = U 11 · context 4 · U–U 4, κ 추가 전 = U 12) — 새로 학습하세요")
     return ModelSpec(rel(path), ck, comp, meta, kind, weights, train_cfg)
 
 
