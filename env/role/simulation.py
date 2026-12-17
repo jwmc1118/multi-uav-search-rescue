@@ -111,7 +111,7 @@ import os
 import numpy as np
 
 from env.role.connectivity import pair_connectivity
-from env.role.graph_obs import size_feat
+from env.role.graph_obs import KNN_EDGES_DEFAULT, size_feat
 
 from env.core.modes import Mode
 from env.core.pathfinding import bfs_field, path_to, window_waypoint
@@ -237,6 +237,8 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
             raise ValueError(f"explore.size_ref = {sr!r} — 양수 또는 null (null = rows + cols)")
         options["events"] = self.events_cfg                       # BaseSimulation 이 comm_hysteresis 를 읽는다
         self.s_max = int(options.get("s_max") or 16)             # 그래프 S 노드 = rescue 행동 슬롯 수 (model.gnn.s_max 와 같은 값)
+        self.knn_edges = bool(options.get("knn_edges", KNN_EDGES_DEFAULT))   # kNN 간선 거리 (ss_dist · kk_dist · sf_dist) 계산
+                                                                  #   (model.gnn.knn_edges 와 같은 값, false 면 1 로 채움)
         self.cbba_cfg = _merge(CBBA_DEFAULTS, options.get("cbba"))
         self.set_components(options.get("components") or COMPONENTS_DEFAULT)
         options["components"] = self.components
@@ -2028,7 +2030,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                     eta = self.eta(l, d, d_ds)
                     if eta is not None and tau > 0:
                         us_sigma[l, s_] = float(_clip((tau - self.time - eta) / tau, -1, 1))
-            if active[g] and len(s_list) > 1:
+            if self.knn_edges and active[g] and len(s_list) > 1:   # kNN 간선 거리 (knn_edges false 면 1 그대로)
                 ss_dist[:len(s_list), :len(s_list)] = self._pair_dist(g, [self.targets[ti].pos for ti in s_list])
             r_mask = self.rescue_mask(i).astype(np.float32)                 # 후보 = S 앞쪽 (victim_slots)
             # ---- K 노드 (영역) / U–K / K–K, 세그먼트 표 ----
@@ -2057,10 +2059,10 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                     k_pos[k] = self.frame.normalized(c_near)
                 else:
                     fpos[1] += 1
-            if active[g] and len(slots) > 1:                      # 덩어리 간 가장 가까운 셀 BFS (kNN · 간선)
+            if self.knn_edges and active[g] and len(slots) > 1:   # 덩어리 간 가장 가까운 셀 BFS (kNN · 간선)
                 kk_dist = self.blob_edges(g)
             sf_dist = np.ones((S, K), np.float32)                 # 생존자 -> 덩어리의 가장 가까운 셀 (ghost 제외) BFS (S–F 간선)
-            if active[g] and s_list and slots:
+            if self.knn_edges and active[g] and s_list and slots:
                 D = self.bfs_from(g, [tuple(self.targets[ti].pos) for ti in s_list])
                 for k, b in enumerate(slots):
                     split = self._blob_cells_for_split(g, b)

@@ -22,6 +22,8 @@ env_config:
                                 # 추가 가능: frontier, explored, target  예) [obstacle, agents, frontier]
   global_downsample: 1          # critic 중앙 state 축소 배율
   s_max: 16                     # S (생존자) 노드 수 = 할당 행동의 생존자 슬롯 수 (training/config 는 model.custom_model_config.gnn.s_max)
+  knn_edges: false              # env 가 kNN 간선 거리 (ss_dist · kk_dist · sf_dist) 를 계산할지 (training/config 는 model.custom_model_config.gnn.knn_edges,
+                                #   모델이 있으면 체크포인트 값으로 고정 — eval_common/checkpoint_policy.py runtime_env_config)
   n_hop: 4                      # 통신 hop 수. 그룹(지도 병합 · 순차 디코딩 · 공유 클러스터) 범위
 
   # ---- UAV ----

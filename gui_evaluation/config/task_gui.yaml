@@ -7,7 +7,7 @@
 # ==== 1) rescue / explore 네트워크 · 학습 설정 (rescue learn | llf | cbba, explore learn | utility | minpos 는 env.yaml components) ====
 # ---- 네트워크 (models/role/net.py): rescue · explore 두 네트워크 (encoder · GNN · decoder · critic 모두 따로, 공유 파라미터 없음,
 #   env.yaml model.gnn 설정). 입력 그래프는 같음: 노드 U (결정 UAV 의 현재 통신 그룹 — 역할 무관) · S · F,
-#   관계 S↔U, F↔U, U↔U, S↔S, F↔F, S↔F (U–S / U–F 간선 층마다 갱신)
+#   관계 S↔U, F↔U, U↔U (gnn.knn_edges true 면 + S↔S, F↔F, S↔F) (U–S / U–F 간선 층마다 갱신)
 #   pointer decoder: q_i = W_Q [h_i^L ‖ ξ_ctx(c_i)] (c_i = 그룹 context [ρ, η, ν, ω, t / T_max], 역할 one-hot 없음),
 #     k_j = W_K [h_j^L ‖ e_ij^L], u_ij = C tanh(q_iᵀ k_j / √D), π = softmax(u + M)
 #     rescue  : 후보 S (U–S 간선), M = 할당 가능 생존자 (같은 그룹 앞 차례가 고른 생존자 제외)

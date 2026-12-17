@@ -88,6 +88,7 @@ def check_deep_merge():
     ev = cfg["env_config"]["events"]
     assert ev["period"] == 10 and not {"new_survivor_targets", "option_continue_on_same_goal", "goal_latch"} & set(ev)
     assert cfg["env_config"]["s_max"] == cfg["model"]["custom_model_config"]["gnn"]["s_max"]
+    assert cfg["env_config"]["knn_edges"] is cfg["model"]["custom_model_config"]["gnn"]["knn_edges"] is False   # 기본 kNN 간선 끔
     assert cfg["model"]["custom_model_config"]["role_gamma"] == cfg["role_gamma"] == 1.0   # role SMDP γ_r (gamma 0.99 와 별개)
     print("[2] load_config deep-merges dicts key by key (env_config.rewards: role / task from head yamls; "
           "role_gamma -> model.custom_model_config.role_gamma), lists / scalars replaced")

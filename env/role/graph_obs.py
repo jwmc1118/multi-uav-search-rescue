@@ -30,11 +30,13 @@ depot 은 노드가 아니다 (U 노드의 depot BFS 특징 · σ 의 depot 경�
     U–S  BFS(l, s), 골든타임 여유 σ = (τ - t - ETA) / τ ∈ [-1, 1] (ETA = BFS(l, s), 용량 0 이면 BFS(l, depot) + BFS(depot, s),
          v = 1 칸 / step), s 가 l 의 현재 목표                                                                         = 3
     U–F  덩어리의 가장 가까운 셀까지 BFS, l 이 지금 배정된 덩어리                                                   = 2
+    아래 kNN 간선 3 종은 knn_edges true 일 때만 (model gnn.knn_edges = env_config.knn_edges, 기본 false — false 면 env 가 ss_dist ·
+    kk_dist · sf_dist 를 계산하지 않고 1 로 채우며 (관측 키 · shape 는 그대로) 모델은 이 간선 · 관계를 만들지 않는다)
     S–S  kNN (knn_k, k 번째와 동률 포함) Δx, Δy, BFS                                                                = 3
     F–F  kNN Δx, Δy (두 덩어리의 p^f 차이), 가장 가까운 셀끼리 BFS (ghost 제외)                                                  = 3
     S–F  생존자마다 가장 가까운 덩어리 kNN (같은 규칙) [p_m^f - p_k^s (2, p^f = 위 c*), 생존자에서 덩어리의 가장 가까운 셀 (ghost 제외) 까지 BFS]  = 3
-네트워크 (models/role/net.py) — 세 네트워크 모두 노드 U · S · F, 관계 S→U, U→S, F→U, U→F, U→U, S→S, F→F, S→F, F→S (U–S, U–F 간선
-층마다 갱신), 파라미터는 네트워크마다 따로
+네트워크 (models/role/net.py) — 세 네트워크 모두 노드 U · S · F, 관계 S→U, U→S, F→U, U→F, U→U (knn_edges true 면 + S→S, F→F,
+S→F, F→S) (U–S, U–F 간선 층마다 갱신), 파라미터는 네트워크마다 따로
     역할 선택   logits = ξ_dec(h_i ‖ ξ_ctx(c_i)) -> 3
     rescue      후보 = S pointer attention (key 에 U–S 간선)
     explore     후보 = F pointer attention (key 에 U–F 간선). 1 단계만 — 2 단계 구간 배정은 env 의 거리 Hungarian
@@ -50,6 +52,7 @@ S 노드 순서 (UAV 마다): i 의 할당 가능 후보 (아직 아무도 맡�
 import math
 
 FS, FF, FC = 3, 3, 5
+KNN_EDGES_DEFAULT = False        # S–S / F–F / S–F kNN 간선 (model gnn.knn_edges = env_config.knn_edges 기본값)
 EUU, EUS, EUF, ESS, EFF, ESF = 2, 3, 2, 3, 3, 3
 
 

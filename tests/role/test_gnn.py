@@ -15,6 +15,8 @@
 [8] 크기 특징 size_feat(n) = min(1, log(1 + n) / log(1 + C_ref)), C_ref = explore.size_ref (null = H + W): 40 x 60 맵이면 100 (이전 고정값과
     같음), critic largest_cluster_size (role_group) 도 같은 함수, size_ref 를 숫자로 주면 그 값, 잘못된 값은 에러
 [9] 세 네트워크는 파라미터를 공유하지 않고, 각 네트워크 loss 는 자기 네트워크에만 gradient 를 준다
+[10] GNN 구조 설정 조합 (STRUCTURES: gnn.knn_edges): 관계 · 간선 키, env kNN 간선 거리 (false 면 전부 1),
+    추론 (no_grad) forward 와 학습 재생 (grad, taken 행동) forward 가 같은 logits, 손실 backward
 """
 import copy
 
@@ -36,16 +38,24 @@ U_CAP, U_ROLE, U_GOAL, U_DEPOT = 2, slice(3, 6), slice(6, 8), 8
 REL_US = (("S2U", "S", "U", "US"), ("U2S", "U", "S", "US"), ("U2U", "U", "U", "UU"), ("S2S", "S", "S", "SS"))   # GNN 단위 점검용
 
 
-def make(n_agents=None, seed=0):
+STRUCTURES = ({"knn_edges": False},                                   # 기본
+              {"knn_edges": True})
+
+
+def make(n_agents=None, seed=0, gnn=None):
+    """env + 전처리기 + 모델 (무작위 가중치). gnn = model gnn 설정 덮어쓰기 (knn_edges 는 env_config 에도 — load_config 와 같은 규칙)."""
     cfg = load_config()
+    cmc = copy.deepcopy(cfg["model"]["custom_model_config"])
+    cmc["gnn"] = dict(cmc["gnn"], **(gnn or {}))
     ec = copy.deepcopy(cfg["env_config"])
+    ec["knn_edges"] = bool(cmc["gnn"]["knn_edges"])
     if n_agents:
         ec["agents"] = [dict(ec["agents"][0]) for _ in range(n_agents)]
     ec["components"] = {"role": "learn", "rescue": "learn", "explore": "learn"}
     env = RoleEnv(ec)
     prep = ModelCatalog.get_preprocessor_for_space(env.observation_space)
     torch.manual_seed(seed)
-    m = RoleModel(prep.observation_space, env.action_space, 1, {"custom_model_config": cfg["model"]["custom_model_config"]}, "m")
+    m = RoleModel(prep.observation_space, env.action_space, 1, {"custom_model_config": cmc}, "m")
     return env, prep, m
 
 
@@ -77,7 +87,9 @@ def check_graph(steps=200):
             kinds.add(st)
             assert g["x"]["U"].shape[-1] == FU and g["edge"]["UU"].shape[-1] == EUU == 2 and g["ctx"].shape[-1] == FC == 5
             assert g["x"]["S"].shape[-1] == FS and g["x"]["F"].shape[-1] == FF
-            assert tuple(g["edge"][k].shape[-1] for k in ("US", "UF", "SS", "FF", "SF")) == (EUS, EUF, ESS, EFF, ESF)
+            assert set(g["edge"]) == set(g["adj"]) == {"UU", "US", "UF"} | ({"SS", "FF", "SF"} if m.net.knn else set())
+            dims = {"US": EUS, "UF": EUF, "SS": ESS, "FF": EFF, "SF": ESF}
+            assert all(g["edge"][k].shape[-1] == dims[k] for k in g["edge"] if k != "UU")
             for r, i in enumerate(g["ii"].tolist()):
                 n_rows += 1
                 mU = g["mask"]["U"][r].numpy()
@@ -374,8 +386,51 @@ def check_knn_ties():
           f"unchanged under node shuffling")
 
 
+def check_structures(steps=30):
+    """STRUCTURES 의 설정마다: 관계 · 간선 키, env kNN 간선 거리, 추론 = 학습 재생 logits, backward."""
+    from models.role.net import KNN_KEYS, KNN_RELATIONS, UAV_RELATIONS
+    rows = []
+    for gs in STRUCTURES:
+        env, prep, m = make(gnn=gs)
+        knn = gs["knn_edges"]
+        assert env.sim.knn_edges is knn and m.net.knn is knn
+        for net in m.net.head_networks().values():
+            rel = tuple(r[0] for r in net.gnn.rel)
+            assert rel == tuple(r[0] for r in UAV_RELATIONS + (KNN_RELATIONS if knn else ())), rel
+            assert set(net.gnn.enc_e) == {"UU", "US", "UF"} | (set(KNN_KEYS) if knn else set())
+        env.seed(2)
+        obs = env.reset()
+        n_dec = n_knn = 0
+        for _ in range(steps):
+            for ob in obs["agents"]:                                   # knn 끔: kNN 간선 거리는 계산하지 않음 (1)
+                kd = [ob[k] for k in ("ss_dist", "kk_dist", "sf_dist")]
+                n_knn += sum(int((v < 1).sum()) for v in kd)
+                assert knn or all((v == 1).all() for v in kd)
+            x = obs_t(prep, obs)
+            with torch.no_grad():
+                m({"obs": x}, [], None)
+            out = m.last_out
+            act = {k: out["actions"][k] for k in ("role", "task")}
+            taken = torch.cat([act["role"], act["task"]], 1)
+            lg, _ = m({"obs": x, "actions": taken}, [], None)             # 학습 재생 (grad) = 같은 logits
+            assert torch.allclose(lg, torch.cat([out["logits"]["role"].reshape(1, -1), out["logits"]["task"].reshape(1, -1),
+                                                 act["role"].float(), act["task"].float()], 1), atol=1e-5)
+            dec = lg[:, :-2 * env.sim.n_agents].clamp(min=-30)
+            if bool(out["stage"]["rank"]["role"].any()):
+                dec.sum().backward()
+                n_dec += 1
+            obs, _, done, _ = env.step({k: [int(v) for v in act[k][0]] for k in act})
+            if done:
+                break
+        assert n_dec > 0 and (n_knn > 0) == knn, (gs, n_dec, n_knn)
+        n_par = {k: sum(p.numel() for p in net.parameters()) for k, net in m.net.head_networks().items()}
+        rows.append(f"{gs} -> relations {len(m.net.role_net.gnn.rel)}, actor params {n_par}")
+    print("[10] GNN structures: forward (no_grad) == replay (grad), backward ok; " + "; ".join(rows))
+
+
 if __name__ == "__main__":
     register_all()
+    check_structures()
     check_invariance()
     check_two_hop()
     check_knn_ties()

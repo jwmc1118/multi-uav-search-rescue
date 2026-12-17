@@ -3,7 +3,7 @@
 독립된 네트워크 3 개 (encoder · GNN · decoder · critic 파라미터 공유 없음, models/role/gnn.py HeteroGNN, 그래프 사양
 env/role/graph_obs.py). 세 네트워크의 그래프는 같은 구성:
     노드 U (결정 UAV 의 현재 통신 그룹 멤버, 역할 무관) · S (생존자) · F (frontier 덩어리)
-    관계 S→U, U→S, F→U, U→F, U→U, S→S, F→F, S→F, F→S, U–S / U–F 간선 층마다 갱신
+    관계 S→U, U→S, F→U, U→F, U→U (gnn.knn_edges true 면 + S→S, F→F, S→F, F→S), U–S / U–F 간선 층마다 갱신
     encoder = 노드 종류별 · 간선 종류별 2 층 MLP (ReLU) -> D, 그룹 context c_i = [ρ_i, η_i, ν_i, ω_i, t / T_max] 는 ξ_ctx (2 층 MLP) -> D
 [역할 선택]   logits = ξ^role_dec( h_i^(L) ‖ ξ_ctx(c_i) ) ∈ R^3 -> role_mask -> softmax
 [rescue]      후보 = S (생존자), pointer attention q_i = W_Q [h_i^(L) ‖ ξ_ctx(c_i)], k_j = W_K [h_j^(L) ‖ e_ij^(L)] (U–S 간선),
@@ -46,7 +46,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as Fn
 
-from env.role.graph_obs import EFF, ESF, ESS, EUF, EUS, EUU, FC, FF, FS, FU
+from env.role.graph_obs import EFF, ESF, ESS, EUF, EUS, EUU, FC, FF, FS, FU, KNN_EDGES_DEFAULT
 from policies.decision_order import id_front
 from models.role.gnn import HeteroGNN, mlp2
 from models.common.critic import RichCentralCritic, CRITIC_TASK_DIM, CRITIC_GLOBAL_DIM
@@ -57,7 +57,8 @@ ROLE_EXPLORE, ROLE_RESCUE, ROLE_RETURN = 0, 1, 2
 N_ROLES = 3
 NETWORKS = ("role", "rescue", "explore")        # actor 네트워크 = value head (네트워크마다 critic 1 개)
 
-GNN_DEFAULTS = {"embed_dim": 128, "n_layers": 2, "knn_k": 6, "s_max": 16, "attn_heads": 4}
+GNN_DEFAULTS = {"embed_dim": 128, "n_layers": 2, "knn_k": 6, "s_max": 16, "attn_heads": 4,
+                "knn_edges": KNN_EDGES_DEFAULT}            # knn_edges: S–S / F–F / S–F kNN 간선 · 관계 (env_config.knn_edges 와 같은 값)
 CRITIC_DEFAULTS = {"cnn_filters": [[16, 3, 2], [32, 3, 2], [64, 3, 1]], "state_features": 128, "local_features": 64,
                    "hidden": [128, 64], "set_dim": 64, "set_heads": 4}
 # 네트워크별 기본값 (custom_model_config.role / rescue / explore 으로 덮어씀). role 의 lr · clip_param = 최상위 lr · clip_param
@@ -78,14 +79,22 @@ DEFAULT_ROLE_MODEL_OPTIONS = {"activation": "relu",
 
 # 간선 BASE 방향 (a 행, b 열) 과 관계 (이름, src, dst, 간선 키) — 세 네트워크 공통
 BASE = {"UU": ("U", "U"), "US": ("U", "S"), "UF": ("U", "F"), "SS": ("S", "S"), "FF": ("F", "F"), "SF": ("S", "F")}
-RELATIONS = (("S2U", "S", "U", "US"), ("U2S", "U", "S", "US"), ("F2U", "F", "U", "UF"), ("U2F", "U", "F", "UF"),
-             ("U2U", "U", "U", "UU"), ("S2S", "S", "S", "SS"), ("F2F", "F", "F", "FF"),
-             ("S2F", "S", "F", "SF"), ("F2S", "F", "S", "SF"))
+UAV_RELATIONS = (("S2U", "S", "U", "US"), ("U2S", "U", "S", "US"), ("F2U", "F", "U", "UF"), ("U2F", "U", "F", "UF"),
+                 ("U2U", "U", "U", "UU"))
+KNN_RELATIONS = (("S2S", "S", "S", "SS"), ("F2F", "F", "F", "FF"), ("S2F", "S", "F", "SF"), ("F2S", "F", "S", "SF"))
+KNN_KEYS = ("SS", "FF", "SF")                      # kNN 간선 (gnn.knn_edges)
+RELATIONS = UAV_RELATIONS + KNN_RELATIONS           # knn_edges true 의 관계 (이 순서 = 파라미터 이름 · 순서)
 
 
 NODE_DIMS = {"U": FU, "S": FS, "F": FF}            # 노드 종류별 입력 차원 (env/role/graph_obs.py U_FEATURES 10)
 EDGE_DIMS = {"UU": EUU, "US": EUS, "UF": EUF, "SS": ESS, "FF": EFF, "SF": ESF}
 EDGE_UPDATE = ("US", "UF")
+
+
+def graph_spec(knn_edges):
+    """(edge_dims, base, relations) — knn_edges false 면 kNN 간선 (S–S / F–F / S–F) 과 그 관계 4 개를 뺀다 (관계 5 개)."""
+    keys = [k for k in EDGE_DIMS if knn_edges or k not in KNN_KEYS]
+    return {k: EDGE_DIMS[k] for k in keys}, {k: BASE[k] for k in keys}, (RELATIONS if knn_edges else UAV_RELATIONS)
 
 
 def resolve_model_options(options):
@@ -165,11 +174,12 @@ def own(x):
 
 
 class GraphNetwork(nn.Module):
-    """공통 블록: HeteroGNN (노드 U · S · F, RELATIONS, U–S / U–F 간선 갱신) + 그룹 context encoder ξ_ctx."""
+    """공통 블록: HeteroGNN (노드 U · S · F, graph_spec(knn_edges) 의 관계, U–S / U–F 간선 갱신) + 그룹 context encoder ξ_ctx."""
 
     def __init__(self, D, g):
         super().__init__()
-        self.gnn = HeteroGNN(NODE_DIMS, EDGE_DIMS, BASE, RELATIONS, D, g["n_layers"], g["attn_heads"], edge_update=EDGE_UPDATE)
+        edge_dims, base, rel = graph_spec(bool(g["knn_edges"]))
+        self.gnn = HeteroGNN(NODE_DIMS, edge_dims, base, rel, D, g["n_layers"], g["attn_heads"], edge_update=EDGE_UPDATE)
         self.ctx = mlp2(FC, D, D)
 
     need = None                          # 마지막 층에서 쓰는 (노드 종류, 간선 키) — 하위 클래스가 정함 (HeteroGNN need)
@@ -226,7 +236,7 @@ class RoleNet(nn.Module):
         act = {"relu": nn.ReLU, "leakyrelu": nn.LeakyReLU}[cfg["activation"]]
         g = cfg["gnn"]
         D = int(g["embed_dim"])
-        self.D, self.knn_k = D, int(g["knn_k"])
+        self.D, self.knn_k, self.knn = D, int(g["knn_k"]), bool(g["knn_edges"])
         self.role_net = RoleNetwork(D, g)
         self.rescue_net = PointerNetwork(D, g, cfg["rescue"]["pointer_clip"], "S", "US")
         self.explore_net = PointerNetwork(D, g, cfg["explore"]["pointer_clip"], "F", "UF")
@@ -351,13 +361,15 @@ class RoleNet(nn.Module):
             mask = {"U": mU, "S": mS, "F": mF}
             edge = {"UU": dp,
                     "US": torch.stack([A("us_d"), A("us_sigma"), is_t.float()], -1),
-                    "UF": torch.stack([A("uk_d"), asg.float()], -1),
-                    "SS": torch.cat([sp[:, None, :, :] - sp[:, :, None, :], A("ss_dist")[..., None]], -1),
-                    "FF": torch.cat([kp[:, None, :, :] - kp[:, :, None, :], A("kk_dist")[..., None]], -1),
-                    "SF": torch.cat([kp[:, None, :, :] - sp[:, :, None, :], A("sf_dist")[..., None]], -1)}
+                    "UF": torch.stack([A("uk_d"), asg.float()], -1)}
             adj = {"UU": mU[:, :, None] & mU[:, None, :] & ~eye, "US": mU[:, :, None] & mS[:, None, :],
-                   "UF": mU[:, :, None] & mF[:, None, :], "SS": knn_adj(A("ss_dist"), mS, self.knn_k),
-                   "FF": knn_adj(A("kk_dist"), mF, self.knn_k), "SF": knn_adj(A("sf_dist"), mS, self.knn_k, mF)}
+                   "UF": mU[:, :, None] & mF[:, None, :]}
+            if self.knn:                                                    # kNN 간선 (knn_edges false 면 만들지 않음)
+                edge.update({"SS": torch.cat([sp[:, None, :, :] - sp[:, :, None, :], A("ss_dist")[..., None]], -1),
+                             "FF": torch.cat([kp[:, None, :, :] - kp[:, :, None, :], A("kk_dist")[..., None]], -1),
+                             "SF": torch.cat([kp[:, None, :, :] - sp[:, :, None, :], A("sf_dist")[..., None]], -1)})
+                adj.update({"SS": knn_adj(A("ss_dist"), mS, self.knn_k), "FF": knn_adj(A("kk_dist"), mF, self.knn_k),
+                            "SF": knn_adj(A("sf_dist"), mS, self.knn_k, mF)})
             return {"bi": bi, "ii": ii, "ctx": ctx[bi, ii], "x": x, "mask": mask, "edge": edge, "adj": adj}
 
         prof = self.profile

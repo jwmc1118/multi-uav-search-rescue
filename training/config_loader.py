@@ -6,12 +6,15 @@
     load_config([..., "my.yaml"])              # 파일 목록 (뒤 파일이 앞 파일 값을 덮어씀)
 
 합치는 규칙: 앞 파일부터 차례로, dict 는 키별로 재귀 병합, 그 외 (list / 숫자 / 문자열) 는 뒤의 값으로 교체.
-합친 뒤 model.custom_model_config.gnn.s_max (그래프 S 노드 수 = 할당 행동의 생존자 슬롯 수) 를 env_config.s_max 로 넣는다 (한 곳에서만 설정).
+합친 뒤 model.custom_model_config.gnn.s_max (그래프 S 노드 수 = 할당 행동의 생존자 슬롯 수) 를 env_config.s_max 로,
+gnn.knn_edges (kNN 간선, 없으면 기본 false) 를 env_config.knn_edges 로 넣는다 (한 곳에서만 설정 — env 가 kNN 간선 거리를 계산할지).
 최상위 role_gamma (role SMDP 할인 γ_r) 는 model.custom_model_config.role_gamma 로 복사한다 (RLlib 이 모르는 최상위 키라
 train.py 가 빼므로, training/role/ppo.py 가 policy config 의 이 값으로 role advantage 를 계산). 최상위 gamma 는 task SMDP 할인 · RLlib 설정.
 """
 import copy
 import os
+
+from env.role.graph_obs import KNN_EDGES_DEFAULT
 
 import yaml
 
@@ -65,9 +68,11 @@ def load_config(paths=None):
     for p in paths or DEFAULT_FILES:
         with open(p, "rb") as f:
             cfg = merge(cfg, yaml.safe_load(f) or {})
-    s_max = (((cfg.get("model") or {}).get("custom_model_config") or {}).get("gnn") or {}).get("s_max")
-    if s_max is not None and isinstance(cfg.get("env_config"), dict):
-        cfg["env_config"]["s_max"] = int(s_max)
+    gnn = (((cfg.get("model") or {}).get("custom_model_config") or {}).get("gnn") or {})
+    if gnn and isinstance(cfg.get("env_config"), dict):
+        if gnn.get("s_max") is not None:
+            cfg["env_config"]["s_max"] = int(gnn["s_max"])
+        cfg["env_config"]["knn_edges"] = bool(gnn.get("knn_edges", KNN_EDGES_DEFAULT))
     if cfg.get("role_gamma") is not None:
         cfg.setdefault("model", {}).setdefault("custom_model_config", {})["role_gamma"] = float(cfg["role_gamma"])
     check_task_rewards(cfg)

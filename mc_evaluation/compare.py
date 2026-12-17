@@ -174,7 +174,9 @@ def run_env_config(policies, env_config=None):
         e, w = runtime_env_config(load_train_config(find_checkpoint(p["path"])).get("env_config", {}), env, FREE_KEYS)
         e = strip_policy_keys(e)
         if run_env is not None and e != run_env:
-            raise ValueError(f"{p['label']}: 관측 shape 키가 다른 모델과 달라 같은 env 로 비교할 수 없음 ({'; '.join(w)})")
+            keys = sorted(k for k in set(e) | set(run_env) if e.get(k) != run_env.get(k))
+            raise ValueError(f"{p['label']}: 관측 shape 키 (또는 knn_edges) 가 다른 모델과 달라 같은 env 로 비교할 수 없음 "
+                             f"({', '.join(keys)}{'; ' if w else ''}{'; '.join(w)})")
         run_env = e
         warnings += [f"{p['label']}: {x}" for x in w]
     return (run_env if run_env is not None else env), warnings

@@ -13,7 +13,8 @@ UAV 별 (agents 튜플, 좌표는 절대 정규화 (x / W, y / H), BFS 거리는
     role_mask (3) / role_needed (1)
     S: s_ids (S,) 생존자 번호 (패딩 -1) / s_pos (S, 2) / s_elapsed (S,) min(t / τ, 1) / s_tau (S,) (τ - t) / T /
        s_held (S,) 그룹의 다른 UAV 가 맡음 / rescue_mask (S,) 할당 가능 후보 / us_d (N, S) BFS(l, s) /
-       us_sigma (N, S) (τ - t - ETA) / τ (ETA = BFS, 용량 0 이면 depot 경유) / ss_dist (S, S)
+       us_sigma (N, S) (τ - t - ETA) / τ (ETA = BFS, 용량 0 이면 depot 경유) / ss_dist (S, S) (kNN 간선 거리 — ss_dist · kk_dist · sf_dist 는
+       env_config.knn_edges false 면 계산하지 않고 1)
     구조 할당 입력 (정수 원값, GNN 입력 아님 · 모델은 쓰지 않음 — env 할당 입력 assign_view 와 같은 값): asg_d (S,) 자기 -> S 노드 BFS (-1 도달 불가) /
        asg_tau (S,) τ - t / asg_pair (S, S) S 노드끼리 BFS (그룹 지도, rescue cbba 만 — 아니면 -1)
     F: k_pos (K, 2) 결정 UAV 에게 가장 가까운 덩어리 셀 (추정 담당 셀 제외, 도달 가능 셀 없으면 대표 셀 r(C_k)) /

@@ -12,7 +12,9 @@ model:
     gnn:                        # 이종 그래프 GNN (models/role/gnn.py, 사양 env/role/graph_obs.py) — 세 네트워크 (role / rescue / explore) 가 같은 설정으로 각자 가짐
       embed_dim: 128            # 노드 임베딩 차원 D
       n_layers: 2               # 메시지 전달 층 수 L (층 · 관계 · 방향마다 파라미터 따로)
-      knn_k: 6                  # S–S / F–F / S–F kNN 이웃 수 (k 번째와 거리가 같은 이웃은 모두 포함)
+      knn_edges: false          # S–S / F–F / S–F kNN 간선 · 관계 (false = U 중심 관계 5 개만, env 도 kNN 간선 거리를 계산하지 않음.
+                                #   load_config 가 env_config.knn_edges 로 넣음)
+      knn_k: 6                  # S–S / F–F / S–F kNN 이웃 수 (k 번째와 거리가 같은 이웃은 모두 포함, knn_edges true 일 때만)
       s_max: 16                 # S (생존자) 노드 수 = 할당 행동의 생존자 슬롯 수 (load_config 가 env_config.s_max 로 넣음)
       attn_heads: 4             # 관계별 이웃 집계 multi-head attention (q = W_q h_v, k / v = W [h_u ‖ e_uv]) 의 head 수 (embed_dim 을 나눠야 함)
                                 # loss 가중치 λ_role / λ_rescue / λ_explore 는 role.yaml / task.yaml
