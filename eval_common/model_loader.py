@@ -271,6 +271,9 @@ def inspect_model(path, with_weights=False, use=COMPONENT_KEYS):
             if bad:
                 raise IncompatibleModel(f"cannot load: {rel(path)} — {k} 네트워크의 입력 차원이 지금 그래프와 다름: {', '.join(bad)} "
                                         f"(gnn-slim 이전 모델 = U 11 · context 4 · U–U 4, κ 추가 전 = U 12) — 새로 학습하세요")
+        if comp["role"]["mode"] == "learn" and "role" in use and ACTOR["role"] + "att.S.w_o.weight" not in weights:
+            raise IncompatibleModel(f"cannot load: {rel(path)} — 역할 디코더에 multi-head 후보 attention 요약 (att.S · att.F) 이 없는 예전 모델 "
+                                    f"— 새로 학습하세요")
     return ModelSpec(rel(path), ck, comp, meta, kind, weights, train_cfg)
 
 

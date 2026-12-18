@@ -37,7 +37,7 @@ depot 은 노드가 아니다 (U 노드의 depot BFS 특징 · σ 의 depot 경�
     S–F  생존자마다 가장 가까운 덩어리 kNN (같은 규칙) [p_m^f - p_k^s (2, p^f = 위 c*), 생존자에서 덩어리의 가장 가까운 셀 (ghost 제외) 까지 BFS]  = 3
 네트워크 (models/role/net.py) — 세 네트워크 모두 노드 U · S · F, 관계 S→U, U→S, F→U, U→F, U→U (knn_edges true 면 + S→S, F→F,
 S→F, F→S) (gnn.edge_update true 면 U–S, U–F 간선 층마다 갱신, 기본 false), 파라미터는 네트워크마다 따로
-    역할 선택   logits = ξ_dec(h_i ‖ ξ_ctx(c_i)) -> 3
+    역할 선택   logits = ξ_dec(h_i ‖ ξ_ctx(c_i) ‖ s^S_i ‖ s^F_i) -> 3 (s^S · s^F = 후보 S · F 의 multi-head attention 요약, 후보 없으면 0)
     rescue      후보 = S pointer attention (key 에 U–S 간선 — edge_update false 면 encoder 임베딩)
     explore     후보 = F pointer attention (key 에 U–F 간선). 1 단계만 — 2 단계 구간 배정은 env 의 거리 Hungarian
 대표 셀 (측지 medoid, env/role/clusters.py geodesic_medoid): r(S) = argmin_{p∈S} Σ_{p'∈S} d_S(p, p') (d_S = S 의 셀만 지나는 8-연결

@@ -285,6 +285,11 @@ python -m tests.role.test_stage_timer     # 결정 시간 단계 (배타 구간 
   `sf_dist`) 를 계산하지 않고 1 로 채운다 (관측 키 · shape 는 그대로). 평가에서는 체크포인트의 값을 따른다.
   `edge_update` (기본 false) — true 면 U–S / U–F 간선을 층마다 갱신, false 면 rescue / explore pointer key 의 간선은 encoder 임베딩.
   `n_layers` (기본 1) — 메시지 전달 층 수. 이전 구조 = `knn_edges: true`, `edge_update: true`, `n_layers: 2`.
+- 역할 디코더: logits = ξ_dec(h_i ‖ ξ_ctx(c_i) ‖ s^S_i ‖ s^F_i). s^S_i = 후보 생존자 multi-head attention 요약 (head 수 =
+  `gnn.attn_heads`, 인코더 집계와 같은 방식) — q_i = W_Q [h_i ‖ ξ_ctx(c_i)], k_j = W_K [h_j ‖ e_ij], v_j = W_V [h_j ‖ e_ij] (U–S 간선)
+  를 head 마다 D / H 로 나눠 softmax_{j∈M_i}(q·k / √(D / H)) 로 v 가중합, head 를 이어 붙여 W_O. M_i = 그 차례의 rescue_mask
+  (같은 그룹 앞 차례가 고른 생존자 제외). s^F_i 는 후보 덩어리 (U–F 간선, explore_mask) 로 같은 방식 (S · F 가 각자 가중치). clip 없음,
+  후보가 없으면 0 벡터. 가중치는 역할 네트워크 안에만 있다.
 - U 노드 κ (마지막 특징, 세 네트워크 공통): 1 = 이번 이벤트에서 재결정하지 않음 또는 앞 차례에 결정을 끝냄 (rescue learn 은 역할 +
   생존자 / 덩어리까지), 자신 0.
 - CBBA 경로 점수 Σ λ^(τ_ij − t) (마감을 넘기는 삽입 불가), 번들 길이 ≤ 남은 용량, 그룹 안 동기 합의 (동률 = 번호 작은 UAV),

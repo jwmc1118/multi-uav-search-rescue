@@ -6,7 +6,12 @@ env/role/graph_obs.py). 세 네트워크의 그래프는 같은 구성:
     관계 S→U, U→S, F→U, U→F, U→U (gnn.knn_edges true 면 + S→S, F→F, S→F, F→S), gnn.edge_update true 면 U–S / U–F 간선
     층마다 갱신 (false 면 pointer key 의 간선 = encoder 임베딩 e^0)
     encoder = 노드 종류별 · 간선 종류별 2 층 MLP (ReLU) -> D, 그룹 context c_i = [ρ_i, η_i, ν_i, ω_i, t / T_max] 는 ξ_ctx (2 층 MLP) -> D
-[역할 선택]   logits = ξ^role_dec( h_i^(L) ‖ ξ_ctx(c_i) ) ∈ R^3 -> role_mask -> softmax
+[역할 선택]   logits = ξ^role_dec( h_i^(L) ‖ ξ_ctx(c_i) ‖ s^S_i ‖ s^F_i ) ∈ R^3 -> role_mask -> softmax
+              후보 attention 요약 (multi-head, head 수 H = gnn.attn_heads, clip 없음, 가중치는 역할 네트워크 안, S · F 요약이 각자):
+              q_i = W_Q [h_i^(L) ‖ ξ_ctx(c_i)], k_j = W_K [h_j ‖ e_ij], v_j = W_V [h_j ‖ e_ij] (각 D, head 마다 D / H 로 나눔),
+              head 마다 β_j = softmax_{j∈M_i}(q_iᵀ k_j / √(D / H)), Σ_j β_j v_j -> head 이어 붙여 W_O (D -> D) = s^S_i
+              (S 노드 · U–S 간선 — pointer 와 같은 규칙, M_i = 이 차례의 rescue_mask = 같은 그룹 앞 차례가 고른 생존자 제외),
+              s^F_i 같은 방식 (F 노드 · U–F 간선, F_i = explore_mask). 후보가 없으면 그 요약 = 0 벡터
 [rescue]      후보 = S (생존자), pointer attention q_i = W_Q [h_i^(L) ‖ ξ_ctx(c_i)], k_j = W_K [h_j^(L) ‖ e_ij] (U–S 간선 — edge_update
               면 e_ij^(L), 아니면 e_ij^0),
               u_ij = C tanh(q_iᵀ k_j / √D), π(j | i) = softmax_S(u_ij + M_ij), M = rescue_mask (같은 그룹 앞 차례가 고른 생존자 제외)
@@ -195,18 +200,59 @@ class GraphNetwork(nn.Module):
         return h, e, r, self.ctx(gr["ctx"])
 
 
-class RoleNetwork(GraphNetwork):
-    """역할 선택: logits = ξ_dec(h_i^(L) ‖ ξ_ctx(c_i)) ∈ R^3."""
+class CandidateAttention(nn.Module):
+    """역할 디코더의 후보 요약 (multi-head attention, models/role/gnn.py AttentionAgg 와 같은 방식 — query 입력이 2D 라 따로 둔다).
+    q_i = W_Q [h_i ‖ ξ_ctx(c_i)], k_j = W_K [h_j ‖ e_ij], v_j = W_V [h_j ‖ e_ij] (각 D) 를 head 마다 D / H 로 나눠
+    점수 q·k / √(D / H) -> 후보 마스크 softmax -> v 가중합, head 를 이어 붙여 W_O (D -> D). tanh clip 없음, 후보 0 개면 0 벡터."""
 
-    need = (("U",), ())                  # decoder 는 결정 UAV 의 U 임베딩만 쓴다
+    def __init__(self, D, heads):
+        super().__init__()
+        assert D % heads == 0, f"embed_dim {D} 가 attn_heads {heads} 로 나눠지지 않음"
+        self.H, self.dh = heads, D // heads
+        self.w_q = nn.Linear(2 * D, D, bias=False)
+        self.w_k = nn.Linear(2 * D, D, bias=False)
+        self.w_v = nn.Linear(2 * D, D, bias=False)
+        self.w_o = nn.Linear(D, D)
+
+    def forward(self, qi, hj, ej, m):
+        """qi (G, 2D) = [h_i ‖ ξ_ctx(c_i)], hj (G, M, D), ej (G, M, D), m (G, M) 후보 -> (G, D)."""
+        G, M, D = hj.shape
+        H, dh = self.H, self.dh
+        kv = torch.cat([hj, ej], -1)
+        q = self.w_q(qi).view(G, 1, H, dh)
+        k = self.w_k(kv).view(G, M, H, dh)
+        v = self.w_v(kv).view(G, M, H, dh)
+        score = (q * k).sum(-1) / math.sqrt(dh)                                  # (G, M, H)
+        mm = m.unsqueeze(-1)
+        w = torch.softmax(score.masked_fill(~mm, -1e9), dim=1) * mm.to(score.dtype)   # 후보 없는 행은 전부 0
+        out = (w.unsqueeze(-1) * v).sum(1).reshape(G, D)
+        return self.w_o(out) * m.any(-1, keepdim=True).to(out.dtype)           # 후보 0 개 -> 0 벡터 (W_O bias 도 끔)
+
+
+class RoleNetwork(GraphNetwork):
+    """역할 선택: logits = ξ_dec(h_i^(L) ‖ ξ_ctx(c_i) ‖ s^S_i ‖ s^F_i) ∈ R^3.
+
+    s^S_i = 후보 S (M_i = cand_S, U–S 간선) 위 multi-head attention 요약 (CandidateAttention, head 수 = gnn.attn_heads),
+    s^F_i = 후보 F (F_i = cand_F, U–F 간선) 위 같은 방식 (S · F 요약이 각자 W_Q · W_K · W_V · W_O). 후보가 없으면 0 벡터.
+    간선은 pointer 와 같은 규칙 (edge_update 면 마지막 층 갱신값, 아니면 encoder 임베딩 e^0)."""
+
+    need = (("U", "S", "F"), ("US", "UF"))   # 결정 UAV 의 U 임베딩 + 후보 요약용 S · F 임베딩과 U–S · U–F 간선
 
     def __init__(self, D, g):
         super().__init__(D, g)
-        self.dec = mlp2(2 * D, D, N_ROLES)
+        self.att = nn.ModuleDict({k: CandidateAttention(D, int(g["attn_heads"])) for k in ("S", "F")})
+        self.dec = mlp2(4 * D, D, N_ROLES)
+
+    def summaries(self, h, e, r, c, gr):
+        """(s^S_i, s^F_i) — 각 (G, D)."""
+        ii = gr["ii"]
+        qi = torch.cat([h["U"][r, ii], c], -1)
+        return qi, tuple(self.att[k](qi, h[k], e[ek][r, ii], gr[f"cand_{k}"]) for k, ek in (("S", "US"), ("F", "UF")))
 
     def forward(self, gr):
-        h, _, r, c = self.encode(gr)
-        return self.dec(torch.cat([h["U"][r, gr["ii"]], c], -1)), h
+        h, e, r, c = self.encode(gr)
+        qi, (sS, sF) = self.summaries(h, e, r, c, gr)
+        return self.dec(torch.cat([qi, sS, sF], -1)), h
 
 
 class PointerNetwork(GraphNetwork):
@@ -376,7 +422,8 @@ class RoleNet(nn.Module):
                              "SF": torch.cat([kp[:, None, :, :] - sp[:, :, None, :], A("sf_dist")[..., None]], -1)})
                 adj.update({"SS": knn_adj(A("ss_dist"), mS, self.knn_k), "FF": knn_adj(A("kk_dist"), mF, self.knn_k),
                             "SF": knn_adj(A("sf_dist"), mS, self.knn_k, mF)})
-            return {"bi": bi, "ii": ii, "ctx": ctx[bi, ii], "x": x, "mask": mask, "edge": edge, "adj": adj}
+            return {"bi": bi, "ii": ii, "ctx": ctx[bi, ii], "x": x, "mask": mask, "edge": edge, "adj": adj,
+                    "cand_S": res_mask[bi, ii], "cand_F": exp_mask[bi, ii]}   # 역할 후보 요약 마스크 (이 차례 값)
 
         prof = self.profile
         sec = prof.section if prof is not None else _no_section

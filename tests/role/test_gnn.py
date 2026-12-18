@@ -18,6 +18,8 @@
 [10] GNN 구조 설정 조합 (STRUCTURES: gnn.knn_edges · edge_update · n_layers — 기본 (false, false, 1), 이전 구조 (true, true, 2)):
     관계 · 간선 키 · 간선 갱신 모듈 · 층 수, env kNN 간선 거리 (false 면 전부 1),
     추론 (no_grad) forward 와 학습 재생 (grad, taken 행동) forward 가 같은 logits, 손실 backward
+[11] 역할 디코더 후보 multi-head attention 요약 (head 수 = gnn.attn_heads): 그래프의 cand_S / cand_F = 그 차례의 rescue_mask (앞 차례 고른 생존자 제외) / explore_mask,
+    후보가 0 개면 요약 = 0 벡터 · logits 와 gradient 에 NaN 없음, 후보 밖 노드를 바꿔도 요약이 같음
 """
 import copy
 
@@ -447,9 +449,60 @@ def check_structures(steps=30):
     print("[10] GNN structures: forward (no_grad) == replay (grad), backward ok; " + "; ".join(rows))
 
 
+def check_role_summary(steps=40):
+    """[11] 역할 후보 요약: 마스크 출처, 후보 0 개 -> 0 벡터 (NaN 없음), 후보 밖 노드 무영향."""
+    env, prep, m = make()
+    rn = m.net.role_net
+    env.seed(4)
+    obs = env.reset()
+    n_role = n_part = 0
+    for _ in range(steps):
+        trace = []
+        m.net.debug_trace = trace
+        with torch.no_grad():
+            m({"obs": obs_t(prep, obs)}, [], None)
+        m.net.debug_trace = None
+        exp0 = torch.as_tensor(np.stack([a["explore_mask"] for a in obs["agents"]])) > 0.5
+        res0 = torch.as_tensor(np.stack([a["rescue_mask"] for a in obs["agents"]])) > 0.5
+        for e in trace:
+            if e["stage"] != "role":
+                continue
+            g = e["graph"]
+            ii = g["ii"]
+            assert torch.equal(g["cand_F"], exp0[ii]) and bool((g["cand_S"] <= res0[ii]).all())
+            assert bool((g["cand_S"] <= g["mask"]["S"]).all()) and bool((g["cand_F"] <= g["mask"]["F"]).all())
+            g0 = dict(g, cand_S=torch.zeros_like(g["cand_S"]), cand_F=torch.zeros_like(g["cand_F"]))
+            rn.zero_grad()
+            _, sums = rn.summaries(*rn.encode(g0), g0)
+            for kind, sm in zip("SF", sums):
+                assert torch.equal(sm, torch.zeros_like(sm)), kind
+            lg, _ = rn(g0)
+            assert bool(torch.isfinite(lg).all())
+            lg.sum().backward()
+            assert all(bool(torch.isfinite(p.grad).all()) for p in rn.parameters() if p.grad is not None)
+            n_role += 1
+            mS = g["cand_S"]
+            if bool(mS.any()) and bool((~mS & g["mask"]["S"]).any()):      # 후보 밖 S 노드 임베딩을 바꿔도 요약 같음
+                with torch.no_grad():
+                    h, ed, r, c = rn.encode(g)
+                    _, (a1, _) = rn.summaries(h, ed, r, c, g)
+                    h2 = dict(h, S=h["S"] + 100.0 * (~mS).unsqueeze(-1).float())
+                    _, (a2, _) = rn.summaries(h2, ed, r, c, g)
+                assert torch.allclose(a1, a2, atol=1e-5)
+                n_part += 1
+        act = {k: [int(v) for v in m.last_out["actions"][k][0]] for k in ("role", "task")}
+        obs, _, done, _ = env.step(act)
+        if done:
+            break
+    assert n_role > 0, n_role
+    print(f"[11] role candidate summary: cand masks ok, zero candidates -> 0 vector / finite logits · grads ({n_role} role "
+          f"graphs), non-candidates ignored ({n_part})")
+
+
 if __name__ == "__main__":
     register_all()
     check_structures()
+    check_role_summary()
     check_invariance()
     check_two_hop()
     check_knn_ties()
