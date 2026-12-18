@@ -273,9 +273,14 @@ python -m tests.role.test_stage_timer     # 결정 시간 단계 (배타 구간 
   8-연결 BFS, 동률이면 셀 인덱스가 작은 쪽). 세그먼트의 medoid (`cluster_medoid`, 분할 · rebalance 보정 뒤 다시 계산) 와 덩어리의
   r(C_k) (`blob_rep`, 추정 담당 셀을 뺀 셀 기준) 가 모두 이 정의. 클러스터 값 (F 노드 위치 · 크기, U–F · F–F · S–F 거리, critic
   nearest_cluster_dist · largest 크기, utility 의 N_m, r(C_k)) 은 추정 담당 셀 (ghost) 을 뺀 셀 기준 (덩어리 슬롯 순서 · k_max 자르기는
-  DBSCAN 덩어리 전체 크기 순) — F 노드 위치 = 결정 UAV 에게 가장 가까운 셀
-  (도달 가능 셀이 없으면 r(C_k)), UAV 목표 좌표 (goal_point) = EXPLORE 면 r(자기 세그먼트), 세그먼트 배정 전
-  (순차 디코딩 중 1 단계만 고름) 이면 고른 덩어리의 r(C_k) (관측 `k_rep`).
+  DBSCAN 덩어리 전체 크기 순) — F 노드 위치 = 덩어리 대표 셀 r(C_k) (관측 `k_rep`).
+  UAV 목표 좌표 (goal_point, U 노드 g_l) = 실제 이동 목표: RESCUE = 목표 생존자, RETURN = depot, EXPLORE = 지금 따라가는 이동 목표 셀
+  (latch 된 goal 셀), 없으면 고른 덩어리에서 그 UAV 기준 가장 가까운 셀, 그것도 없으면 현재 위치. 순차 디코딩 중 1 단계를 고른 UAV 는
+  고른 덩어리의 `k_pos` (자기 관측 = 자기 기준 가장 가까운 셀, 도달 가능 셀이 없으면 r(C_k)).
+- 노드 특징 (`env/role/graph_obs.py`): U 10 = [x, y, c/c_max, 역할 one-hot 3, g_l (2), depot BFS, κ], S 4 = [x, y, 골든타임 경과,
+  claim], F 4 = [r(C_k) x, y, size, claim_frac]. claim = κ = 1 인 그룹 팀원 (결정 UAV 자신 제외) 의 목표 생존자면 1,
+  claim_frac = κ = 1 인 팀원 (자신 제외) 중 그 덩어리에 배정된 수 / 그룹 UAV 수 — 모델이 순차 디코딩 차례마다 계산 (rescue llf / cbba
+  에서 역할만 고른 UAV 는 목표가 없으므로 claim 에 들어가지 않는다).
 - 그룹 context c_i = [ρ, η, ν, ω, t/T_max] (ω = 결정 UAV 의 그룹 연결도 (|U_i| − 1)/(|U| − 1), 관측 `team_omega`): η = 1 − (그룹 지식이 관측한 free + 장애물 셀) / (맵 전체 셀 N_r · N_c) — 실제 free 셀 수를
   쓰지 않는다.
 - 그래프 U 노드 = 결정 UAV 의 현재 통신 그룹 멤버 (그룹 밖 UAV 는 그래프에 없음), U 노드 입력 10 차원 (`env/role/graph_obs.py U_FEATURES`).

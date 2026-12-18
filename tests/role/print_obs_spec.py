@@ -1,5 +1,6 @@
 """계층 구조 env 관측 명세 출력 — 관측 키 / shape, 행동 공간, 그리고 세 네트워크 (역할 선택 / rescue / explore) 가 보는 이종 그래프
-(노드 U / S / F, 간선 U–U / U–S / U–F / S–S / F–F / S–F, 그룹 context) 특징의 이름 · 값 범위 (사양 env/role/graph_obs.py).
+(노드 U 10 / S 4 (x, y, elapsed, claim) / F 4 (x_med, y_med = 덩어리 대표 셀 r(C_k), size, claim_frac), 간선 U–U / U–S / U–F /
+S–S / F–F / S–F, 그룹 context) 특징의 이름 · 값 범위 (사양 env/role/graph_obs.py). U 노드 목표 위치 = goal_point (실제 이동 목표).
 결정 그래프 종류: role = 역할 선택 네트워크, rescue = rescue 네트워크, s1 = explore 네트워크 (1 단계). 세 그래프는 같은 구성.
 
     python -m tests.role.print_obs_spec [seed] [steps]

@@ -7,7 +7,8 @@
     셀 (예전 medoid) 과 다른 답, 동률이면 셀 인덱스가 작은 쪽, D 재사용 결과 같음
 [2] 규칙 에피소드 (llf_minpos, sim.step) 의 매 step: EXPLORE UAV 의 cluster_medoid == geodesic_medoid(그 세그먼트) — 덩어리를 나눈
     경우 (담당 2 대 이상) / 안 나눈 경우 (1 대) 모두
-[3] 순차 디코딩 중 1 단계 덩어리만 고른 UAV (세그먼트 배정 전) 의 그래프 목표 좌표 == 그 덩어리의 r(C_k) (관측 k_rep = blob_rep)
+[3] 순차 디코딩 중 1 단계 덩어리만 고른 UAV (세그먼트 배정 전) 의 그래프 목표 좌표 == 그 UAV 관측의 k_pos (자기 기준 가장 가까운
+    셀), F 노드 위치 == 그 덩어리의 r(C_k) (관측 k_rep = blob_rep)
 [5] 매 step 재분할 (rebalance): 담당 2 대인 덩어리의 추정 담당 셀을 뺀 셀이 1 개뿐이어도 에러 없이 한 대만 그 셀 (r = 그 셀),
     다른 한 대는 구간 없음 (측지 행렬 1 x 1)
 [4] 도달 가능한 셀이 없는 F 노드 위치 == r(C_k), F 노드 크기 · r(C_k) 는 추정 담당 셀 (ghost) 을 뺀 셀 기준
@@ -123,9 +124,12 @@ def check_decoding():
     g2 = next(e["graph"] for e in model.net.debug_trace if e["stage"] == "role" and e["graph"]["ii"].tolist() == [2])
     got = g2["x"]["U"][0, 1, 6:8].numpy()                                  # UAV 2 의 역할 그래프에서 UAV 1 의 목표 좌표
     near = ob["agents"][1]["k_pos"][0]
-    assert np.allclose(got, want, atol=1e-6), (got, want)
-    print(f"[3] decoding: UAV 1 picked blob 0 (segment not yet assigned) -> its goal in UAV 2's graph = r(C_0) {tuple(want)} "
-          f"(F node position for UAV 1 = nearest cell {tuple(near)})")
+    assert np.allclose(got, near, atol=1e-6), (got, near)
+    fpos = g2["x"]["F"][0, 0, 0:2].numpy()                                 # UAV 2 그래프의 F 노드 0 위치 = r(C_0)
+    want2 = np.asarray(sim.frame.normalized(sim.blob_rep(sim.comp[2], sim.clusters_of(2)[0])), np.float32)
+    assert np.allclose(fpos, want2, atol=1e-6), (fpos, want2)
+    print(f"[3] decoding: UAV 1 picked blob 0 (segment not yet assigned) -> its goal in UAV 2's graph = UAV 1's nearest cell "
+          f"k_pos {tuple(near)} (r(C_0) {tuple(want)}); F node position in UAV 2's graph = r(C_0) {tuple(fpos)}")
 
 
 def check_unreachable_and_ghost():

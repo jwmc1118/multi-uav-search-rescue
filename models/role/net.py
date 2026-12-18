@@ -3,6 +3,9 @@
 독립된 네트워크 3 개 (encoder · GNN · decoder · critic 파라미터 공유 없음, models/role/gnn.py HeteroGNN, 그래프 사양
 env/role/graph_obs.py). 세 네트워크의 그래프는 같은 구성:
     노드 U (결정 UAV 의 현재 통신 그룹 멤버, 역할 무관) · S (생존자) · F (frontier 덩어리)
+      U 10 = [x, y, c / c_max, 역할 one-hot 3, 목표 위치 g_l (2), depot BFS, κ], S 4 = [x, y, 골든타임 경과, claim],
+      F 4 = [r(C_k) 의 x, y (관측 k_rep), size, claim_frac] — claim (κ = 1 인 팀원 (자신 제외) 의 목표 생존자) · claim_frac (κ = 1 인
+      팀원 (자신 제외) 중 그 덩어리에 배정된 수 / 그룹 UAV 수) 는 build() 가 차례마다 tgt · slot_now · κ 로 계산
     관계 S→U, U→S, F→U, U→F, U→U (gnn.knn_edges true 면 + S→S, F→F, S→F, F→S), gnn.edge_update true 면 U–S / U–F 간선
     층마다 갱신 (false 면 pointer key 의 간선 = encoder 임베딩 e^0)
     encoder = 노드 종류별 · 간선 종류별 2 층 MLP (ReLU) -> D, 그룹 context c_i = [ρ_i, η_i, ν_i, ω_i, t / T_max] 는 ξ_ctx (2 층 MLP) -> D
@@ -38,8 +41,8 @@ components (custom_model_config, train.py 가 env.yaml components 에서 넣음)
   rescue llf / cbba (learn_llf_minpos · learn_cbba_utility) 면 역할만 (RESCUE = 목표 없음 = 현재 위치, 목표 생존자 -1), RESCUE
       마스크에 |A_g| > n^res_<i (관측 team_avail, n^res_<i = 이번 이벤트에서 앞 차례에 RESCUE 를 고른 같은 그룹 UAV 수 — env
       role_mask 와 같은 조건). 구조 할당 · fallback · 탐색 (minpos / utility) 은 env 가 역할 단계 뒤에 한다.
-  결정마다 역할 · 목표 (RESCUE = 생존자, RETURN = depot, EXPLORE = 고른 덩어리의 F 노드 위치 p^f) 와 확정 κ 를 연결 노드 상태에
-  반영하고 다음 차례 그래프를 다시 만든다. 아직 결정하지 않은 뒤 차례 UAV 는 이전 역할 ·
+  결정마다 역할 · 목표 (RESCUE = 생존자, RETURN = depot, EXPLORE = 고른 덩어리에서 자신 기준 가장 가까운 셀 = 자기 관측 k_pos)
+  와 확정 κ 를 연결 노드 상태에 반영하고 다음 차례 그래프 (U 노드, S claim, F claim_frac) 를 다시 만든다. 아직 결정하지 않은 뒤 차례 UAV 는 이전 역할 ·
   목표 · 덩어리 그대로 보인다.
   κ (세 네트워크 공통) = 재결정 안 함 (관측 team_kappa) 또는 앞 차례에 결정 (역할 + 구조 / 탐색) 을 끝냄 (자신 0).
   학습 재생 (taken = SampleBatch.ACTIONS) 도 같은 루프 — 순서 (id) 는 관측만으로 정해지므로 그대로 재현된다.
@@ -406,10 +409,13 @@ class RoleNet(nn.Module):
             mS = sid >= 0
             sp = A("s_pos")
             mF = A("explore_kcap") > 0.5
-            kp = A("k_pos")
+            kp = A("k_rep")                                                 # F 노드 위치 = 덩어리 대표 셀 r(C_k) (측지 medoid)
             is_t = (tg[:, :, None] == sid[:, None, :]) & mS[:, None, :]
             asg = (sl[:, :, None] == ar_k) & (sl[:, :, None] >= 0)
-            x = {"U": xU, "S": torch.cat([sp, A("s_elapsed")[..., None]], -1), "F": torch.cat([kp, A("k_size")[..., None]], -1)}
+            s_claim = (is_t & kap[:, :, None]).any(1).float()                 # κ 팀원 (자신 제외) 의 목표 생존자
+            f_claim = (asg & kap[:, :, None]).sum(1).float() / mU.sum(1, keepdim=True).clamp(min=1).float()   # κ 팀원 배정 비율
+            x = {"U": xU, "S": torch.cat([sp, A("s_elapsed")[..., None], s_claim[..., None]], -1),
+                 "F": torch.cat([kp, A("k_size")[..., None], f_claim[..., None]], -1)}
             mask = {"U": mU, "S": mS, "F": mF}
             edge = {"UU": dp,
                     "US": torch.stack([A("us_d"), A("us_sigma"), is_t.float()], -1),
@@ -507,7 +513,7 @@ class RoleNet(nn.Module):
                 task_act = scatter(task_act, b3, i3, a)
                 s1 = s1 | sel3
                 slot_now = scatter(slot_now, b3, i3, k3)
-                goal = scatter(goal, b3, i3, ob["k_rep"][b3, i3, k3])     # 목표 좌표 = 고른 덩어리의 대표 셀 r(C_k)
+                goal = scatter(goal, b3, i3, ob["k_pos"][b3, i3, k3])     # 목표 좌표 = 고른 덩어리에서 자신 기준 가장 가까운 셀
             done = done | sel
             fin = fin | sel                                                 # κ: 결정을 끝냄
             rem = rem & ~sel

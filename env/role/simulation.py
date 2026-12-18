@@ -1882,23 +1882,22 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         return any(self.kind[i] is not None for i in self.groups[g])
 
     def goal_point(self, l):
-        """UAV l 의 목표 지점 g_l (그래프 U 노드 / U–U 간선 / 연결성 C): RESCUE = 목표 생존자, EXPLORE = 세그먼트
-        대표 셀 r(세그먼트) (cluster_medoid), 세그먼트가 아직 없으면 (1 단계만 고름 / 구간을 못 받음) 고른 덩어리의 r(C_k) (blob_rep),
-        그것도 없으면 goal 셀, RETURN = depot, 없으면 현재 위치. 반환 (셀, 목표 있음)."""
+        """UAV l 의 목표 지점 g_l (그래프 U 노드 / critic 목표 채널): RESCUE = 목표 생존자, RETURN = depot, EXPLORE = 지금 따라가는
+        이동 목표 셀 (latch 된 goal 셀 — 수색 영역에서 가장 가까운 셀), 없으면 고른 덩어리에서 l 기준 가장 가까운 셀 (추정 담당 셀을
+        뺀 셀, l 의 BFS 장 — 관측 k_pos 와 같은 규칙), 그것도 없으면 현재 위치. 반환 (셀, 목표 있음)."""
         a = self.agents[l]
         if a.mode is Mode.RESCUE and a.assigned_target is not None:
             return tuple(self.targets[a.assigned_target].pos), True
         if a.mode is Mode.RETURN:
             return tuple(self.depot), True
-        if a.mode is Mode.EXPLORE and a.cluster_medoid is not None:
-            return tuple(a.cluster_medoid), True
+        if a.mode is Mode.EXPLORE and a.goal is not None:
+            return tuple(a.goal), True
         if a.mode is Mode.EXPLORE and a.blob is not None:
             g = self.comp[l]
             b = self.blob_index[g].get(a.blob) if g < len(getattr(self, "blob_index", [])) else None
-            if b is not None:
-                return tuple(self.blob_rep(g, b)), True
-        if a.mode is Mode.EXPLORE and a.goal is not None:
-            return tuple(a.goal), True
+            c = self._nearest_cell(l, self._blob_cells_for_split(g, b)) if b is not None else None
+            if c is not None:
+                return tuple(c), True
         return tuple(a.pos), False
 
     def s_nodes(self, i):

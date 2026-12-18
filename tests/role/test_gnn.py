@@ -3,7 +3,7 @@
     python -m tests.role.test_gnn
 
 [1] 그래프 구성 (모델이 직접 env 를 굴리며 순차 디코딩 trace 를 매 step 검사):
-    노드 · 간선 차원 (U 10, S 3, F 3, context 5 / UU 2, US 3, UF 2, SS 3, FF 3, SF 3), U 노드 = 결정 UAV 의 현재 통신 그룹 (역할 무관,
+    노드 · 간선 차원 (U 10, S 4, F 4, context 5 / UU 2, US 3, UF 2, SS 3, FF 3, SF 3), U 노드 = 결정 UAV 의 현재 통신 그룹 (역할 무관,
     세 네트워크 같음), S 노드 = 그룹이 아는 생존자만, 값: 절대 위치, depot BFS, 그룹 context [ρ, η, ν, ω^g_i, t / T_max] (ω = 결정
     UAV 자신의 team_omega), U–U 간선 = 상대 위치 (Δx, Δy) 만, U–S BFS 와 ETA 기반 σ, 앞 차례 RESCUE 결정이 뒤 그래프에 반영
 [1b] σ: 용량 0 이면 depot 경유 ETA = BFS(l, depot) + BFS(depot, s), 용량 > 0 이면 ETA = BFS(l, s)
