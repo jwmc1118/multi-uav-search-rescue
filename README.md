@@ -465,7 +465,7 @@ python -m tests.role.smoke_role_policy                                        # 
   → 비율이 범위 안이면 채택, 아니면 재생성. 따라서 갇힌 영역 / 도달 불가 조난자가 생기지 않는다.
 - `target_mode: random` 이면 매 에피소드 조난자 수(`num_targets`, 기본 [30, 100]) 와 위치를 새로 뽑는다 — 왕복 가능 셀만
   (실제 지도 depot BFS d* 로 2 d* ≤ B). 배치 `target_layout`: `uniform` (균일) | `cluster` (기본 — 확률 `cluster_uniform_prob`
-  0.2 로 균일, 아니면 군집 수 K ~ `cluster_k` [3, 10], 퍼짐 σ ~ `cluster_sigma` [3, 8], 배경 비율 ρ_bg ~ `cluster_bg` [0.1, 0.5];
+  0.2 로 균일, 아니면 군집 수 K ~ `cluster_k` [3, 10], 퍼짐 σ ~ `cluster_sigma` [2, 5], 배경 비율 ρ_bg ~ `cluster_bg` [0.05, 0.3];
   조난자마다 ρ_bg 확률로 균일, 아니면 중심 하나에서 BFS 거리 round(|z| σ) 인 셀, 한 셀에 하나). 배치 정보는 info
   `event_stats.layout_*` · 평가 지표 · GUI 에 남는다. 골든타임은 항상 `target_golden_time` 범위에서 매 에피소드 새로.
 - depot: `depot` (월드 x, y) 를 주면 고정, 없으면 맵마다 랜덤.

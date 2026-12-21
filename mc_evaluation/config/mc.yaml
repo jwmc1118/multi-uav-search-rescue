@@ -209,8 +209,8 @@ sweep:                          # 시나리오 스윕 (python main_mc.py --sweep
                         methods: [learn_learn_learn, learn_cbba_utility, learn_llf_minpos, cbba_utility, llf_minpos],
                         metrics: [rescue_rate, discover_rate, expire_found_rate, dec_role_rescue, dec_role_explore,
                                   dec_role_return, ret_energy_frac, ret_no_candidate_frac, charges_per_uav]}
-    cluster_bg:        {values: [0.1, 0.3, 0.5, 1.0],       # 조난자 배치: cluster ρ_bg 고정 (군집 배치만), 1.0 = uniform. 학습 cluster
-                        methods: [learn_learn_learn, learn_cbba_utility, learn_llf_minpos, cbba_utility, llf_minpos],     #   ρ_bg [0.1, 0.5] + 균일 20 %
+    cluster_bg:        {values: [0.05, 0.15, 0.3, 1.0],       # 조난자 배치: cluster ρ_bg 고정 (군집 배치만), 1.0 = uniform. 학습 cluster
+                        methods: [learn_learn_learn, learn_cbba_utility, learn_llf_minpos, cbba_utility, llf_minpos],     #   ρ_bg [0.05, 0.3] + 균일 20 %
                         metrics: [rescue_rate, discover_rate, expire_found_rate, ret_energy_frac]}
     n_uav:             {values: [2, 3, 4, 5],                             # agents 목록 길이 (첫 UAV 복제), 학습 5
                         methods: [learn_learn_learn, learn_cbba_utility, learn_llf_minpos, cbba_utility, llf_minpos],

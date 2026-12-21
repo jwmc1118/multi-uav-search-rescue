@@ -35,8 +35,8 @@ env_config:
   max_targets: 100              # critic 조난자 슬롯 수 (전체 조난자). num_targets 최댓값 이상
   target_layout: cluster        # 조난자 배치 (env/core/map_gen.py sample_targets): uniform | cluster
   cluster_k: [3, 10]            # cluster: 군집 수 K (에피소드마다 정수 균일)
-  cluster_sigma: [3.0, 8.0]     # cluster: 군집 퍼짐 σ (BFS 칸, 실수 균일) — 중심에서 BFS 거리 round(|z| σ), z ~ N(0, 1)
-  cluster_bg: [0.1, 0.5]        # cluster: 배경 균일 비율 ρ_bg (실수 균일) — 조난자마다 이 확률로 C_ok 균일
+  cluster_sigma: [2.0, 5.0]     # cluster: 군집 퍼짐 σ (BFS 칸, 실수 균일) — 중심에서 BFS 거리 round(|z| σ), z ~ N(0, 1)
+  cluster_bg: [0.05, 0.3]       # cluster: 배경 균일 비율 ρ_bg (실수 균일) — 조난자마다 이 확률로 C_ok 균일
   cluster_uniform_prob: 0.2     # cluster: 에피소드 전체를 균일 배치로 하는 확률
   max_episode_len: 400          # 에피소드 최대 길이 t_max. 시간 / 거리 특징의 정규화 분모
   d_max: null                   # 노드 특징 거리 정규화 분모 (최대 BFS 거리). null = rows + cols = 100 (40 x 60 맵)

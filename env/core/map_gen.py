@@ -195,9 +195,10 @@ def roundtrip_cells(obstacles, depot, battery, min_target_dist=3):
 
 
 def sample_targets(obstacles, depot, rng, n, battery=None, layout="uniform", cluster_k=(3, 10), cluster_sigma=(3.0, 8.0),
-                   cluster_bg=(0.1, 0.5), cluster_uniform_prob=0.2, min_target_dist=3):
+                   cluster_bg=(0.1, 0.5), cluster_uniform_prob=0.2, min_target_dist=3, detail=None):
     """조난자 n 명의 셀 (왕복 가능 셀 C_ok 안, 중복 없음) 과 배치 정보 {layout, K, sigma, rho_bg} (uniform 이면 K · sigma · rho_bg
-    = None). 위 모듈 docstring 의 규칙."""
+    = None). 위 모듈 docstring 의 규칙. detail (dict, 점검용 — tests/role/test_target_layout.py) 을 주면 cluster 배치의
+    centers (중심 셀 목록) 와 member (조난자마다 고른 중심 번호, 배경 균일 -1) 를 채운다 (난수 사용 · 결과는 같음)."""
     cells = roundtrip_cells(obstacles, depot, battery, min_target_dist)
     n = min(int(n), len(cells))
     info = {"layout": "uniform", "K": None, "sigma": None, "rho_bg": None}
@@ -223,12 +224,15 @@ def sample_targets(obstacles, depot, rng, n, battery=None, layout="uniform", clu
         free = np.argwhere(ok & ~used)
         return tuple(int(v) for v in free[rng.randint(len(free))])
 
-    out = []
+    out, member = [], []
     for _ in range(n):
         if rng.rand() < rho:
             c = uniform_free()
+            member.append(-1)
         else:
-            f = fields[rng.randint(len(fields))]
+            m = rng.randint(len(fields))
+            member.append(m)
+            f = fields[m]
             r = int(round(abs(rng.randn()) * sigma))
             c = None
             rmax = int(f.max())
@@ -242,4 +246,6 @@ def sample_targets(obstacles, depot, rng, n, battery=None, layout="uniform", clu
                 c = uniform_free()
         used[c] = True
         out.append(c)
+    if detail is not None:
+        detail.update(centers=centers, member=member)
     return out, info
