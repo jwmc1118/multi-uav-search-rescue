@@ -81,7 +81,9 @@ def check_rescue_mask_conflict():
     t.discovered_at = 0
     for k in range(sim.n_agents):
         sim.knowledge.known_free[k][t.pos] = True
+    sim._pair_cache.clear()                                # step 내 캐시 (그룹이 아는 생존자) 를 바꾼 지식으로 다시
     sim._prepare_role()
+    sim._set_decide_order()                                # |A_g| (rescue llf 기본 조합의 RESCUE 마스크) 를 지금 지식으로
     assert sim.comp[0] == sim.comp[1] and sim.role_mask(1)[Mode.RESCUE.value], "전제: 1 번도 처음엔 RESCUE 가능"
     taken = {0}                                            # 같은 step 에 앞 순서 (0 번) 가 조난자 0 을 고름
     m1, m0 = sim.role_mask(1, (), taken), sim.role_mask(0)

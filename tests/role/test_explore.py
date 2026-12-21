@@ -30,8 +30,8 @@ def blank_sim(n=3, **over):
     over["events"] = dict({"period": SCENARIO_PERIOD}, **(over.get("events") or {}))   # 시나리오는 재결정 원인을 직접 준다
     cfg["components"] = {"role": "learn", "rescue": "learn", "explore": "learn"}   # 시나리오 기본: 역할 · 구조 · 탐색 모두 시나리오의
                                                                                    #   결정 함수가 정함 (components= 로 바꿈)
-    for k, v in over.items():                                            # 예: role={...}, events={...}
-        cfg[k] = dict(cfg.get(k) or {}, **v)
+    for k, v in over.items():                                            # 예: role={...}, events={...}, battery_capacity=1000
+        cfg[k] = dict(cfg.get(k) or {}, **v) if isinstance(v, dict) else v
     sim = RoleSimulation(cfg)
     sim.random_state = np.random.RandomState(0)
     sim.reset()

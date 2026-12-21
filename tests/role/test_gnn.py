@@ -3,20 +3,21 @@
     python -m tests.role.test_gnn
 
 [1] 그래프 구성 (모델이 직접 env 를 굴리며 순차 디코딩 trace 를 매 step 검사):
-    노드 · 간선 차원 (U 10, S 4, F 4, context 5 / UU 2, US 3, UF 2, SS 3, FF 3, SF 3), U 노드 = 결정 UAV 의 현재 통신 그룹 (역할 무관,
-    세 네트워크 같음), S 노드 = 그룹이 아는 생존자만, 값: 절대 위치, depot BFS, 그룹 context [ρ, η, ν, ω^g_i, t / T_max] (ω = 결정
-    UAV 자신의 team_omega), U–U 간선 = 상대 위치 (Δx, Δy) 만, U–S BFS 와 ETA 기반 σ, 앞 차례 RESCUE 결정이 뒤 그래프에 반영
+    노드 · 간선 차원 (U 11, S 4, F 4, context 6 / UU 3, US 3, UF 2, SS 3, SF 3), U 노드 = 결정 UAV 의 현재 통신 그룹 (역할 무관,
+    세 네트워크 같음), S 노드 = 그룹이 아는 생존자만, 값: 절대 위치, 에너지 e / B, d_kn depot BFS, 그룹 context [ρ, η, ν, c_bl, ω^g_i,
+    t / T_max] (ω = 결정 UAV 자신의 team_omega, c_bl = backlog), U–U 간선 = (Δx, Δy, BFS(a, b)), U–S BFS 와 ETA 기반 σ, 앞 차례
+    RESCUE 결정이 뒤 그래프에 반영
 [1b] σ: 용량 0 이면 depot 경유 ETA = BFS(l, depot) + BFS(depot, s), 용량 > 0 이면 ETA = BFS(l, s)
 [2] attention 집계 순열 불변, 패딩 노드 무영향 (출력 0), U–S 간선 갱신도 순열 불변
 [3] 2-hop: A–B–C 사슬에서 L = 1 이면 C 가 A 에 안 닿고 L = 2 면 닿음
 [4] 그룹 연결도 ω^g_i = (|U_i| - 1) / (|U| - 1) (U_i = 통신 그룹): 그룹 {3, 2} -> 3 쪽 0.5, 2 쪽 0.25
 [6] 삭제된 / 모르는 모델 옵션은 에러 없이 무시
-[7] kNN 동률 (S–S / F–F / S–F): k 번째 이웃과 거리가 같은 이웃은 모두 포함, 노드 순서를 섞어도 인접 · GNN 출력이 같음
+[7] kNN 동률 (S–S / S–F): k 번째 이웃과 거리가 같은 이웃은 모두 포함, 노드 순서를 섞어도 인접 · GNN 출력이 같음
 [8] 크기 특징 size_feat(n) = min(1, log(1 + n) / log(1 + C_ref)), C_ref = explore.size_ref (null = H + W): 40 x 60 맵이면 100 (이전 고정값과
     같음), critic largest_cluster_size (role_group) 도 같은 함수, size_ref 를 숫자로 주면 그 값, 잘못된 값은 에러
 [9] 세 네트워크는 파라미터를 공유하지 않고, 각 네트워크 loss 는 자기 네트워크에만 gradient 를 준다
-[10] GNN 구조 설정 조합 (STRUCTURES: gnn.knn_edges · edge_update · n_layers — 기본 (false, false, 1), 이전 구조 (true, true, 2)):
-    관계 · 간선 키 · 간선 갱신 모듈 · 층 수, env kNN 간선 거리 (false 면 전부 1),
+[10] GNN 구조 설정 조합 (STRUCTURES: gnn.knn_relations · edge_update · n_layers — 기본 ([S2S, S2F], false, 1)):
+    관계 (U2U · U2S · U2F + 켠 kNN 관계, S2U · F2U 없음) · 간선 키 · 간선 갱신 모듈 · 층 수, env kNN 간선 거리 (끈 관계면 전부 1),
     추론 (no_grad) forward 와 학습 재생 (grad, taken 행동) forward 가 같은 logits, 손실 backward
 [11] 역할 디코더 후보 multi-head attention 요약 (head 수 = gnn.attn_heads): 그래프의 cand_S / cand_F = 그 차례의 rescue_mask (앞 차례 고른 생존자 제외) / explore_mask,
     후보가 0 개면 요약 = 0 벡터 · logits 와 gradient 에 NaN 없음, 후보 밖 노드를 바꿔도 요약이 같음
@@ -29,7 +30,7 @@ from ray.rllib.models import ModelCatalog
 
 from env.core.modes import Mode
 from env.core.targets import deadline
-from env.role.graph_obs import EFF, ESF, ESS, EUF, EUS, EUU, FC, FF, FS, FU
+from env.role.graph_obs import ESF, ESS, EUF, EUS, EUU, FC, FF, FS, FU
 from env.role.gym_env import RoleEnv
 from models.role.gnn import HeteroGNN
 from models.role.net import BASE
@@ -37,24 +38,24 @@ from models.role.rllib_model import RoleModel
 from training.catalog import register_all
 from training.config_loader import load_config
 
-U_CAP, U_ROLE, U_GOAL, U_DEPOT = 2, slice(3, 6), slice(6, 8), 8
+U_CAP, U_ENERGY, U_ROLE, U_GOAL, U_DEPOT = 2, 3, slice(4, 7), slice(7, 9), 9
 REL_US = (("S2U", "S", "U", "US"), ("U2S", "U", "S", "US"), ("U2U", "U", "U", "UU"), ("S2S", "S", "S", "SS"))   # GNN 단위 점검용
 
 
-STRUCTURES = ({"knn_edges": False, "edge_update": False, "n_layers": 1},     # 기본
-              {"knn_edges": True, "edge_update": False, "n_layers": 1},
-              {"knn_edges": False, "edge_update": True, "n_layers": 1},
-              {"knn_edges": False, "edge_update": False, "n_layers": 2},
-              {"knn_edges": True, "edge_update": True, "n_layers": 2})      # 이전 구조
+STRUCTURES = ({"knn_relations": ["S2S", "S2F"], "edge_update": False, "n_layers": 1},     # 기본 (관계 5 개)
+              {"knn_relations": [], "edge_update": False, "n_layers": 1},                 # kNN 끔 (관계 3 개)
+              {"knn_relations": ["S2S"], "edge_update": True, "n_layers": 1},
+              {"knn_relations": ["S2F"], "edge_update": False, "n_layers": 2},
+              {"knn_relations": ["S2S", "S2F"], "edge_update": True, "n_layers": 2})
 
 
 def make(n_agents=None, seed=0, gnn=None):
-    """env + 전처리기 + 모델 (무작위 가중치). gnn = model gnn 설정 덮어쓰기 (knn_edges 는 env_config 에도 — load_config 와 같은 규칙)."""
+    """env + 전처리기 + 모델 (무작위 가중치). gnn = model gnn 설정 덮어쓰기 (knn_relations 는 env_config 에도 — load_config 와 같은 규칙)."""
     cfg = load_config()
     cmc = copy.deepcopy(cfg["model"]["custom_model_config"])
     cmc["gnn"] = dict(cmc["gnn"], **(gnn or {}))
     ec = copy.deepcopy(cfg["env_config"])
-    ec["knn_edges"] = bool(cmc["gnn"]["knn_edges"])
+    ec["knn_relations"] = list(cmc["gnn"]["knn_relations"])
     if n_agents:
         ec["agents"] = [dict(ec["agents"][0]) for _ in range(n_agents)]
     ec["components"] = {"role": "learn", "rescue": "learn", "explore": "learn"}
@@ -91,10 +92,10 @@ def check_graph(steps=200):
         for e in trace:
             g, st = e["graph"], e["stage"]
             kinds.add(st)
-            assert g["x"]["U"].shape[-1] == FU and g["edge"]["UU"].shape[-1] == EUU == 2 and g["ctx"].shape[-1] == FC == 5
+            assert g["x"]["U"].shape[-1] == FU == 11 and g["edge"]["UU"].shape[-1] == EUU == 3 and g["ctx"].shape[-1] == FC == 6
             assert g["x"]["S"].shape[-1] == FS and g["x"]["F"].shape[-1] == FF
-            assert set(g["edge"]) == set(g["adj"]) == {"UU", "US", "UF"} | ({"SS", "FF", "SF"} if m.net.knn else set())
-            dims = {"US": EUS, "UF": EUF, "SS": ESS, "FF": EFF, "SF": ESF}
+            assert set(g["edge"]) == set(g["adj"]) == {"UU", "US", "UF", "SS", "SF"}     # 기본 knn_relations [S2S, S2F]
+            dims = {"US": EUS, "UF": EUF, "SS": ESS, "SF": ESF}
             assert all(g["edge"][k].shape[-1] == dims[k] for k in g["edge"] if k != "UU")
             for r, i in enumerate(g["ii"].tolist()):
                 n_rows += 1
@@ -104,11 +105,12 @@ def check_graph(steps=200):
                 xU = g["x"]["U"][r].numpy()
                 role_now = xU[:, U_ROLE].argmax(-1)
                 omega = sim.group_connectivity()
-                assert np.allclose(g["ctx"][r].numpy(), [bel["team_rho"][i], bel["team_eta"][i], bel["team_nu"][i], omega[i],
-                                                         bel["team_time"][i]], atol=1e-6)
+                assert np.allclose(g["ctx"][r].numpy(), [bel["team_rho"][i], bel["team_eta"][i], bel["team_nu"][i],
+                                                         sim.backlog()[i], omega[i], bel["team_time"][i]], atol=1e-6)
                 for l in np.flatnonzero(mU):
                     assert np.allclose(xU[l, 0:2], sim.frame.normalized(sim.agents[l].pos), atol=1e-6)
-                    assert abs(xU[l, U_DEPOT] - sim._nd(sim._dist(l, sim.depot))) < 1e-6
+                    assert abs(xU[l, U_DEPOT] - sim._nd(sim.d_kn(l))) < 1e-6           # d_kn (관측된 free 셀만)
+                    assert abs(xU[l, U_ENERGY] - sim.agents[l].energy / sim.agents[l].energy_max) < 1e-6
                 sid = [int(x) for x in ob["agents"][i]["s_ids"] if x >= 0]
                 assert set(sid) <= set(sim._group_known(sim.comp[i])), "그룹이 모르는 생존자"
                 eUS = g["edge"]["US"][r].numpy()
@@ -123,12 +125,13 @@ def check_graph(steps=200):
                         assert abs(eUS[l, s_, 0] - sim._nd(d)) < 1e-6, "U–S BFS"
                         sig = -1.0 if eta is None else float(np.clip((tau - sim.time - eta) / tau, -1, 1))
                         assert abs(eUS[l, s_, 1] - sig) < 1e-5, ("σ", eUS[l, s_, 1], sig)
-                eUU, aUU = g["edge"]["UU"][r].numpy(), g["adj"]["UU"][r].numpy()   # U–U 간선 = p_b - p_a (정규화 좌표)
+                eUU, aUU = g["edge"]["UU"][r].numpy(), g["adj"]["UU"][r].numpy()   # U–U 간선 = [p_b - p_a (정규화 좌표), BFS(a, b)]
                 for a in np.flatnonzero(mU):
                     for b in np.flatnonzero(mU):
                         assert aUU[a, b] == (a != b)
                         if a != b:
                             want = np.subtract(sim.frame.normalized(sim.agents[b].pos), sim.frame.normalized(sim.agents[a].pos))
+                            want = np.append(want, sim._nd(sim._dist(a, sim.agents[b].pos)))
                             assert np.allclose(eUU[a, b], want, atol=1e-6), (a, b, eUU[a, b], want)
                             n_uu += 1
                 if st == "role":                                     # 앞 차례 RESCUE 결정 반영 (역할 · 목표)
@@ -151,8 +154,8 @@ def check_graph(steps=200):
     m.net.debug_trace = None
     assert kinds == {"role", "rescue", "s1"} and n_seq > 0 and n_uu > 0, (kinds, n_seq, n_uu)
     print(f"[1] graph: {n_rows} decision graphs (role / rescue / frontier) checked — dims, U = current group "
-          f"(U input {FU}), context {FC} [ρ, η, ν, ω, t / T_max], depot BFS, "
-          f"U–S BFS + ETA sigma, {n_uu} U–U (Δx, Δy) pairs, {n_seq} sequential RESCUE updates")
+          f"(U input {FU}, energy · d_kn depot BFS), context {FC} [ρ, η, ν, c_bl, ω, t / T_max], "
+          f"U–S BFS + ETA sigma, {n_uu} U–U (Δx, Δy, BFS) pairs, {n_seq} sequential RESCUE updates")
 
 
 def check_sigma_depot():
@@ -394,26 +397,28 @@ def check_knn_ties():
 
 def check_structures(steps=30):
     """STRUCTURES 의 설정마다: 관계 · 간선 키, env kNN 간선 거리, 추론 = 학습 재생 logits, backward."""
-    from models.role.net import KNN_KEYS, KNN_RELATIONS, UAV_RELATIONS
+    from models.role.net import KNN_KEY, KNN_RELATIONS, UAV_RELATIONS
     rows = []
     for gs in STRUCTURES:
         env, prep, m = make(gnn=gs)
-        knn = gs["knn_edges"]
-        assert env.sim.knn_edges is knn and m.net.knn is knn
+        on = set(gs["knn_relations"])
+        knn = bool(on)
+        assert set(env.sim.knn_relations) == on and set(m.net.knn) == on
         for net in m.net.head_networks().values():
             rel = tuple(r[0] for r in net.gnn.rel)
-            assert rel == tuple(r[0] for r in UAV_RELATIONS + (KNN_RELATIONS if knn else ())), rel
-            assert set(net.gnn.enc_e) == {"UU", "US", "UF"} | (set(KNN_KEYS) if knn else set())
+            assert rel == tuple(r[0] for r in UAV_RELATIONS + tuple(r for r in KNN_RELATIONS if r[0] in on)), rel
+            assert not {"S2U", "F2U", "F2F", "F2S"} & set(rel), rel
+            assert set(net.gnn.enc_e) == {"UU", "US", "UF"} | {KNN_KEY[r] for r in on}
             assert net.gnn.edge_update == (("US", "UF") if gs["edge_update"] else ()) and hasattr(net.gnn, "e_upd") == gs["edge_update"]
             assert net.gnn.L == len(net.gnn.agg) == len(net.gnn.upd) == gs["n_layers"]
         env.seed(2)
         obs = env.reset()
         n_dec = n_knn = n_ptr = 0
         for _ in range(steps):
-            for ob in obs["agents"]:                                   # knn 끔: kNN 간선 거리는 계산하지 않음 (1)
-                kd = [ob[k] for k in ("ss_dist", "kk_dist", "sf_dist")]
-                n_knn += sum(int((v < 1).sum()) for v in kd)
-                assert knn or all((v == 1).all() for v in kd)
+            for ob in obs["agents"]:                                   # 끈 kNN 관계: 그 간선 거리는 계산하지 않음 (1)
+                for r, k in (("S2S", "ss_dist"), ("S2F", "sf_dist")):
+                    n_knn += int((ob[k] < 1).sum())
+                    assert r in on or (ob[k] == 1).all(), (r, k)
             x = obs_t(prep, obs)
             trace = []
             m.net.debug_trace = trace

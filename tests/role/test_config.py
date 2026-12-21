@@ -89,7 +89,11 @@ def check_deep_merge():
     assert ev["period"] == 10 and not {"new_survivor_targets", "option_continue_on_same_goal", "goal_latch"} & set(ev)
     assert cfg["env_config"]["s_max"] == cfg["model"]["custom_model_config"]["gnn"]["s_max"]
     g = cfg["model"]["custom_model_config"]["gnn"]
-    assert cfg["env_config"]["knn_edges"] is g["knn_edges"] is False and g["edge_update"] is False and g["n_layers"] == 1   # 기본 구조
+    assert cfg["env_config"]["knn_relations"] == g["knn_relations"] == ["S2S", "S2F"] and g["edge_update"] is False \
+        and g["n_layers"] == 1   # 기본 구조 (관계 5 개)
+    e = cfg["env_config"]
+    assert (e["capacity"], e["battery_capacity"], e["battery_drain"], e["return_energy_frac"]) == (5, 150, 1, 0.5)
+    assert (e["num_targets"], e["max_targets"], e["target_layout"]) == ([30, 100], 100, "cluster")
     assert cfg["model"]["custom_model_config"]["role_gamma"] == cfg["role_gamma"] == 1.0   # role SMDP γ_r (gamma 0.99 와 별개)
     print("[2] load_config deep-merges dicts key by key (env_config.rewards: role / task from head yamls; "
           "role_gamma -> model.custom_model_config.role_gamma), lists / scalars replaced")

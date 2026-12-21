@@ -12,6 +12,7 @@
 [4] CBBA 이벤트 "2": 번들 [v1, v2] 인 UAV 0 이 v1 을 구조하고 다시 RESCUE -> 번들을 전부 내려놓고 다시 입찰, 다른 RESCUE UAV
     (재결정 안 함, keeper) 도 합의에 참여해 실행 중인 첫 항목 v3 만 유지하고 나머지 (v4) 는 다시 입찰 -> UAV 0 에게 더 가까운 v4 를
     UAV 0 이 가져감
+[6] LLF 에너지 조건: 가까운 UAV 의 에너지가 d + d(생존자, depot) 보다 작으면 그 UAV 는 후보가 아니고 (σ · 배정에서 빠짐) 다른 UAV 에게
 [5] CBBA 번들 해제: 같은 장면에서 UAV 0 이 EXPLORE 를 고르면 풀린 v2 가 같은 step 에 다른 RESCUE UAV 의 번들 뒤에 붙음 (첫 항목 유지,
     cbba_release 1)
 """
@@ -174,7 +175,35 @@ def check_cbba_release():
           f"(first item T{v3} kept, cbba_release 1)")
 
 
+def check_llf_energy():
+    """LLF 에너지 조건: 생존자 u 에 UAV 0 이 더 가깝지만 에너지가 d(p_0, u) + d(u, depot) 보다 작다 -> ε^0(u) = 0 이라 0 의
+    후보 (victim_slots) 에 없고 σ_u 의 min 과 배정은 UAV 1 만 본다 -> u 는 UAV 1, UAV 0 은 배정 없음 (EXPLORE / RETURN)."""
+    sim = fresh(2, components=LLFM)
+    dr, dc = sim.depot
+    place(sim, [(dr, dc + 10), (dr, dc + 3)])
+    connect(sim, [[0, 1]])
+    set_front(sim, line(dr + 8, dc - 5, dc + 5))
+    u = add_victim(sim, (dr, dc + 14), deadline=200)              # d 4 (UAV 0) / 11 (UAV 1), depot 거리 14
+    sim.agents[0].energy = 4 + 14 - 1                              # e < d + d_dep
+    tick(sim)
+    assert u not in sim.victim_slots[0] and u in sim.victim_slots[1], sim.victim_slots
+    decide(sim, {0: R, 1: R}, {0: "periodic", 1: "periodic"})
+    assert sim.agents[1].assigned_target == u and sim.agents[0].assigned_target is None, \
+        [a.assigned_target for a in sim.agents]
+    sim2 = fresh(2, components=LLFM)                                # 에너지가 충분하면 가까운 UAV 0
+    place(sim2, [(dr, dc + 10), (dr, dc + 3)])
+    connect(sim2, [[0, 1]])
+    set_front(sim2, line(dr + 8, dc - 5, dc + 5))
+    u2 = add_victim(sim2, (dr, dc + 14), deadline=200)
+    tick(sim2)
+    decide(sim2, {0: R, 1: R}, {0: "periodic", 1: "periodic"})
+    assert sim2.agents[0].assigned_target == u2
+    print(f"[6] LLF energy: UAV 0 nearer (d 4) but e 17 < d + d_dep 18 -> not a candidate, T{u} to UAV 1 (d 11); "
+          f"with enough energy -> UAV 0")
+
+
 if __name__ == "__main__":
+    check_llf_energy()
     check_llf_order()
     check_mask()
     check_fallback()

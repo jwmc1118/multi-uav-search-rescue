@@ -4,7 +4,8 @@
 
  [1] 역할 마스크 = 표: cap 0 -> RETURN, EXPLORE / 0 < cap < cap_max 이고 부족분 >= return_min_deficit
      -> RESCUE, EXPLORE, RETURN / 부족분 < return_min_deficit -> RESCUE, EXPLORE / cap_max -> RESCUE, EXPLORE
- [2] depot 에서 충전 직후 RETURN 막힘 (반복 귀환 없음) + 이벤트 "3" (Return 완료)
+ [2] depot 에서 충전 직후 RETURN 막힘 (반복 귀환 없음) + 이벤트 "3" (재보급 + 충전 완료)
+ [3] 에너지 귀환: e / B <= return_energy_frac 면 RETURN 허용 (물품이 가득 차도), 재결정 원인 "5" (강제 귀환 E5) 면 RETURN 만
 """
 import numpy as np
 
@@ -33,16 +34,17 @@ def check_table():
     sim = setup(role={"return_min_deficit": 1})
     a = sim.agents[0]
     rows = []
-    for cap, want in ((0, {"RETURN", "EXPLORE"}), (1, {"RESCUE", "EXPLORE", "RETURN"}), (2, {"RESCUE", "EXPLORE", "RETURN"}),
-                      (3, {"RESCUE", "EXPLORE"})):
+    full = a.capacity_max                                           # q_max = 5
+    for cap, want in ((0, {"RETURN", "EXPLORE"}), (1, {"RESCUE", "EXPLORE", "RETURN"}), (full - 1, {"RESCUE", "EXPLORE", "RETURN"}),
+                      (full, {"RESCUE", "EXPLORE"})):
         a.capacity = cap
         got = roles(sim.role_mask(0))
         assert got == want, (cap, got, want)
         rows.append(f"cap {cap}: {sorted(got)}")
     sim = setup(role={"return_min_deficit": 2})
-    sim.agents[0].capacity = 2                                     # 부족분 1 < 2
+    sim.agents[0].capacity = full - 1                              # 부족분 1 < 2
     assert roles(sim.role_mask(0)) == {"RESCUE", "EXPLORE"}
-    sim.agents[0].capacity = 1                                     # 부족분 2 >= 2
+    sim.agents[0].capacity = full - 2                              # 부족분 2 >= 2
     assert roles(sim.role_mask(0)) == {"RESCUE", "EXPLORE", "RETURN"}
     # 할당 가능 생존자 / 덩어리가 없으면 그 역할 막힘, 전부 막히면 RETURN
     sim = setup()
@@ -51,7 +53,7 @@ def check_table():
     tick(sim)
     sim.agents[0].capacity = 3
     assert roles(sim.role_mask(0)) == {"RETURN"}, "전부 막히면 RETURN fallback"
-    print("[1] role mask table (cap_max 3, min_deficit 1): " + " / ".join(rows) +
+    print(f"[1] role mask table (cap_max {full}, min_deficit 1): " + " / ".join(rows) +
           "; min_deficit 2: cap 2 -> no RETURN, cap 1 -> RETURN; nothing available -> RETURN fallback")
 
 
@@ -73,7 +75,28 @@ def check_refill():
           f"(RETURN blocked)")
 
 
+def check_energy_return():
+    """에너지 귀환 조건: 가득 찬 물품 (부분 귀환 불가) 이어도 e / B <= return_energy_frac (0.5) 면 RETURN 허용, 그보다 크면
+    불가. 재결정 원인 "5" (강제 귀환 E5) 면 RETURN 만. null 이면 에너지 조건 없음."""
+    sim = setup()
+    a = sim.agents[0]
+    a.capacity = a.capacity_max
+    B = a.energy_max
+    a.energy = int(0.6 * B)
+    assert roles(sim.role_mask(0)) == {"RESCUE", "EXPLORE"}, roles(sim.role_mask(0))
+    a.energy = int(0.5 * B)
+    assert roles(sim.role_mask(0)) == {"RESCUE", "EXPLORE", "RETURN"}, roles(sim.role_mask(0))
+    sim.events[0] = {"5"}
+    assert roles(sim.role_mask(0)) == {"RETURN"}
+    sim.events[0] = {"periodic"}
+    sim.cfg["return_energy_frac"] = None
+    assert roles(sim.role_mask(0)) == {"RESCUE", "EXPLORE"}
+    print(f"[3] energy return: full supply, e/B 0.6 -> no RETURN; e/B 0.5 (<= return_energy_frac) -> RETURN allowed; "
+          f"cause '5' (E5) -> RETURN only; return_energy_frac null -> no energy condition")
+
+
 if __name__ == "__main__":
     check_table()
     check_refill()
+    check_energy_return()
     print("test_return_mask: all ok")

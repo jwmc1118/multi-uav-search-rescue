@@ -60,8 +60,9 @@ def check_graph():
     ob, mask, x = u_mask(sim)
     assert not any(k.startswith("mem_") for a in ob["agents"] for k in a), "관측에 mem_* 키"
     assert mask.tolist() == [True, True, True, True, False], mask       # 그룹 밖 UAV 4 없음
-    assert x.shape[-1] == 10 and set(x[:4, 9].tolist()) <= {0.0, 1.0}   # 열 9 = κ (마지막)
-    print(f"[2] U nodes = group members {mask.astype(int).tolist()} (out-of-group UAV 4 not in the graph), U input 10 (κ last), "
+    from env.role.graph_obs import FU
+    assert x.shape[-1] == FU == 11 and set(x[:4, FU - 1].tolist()) <= {0.0, 1.0}   # 마지막 열 = κ
+    print(f"[2] U nodes = group members {mask.astype(int).tolist()} (out-of-group UAV 4 not in the graph), U input 11 (κ last), "
           f"no mem_* observation keys")
 
 

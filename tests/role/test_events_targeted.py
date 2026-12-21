@@ -1,4 +1,4 @@
-"""이벤트 체계 (Role 재결정 원인 periodic / "1"~"4", 대상 UAV 만 재결정) 시나리오 점검 (ray 불필요) — 빈 맵에 frontier /
+"""이벤트 체계 (Role 재결정 원인 periodic / "1"~"5", 대상 UAV 만 재결정) 시나리오 점검 (ray 불필요) — 빈 맵에 frontier /
 생존자 / 통신 연결을 직접 놓고 env 결정 경로를 호출. (다른 테스트가 쓰는 공용 도우미 Recorder / add_victim / fresh 도 여기)
 시나리오 sim (fresh) 은 주기가 사실상 없고 (tests/role/test_explore.py SCENARIO_PERIOD) t = 1 에서 시작 — 원인을 직접 준다.
 주기 · 새 이벤트 "1" 은 tests/role/test_triggers.py.
@@ -12,6 +12,8 @@
  [5] 구간 없는 상태 (|C| < m) 가 3 step 연속이면 이벤트 "4" (그 전에는 없음)
  [6] 통신 hysteresis: 거리가 R_c 와 R_c + 1 사이를 오가도 링크가 깜빡이지 않음 (R_c + h 넘으면 해제)
  [7] 같은 step 에 이벤트가 겹쳐도 재결정 1 번, 원인은 모두 기록
+ [8] 강제 귀환 (E5, "5"): e - drain < d_kn(다음 셀) 이면 RETURN · d_kn 경로, 다음 원인 {"5"} (마스크 RETURN 만), depot 도착까지 다른
+     원인 없음, 도착 "3" · 충전, 고갈 없음
 """
 import numpy as np
 
@@ -243,7 +245,45 @@ def check_overlap_once():
     print(f"[7] overlapping events -> one re-decision per UAV (role calls {sorted(rec.calls['role'])}), causes logged {causes}")
 
 
+def check_forced_return():
+    """강제 귀환 (E5): RESCUE UAV 의 에너지가 다음 셀 (생존자 쪽, depot 에서 멀어짐) 의 귀환 거리 d_kn 를 못 덮으면
+    (e - drain < d_kn(p')) 그 step 에 RETURN 으로 바꿔 d_kn 경로로 한 칸 (맡던 생존자 해제 · 다른 UAV 가 다시 맡을 수 있음).
+    다음 step 재결정 원인 = {"5"} 만 (역할 마스크 RETURN 만), depot 도착까지 주기 재결정 등 다른 원인 없음, 도착하면 "3" ·
+    재보급 + 충전, 그동안 e >= d_kn(p) (고갈 없음)."""
+    sim = fresh(2, events={"period": 5})
+    dr, dc = sim.depot
+    p0 = (dr, dc + 8)                                             # depot 에서 8 칸
+    place(sim, [p0, (dr + 3, dc)])
+    v = add_victim(sim, (dr, dc + 15), deadline=300)              # depot 에서 더 먼 쪽
+    tick(sim)
+    sim._assign_rescue(0, v)
+    a = sim.agents[0]
+    a.energy = sim.d_kn(0)                                        # 딱 돌아갈 만큼 (다음 셀 d_kn = 9 > e - 1 = 7)
+    sim.events = [set(), set()]
+    sim._set_decide_order()
+    done, info = sim.step()
+    assert a.mode is Mode.RETURN and a.forced_return and a.assigned_target is None, (a.mode, a.assigned_target)
+    assert info["forced_return"] == [1.0, 0.0] and info["return_cause"][0] == "return_energy"
+    assert a.pos == (dr, dc + 7) and sim.events[0] == {"5"}, (a.pos, sim.events[0])
+    assert v not in sim.held_by_others(1) and sim.ev_stats["return_causes"]["return_energy"] == 1
+    m = sim.role_mask(0)
+    assert m.tolist() == [False, False, True], m
+    seen, steps = [], 0
+    while a.pos != sim.depot:
+        assert a.energy >= sim.d_kn(0), (a.energy, sim.d_kn(0))
+        done, info = sim.step()
+        seen.append(set(sim.events[0]))
+        steps += 1
+        assert steps < 20
+    assert all(e <= {"3"} for e in seen[:-1]) and "3" in seen[-1], seen
+    assert not a.forced_return and a.energy == a.energy_max and sim.energy_depleted == 0
+    print(f"[8] forced return E5: e = d_kn(p) = 8, next cell d_kn 9 > e - 1 -> RETURN (target T{v} released, cause energy), "
+          f"next causes {{'5'}} (mask RETURN only); periodic (period 5) excluded on the way, '3' on arrival after {steps} steps, "
+          f"charged to B, no depletion")
+
+
 if __name__ == "__main__":
+    check_forced_return()
     check_new_survivor()
     check_own_events()
     check_known_merge_and_group_change()

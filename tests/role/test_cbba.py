@@ -9,6 +9,7 @@
 [4] env 재계획 (learn_cbba_utility): (a) 주기 재결정에서 다시 RESCUE 를 고른 UAV 는 직전 번들 [v1] 의 첫 항목에 묶이지 않고 더 나은
     경로 [v2, v1] 로 바뀜 (통계 cbba_calls · cbba_bundle_len 기록). (b) 재결정하지 않는 RESCUE UAV (keeper) 는 결정 UAV 에게 더
     가까운 생존자를 맡고 있어도 실행 중인 첫 항목 (assigned_target) 그대로
+[6] 에너지 제약 삽입: 경로 이동 길이 + 마지막 생존자 -> depot > 에너지 인 삽입은 입찰하지 않음
 [5] learn_cbba_utility: RESCUE 마스크 |A_g| > n^res_<i (env role_mask = 모델 r_mask), 번들이 빈 RESCUE UAV 는 EXPLORE 로
     (rescue_fallback 1, role 학습 표본은 모델이 고른 RESCUE 그대로, 역할 전환 판정은 실제 실행 역할)
 """
@@ -166,7 +167,26 @@ def check_learn_cbba():
           f"role sample kept (role_train 1), no switch penalty (executed EXPLORE)")
 
 
+def check_energy():
+    """에너지 제약 삽입: 경로 이동 길이 L + d(마지막 생존자, depot) > e 인 삽입은 한계 점수 0 (입찰 안 함).
+    A: d0 = 10 (j1), 30 (j2), j1–j2 10, depot 거리 j1 10 · j2 20, 용량 3.  e = 30 -> [j1] 만 (j1 -> j2 는 20 + 20 = 40 > 30),
+    e 없음 -> [j1, j2]. 남은 j2 는 에너지가 충분한 B 가 가져감."""
+    d0 = lambda i, j: {(0, 1): 10, (0, 2): 30, (1, 1): 25, (1, 2): 12}[(i, j)]
+    dp = lambda a, b: 10
+    dep = {1: 10, 2: 20}
+    free, _ = cbba([0], {}, {0: 3}, [1, 2], d0, dp, lambda j: 200, 0, max_rounds=5)
+    assert free[0] == [1, 2], free
+    tight, _ = cbba([0], {}, {0: 3}, [1, 2], d0, dp, lambda j: 200, 0, max_rounds=5, budget={0: 30}, ddep=dep.get)
+    assert tight[0] == [1], tight
+    both, _ = cbba([0, 1], {}, {0: 3, 1: 3}, [1, 2], d0, dp, lambda j: 200, 0, max_rounds=5, budget={0: 30, 1: 100},
+                   ddep=dep.get)
+    assert both == {0: [1], 1: [2]}, both
+    print(f"[6] energy-constrained insertion: no budget {free[0]}, budget 30 -> {tight[0]} (L 20 + d_dep 20 = 40 > 30 for "
+          f"[1, 2]); with B (budget 100) {both}")
+
+
 if __name__ == "__main__":
+    check_energy()
     check_capacity()
     check_deadline_order()
     check_conflict()

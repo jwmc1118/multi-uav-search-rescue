@@ -13,6 +13,9 @@
   `llf_minpos` · `cbba_utility` (모델 없음), `learn_llf_minpos` · `learn_cbba_utility` (role 만 학습), `learn_learn_learn`
   (세 네트워크). 탐색 모드는 rescue 모드로 정해진다 (llf → minpos, cbba → utility,
   learn → learn). learn 은 저장 모델의 가중치에서 시작할 수 있다.
+- **배터리** UAV 마다 에너지 e (최대 B = `battery_capacity` 150, 매 step `battery_drain` 1 소모, depot 에서 구호품 (q_max 5) 과
+  함께 충전). 귀환 거리 d_kn (관측된 free 셀만 지나는 depot BFS) 으로 RETURN 이동 · 강제 귀환 (E5) · U 노드 depot BFS 를 정하고,
+  구조 / 탐색 후보는 에너지 실현 가능 ε^i(p) = 1[e >= d(p_i, p) + d(p, depot)] 인 것만 (모든 파이프라인). 아래 '배터리 · 귀환'.
 - **학습 구간** 결정 단위 SMDP GAE. rescue / explore 는 같은 네트워크의 다음 결정 또는 그 역할을 벗어나는 순간까지 (`training/role/ppo.py`).
 - 모든 명령은 **레포 루트에서** 실행한다. 참고 논문 `paper/` 는 저작권 때문에 git 에 올리지 않는다.
 
@@ -208,6 +211,8 @@ python -m tests.role.test_rule_role       # 규칙 role (cbba_utility · llf_min
 python -m tests.role.test_rescue_assign   # LLF 매칭 · RESCUE 마스크 · fallback EXPLORE / RETURN · CBBA 이벤트 "2" · 번들 해제
 python -m tests.role.test_explore_order   # MinPos · utility 점수 · 2 단계 Hungarian
 python -m tests.role.test_cbba            # CBBA (용량 · 마감 순서 · 충돌 · 재계획) · learn_cbba_utility 마스크 / fallback
+python -m tests.role.test_energy_invariant  # 에너지 고갈 없음 (무작위 정책 · llf_minpos 각 50 에피소드, e >= d_kn) + 귀환 원인 비율
+python -m tests.role.test_target_layout    # 실종자 배치 (왕복 가능 셀 · 중복 없음 · cluster 가 uniform 보다 촘촘 · 고정 배치)
 python -m tests.role.test_kappa           # U 노드 κ (세 네트워크 공통 정의, 한 대 재결정)
 python -m tests.role.test_belief_rescue   # 결정의 구조 상태 = belief (모르는 그룹은 후보 유지 · 센서 / 연결로 알면 "4")
 python -m tests.role.test_dup_chase      # 중복 추격 penalty (매 step, 실제 지도 BFS · 구조 뒤 · 동률) · U 노드 10 차원 · 메모리 노드 모델 로드 에러
@@ -229,8 +234,9 @@ python -m tests.role.test_stage_timer     # 결정 시간 단계 (배타 구간 
 | periodic | t % `period` == 0 (t = 0 포함, 기본 10) — 이벤트와 독립 | alive UAV 전원 (RETURN · 용량 0 포함) | 유지 |
 | "1" 생존자 증가 | 그룹 멤버 누구든 자기 직전 belief 보다 아는 생존자가 늘었고 (탐색 발견 / 통신 병합), 그중 미구조 · 미만료 · 그룹이 제때 닿음 · 그룹 RESCUE 가 안 맡음 | 그룹 전원 (역할 무관) | 유지 |
 | "2" 구조 완료 | 그 UAV 가 구조 | 그 UAV | 꺼짐 |
-| "3" Return 완료 | depot 도착 · 충전 | 그 UAV | 꺼짐 |
+| "3" 재보급 + 충전 완료 | RETURN 으로 depot 도착 · 재보급 + 충전 | 그 UAV | 꺼짐 |
 | "4" 목표 무효 | RESCUE: conflict / 다른 UAV 구조 / 만료 / 도달 불가, EXPLORE: 덩어리 소멸 / 구간 없음 / exploration complete | 그 UAV | 꺼짐 |
+| "5" 강제 귀환 (E5) | 이동 전 e − drain < drain · d_kn(다음 셀) → 그 step 에 RETURN 으로 바꿔 d_kn 경로로 (맡던 생존자 · 번들 해제) | 그 UAV (역할 마스크 RETURN 만, depot 도착까지 다른 원인 제외) | 꺼짐 |
 
 - 결정은 전역 구조 상태 (`rescued_at`) 를 보지 않는다 (env/core/beliefs.py): 할당 후보 · 아는 생존자 (`_assignable` · `_known_victims`) 의
   "미구조" = UAV 의 belief `beliefs.rescued[i]` (직접 구조 / 그 칸을 센서로 봄 / n-hop 병합). 다른 그룹이 구조한 생존자는 알기 전까지
@@ -254,8 +260,8 @@ python -m tests.role.test_stage_timer     # 결정 시간 단계 (배타 구간 
 
 1. **역할 단계** — 재결정 UAV 를 번호 순으로 역할만 (학습, κ 반영 — RESCUE 마스크 |A_g| > n^res_<i: 그룹 누군가가 마감 안에 닿고
    재결정하지 않는 UAV 가 맡지 않은 생존자 수 > 앞 차례 RESCUE 수, 목표 = 현재 위치 · κ 1).
-   규칙 role (role llf / cbba): 역할 네트워크 · 마스크 없이 용량 0 이면 RETURN, 용량 > 0 이면 모두 RESCUE 후보로 2 번에
-   참여 (용량이 남았는데 스스로 RETURN 하는 경우는 없다). 이벤트 판정은 learn 조합과 같다.
+   규칙 role (role llf / cbba): 역할 네트워크 · 마스크 없이 용량 0 또는 강제 귀환 (E5) 이면 RETURN, 나머지는 모두 RESCUE 후보로
+   2 번에 참여 (용량 · 에너지가 남았는데 스스로 RETURN 하는 경우는 없다). 이벤트 판정은 learn 조합과 같다.
 2. **구조 할당** (`policies/rescue_assign.py`, env 만) — 이번에 RESCUE 를 고른 UAV 끼리:
    - llf = LLF 매칭: 남은 생존자 중 σ_k = max_i (τ_k − t − d_ik) 최소 (동률 번호) 를, 마감 안에 닿는 남은 UAV 중 (거리, −용량,
      번호) 최소에게 — 쌍을 빼고 반복 (한 대면 (여유 시간, 번호) 최소).
@@ -281,15 +287,39 @@ python -m tests.role.test_stage_timer     # 결정 시간 단계 (배타 구간 
   claim], F 4 = [r(C_k) x, y, size, claim_frac]. claim = κ = 1 인 그룹 팀원 (결정 UAV 자신 제외) 의 목표 생존자면 1,
   claim_frac = κ = 1 인 팀원 (자신 제외) 중 그 덩어리에 배정된 수 / 그룹 UAV 수 — 모델이 순차 디코딩 차례마다 계산 (rescue llf / cbba
   에서 역할만 고른 UAV 는 목표가 없으므로 claim 에 들어가지 않는다).
-- 그룹 context c_i = [ρ, η, ν, ω, t/T_max] (ω = 결정 UAV 의 그룹 연결도 (|U_i| − 1)/(|U| − 1), 관측 `team_omega`): η = 1 − (그룹 지식이 관측한 free + 장애물 셀) / (맵 전체 셀 N_r · N_c) — 실제 free 셀 수를
-  쓰지 않는다.
-- 그래프 U 노드 = 결정 UAV 의 현재 통신 그룹 멤버 (그룹 밖 UAV 는 그래프에 없음), U 노드 입력 10 차원 (`env/role/graph_obs.py U_FEATURES`).
-  U–U 간선 = (Δx, Δy) 만 (거리 · 목표 중복 없음).
-- GNN 구조 설정 (`env.yaml model.custom_model_config.gnn`): `knn_edges` (기본 false) — true 면 S–S / F–F / S–F kNN 간선과 관계
-  (S→S, F→F, S→F, F→S) 를 더한다. false 면 관계는 S→U, U→S, F→U, U→F, U→U 5 개이고 env 도 kNN 간선 거리 (`ss_dist` · `kk_dist` ·
-  `sf_dist`) 를 계산하지 않고 1 로 채운다 (관측 키 · shape 는 그대로). 평가에서는 체크포인트의 값을 따른다.
+- 그룹 context c_i = [ρ, η, ν, c_bl, ω, t/T_max] (ω = 결정 UAV 의 그룹 연결도 (|U_i| − 1)/(|U| − 1), 관측 `team_omega`;
+  c_bl = backlog = min(1, 그룹이 아는 발견 · 미구조 · 미만료 생존자 수 / (그룹 UAV 구호 물품 합 + 1)), 관측 `team_backlog`):
+  η = 1 − (그룹 지식이 관측한 free + 장애물 셀) / (맵 전체 셀 N_r · N_c) — 실제 free 셀 수를 쓰지 않는다.
+- 그래프 U 노드 = 결정 UAV 의 현재 통신 그룹 멤버 (그룹 밖 UAV 는 그래프에 없음), U 노드 입력 11 차원 (`env/role/graph_obs.py U_FEATURES`
+  = [x, y, q/q_max, e/B, 역할 one-hot 3, 목표 (x, y), d_kn depot BFS, κ]). U–U 간선 = (Δx, Δy, BFS) (BFS = UAV 별 BFS 장에서 읽음).
+- 관계 5 개 (`models/role/net.py RELATIONS`): U2U (그룹 전체), U2S, U2F (그룹 UAV × 노드 전체), S2S (BFS kNN k = `knn_k`, 양방향),
+  S2F (덩어리마다 BFS 로 가장 가까운 생존자 k 개에게서 받음, dst 기준 kNN) — S2U · F2U · F2F · F2S 없음 (U 노드는 U2U 로만 갱신).
+- GNN 구조 설정 (`env.yaml model.custom_model_config.gnn`): `knn_relations` (기본 [S2S, S2F]) — 켤 kNN 관계. 끈 관계는 env 도 그
+  간선 거리 (`ss_dist` / `sf_dist`) 를 계산하지 않고 1 로 채운다 (관측 키 · shape 는 그대로). 평가에서는 체크포인트의 값을 따른다.
   `edge_update` (기본 false) — true 면 U–S / U–F 간선을 층마다 갱신, false 면 rescue / explore pointer key 의 간선은 encoder 임베딩.
-  `n_layers` (기본 1) — 메시지 전달 층 수. 이전 구조 = `knn_edges: true`, `edge_update: true`, `n_layers: 2`.
+  `n_layers` (기본 1) — 메시지 전달 층 수.
+- critic 전역 입력에 팀 평균 에너지 (1/|U|) Σ e^i / B — role critic `critic_global` 6, task critic `critic_task_global` 4.
+
+## 배터리 · 귀환 (env/role/simulation.py — 설정 env.yaml env_config)
+
+- 에너지 e^i: 시작 B (`battery_capacity` 150), 매 step `battery_drain` (1) 소모 (이동 · 정지 모두), depot 에서 구호품과 함께 B 로
+  충전 (머무는 UAV 는 매 step 충전). e < 0 은 에러가 아니라 info `energy_depleted` 로 센다 (명제상 0 — `tests/role/test_energy_invariant.py`).
+- 귀환 거리 d_kn: 신념 지도에서 관측된 free 셀만 지나는 8-연결 BFS (미지 · 장애물 통과 불가), 그룹 지도마다 step 당 한 번 (캐시).
+  RETURN 이동 경로 (매 step 다시 계산한 장을 따라 내려감) · 강제 귀환 판단 · U 노드 depot_bfs 에만 쓴다.
+- 강제 귀환 E5: 이동 전에 e − drain < drain · d_kn(다음 셀) 이면 다음 셀로 가지 않고 RETURN 으로 바꿔 d_kn 경로로 이동, 맡던
+  생존자 claim · CBBA 번들 해제. 다음 step 재결정 원인 "5" (역할 마스크 RETURN 만 — 학습 정책은 선택지 하나), depot 도착 ("3") 까지
+  다른 재결정 원인에서 제외. 불변식 e^i_t ≥ drain · d_kn(p^i_t) 이라 고갈이 없다.
+- 에너지 실현 가능성 ε^i(p) = 1[e^i_t ≥ drain (d(p^i_t, p) + d(p, p_dep))] (d = 미지 통과 BFS, d(p, p_dep) = 그룹 depot 장): 구조
+  후보 (victim_slots · |A_g| — 에너지 조건을 만족하는 결정 UAV 기준) · 탐색 후보 (덩어리의 가장 가까운 셀 k_pos) 에서 뺀다.
+  LLF 는 후보 슬롯이 이미 ε 를 반영하므로 σ_k 의 min · 배정도 ε = 1 인 UAV 만 본다. CBBA 는 경로 길이 + 마지막 생존자 → depot >
+  e 인 삽입을 입찰하지 않는다. MinPos / Utility 는 후보 덩어리만 제한 (점수 그대로).
+- 역할 마스크 RETURN: 물품 0 · 부분 귀환 · 나머지 모두 막힘 · e / B ≤ `return_energy_frac` (0.5, 자발적 충전 귀환 — 규칙 파이프라인은
+  스스로 고르지 않음) · E5 (RETURN 만).
+- 귀환 원인 (info `event_stats.return_causes`, 학습 custom metric `ret_<원인>_frac`): return_supply (물품 0) · return_energy (E5) ·
+  return_voluntary_energy (학습 정책이 e / B ≤ 기준에서 RETURN) · return_no_candidate (후보 없음) · return_partial (부분 귀환).
+- GUI: 지도 UAV 아래 배터리 막대 (e / B > 0.5 초록, > 0.25 주황, 그 밖 빨강 — `gui/colors.py`), E5 중이면 빨간 사각 테두리,
+  RETURN 경로는 짧은 점선 (d_kn), 로봇 카드에 구호품 q / q_max · 에너지 e / B · 귀환 원인, 위쪽에 배치 정보 (layout, K, σ, ρ_bg).
+  Assign Plots 에 `energy` (UAV 별 에너지 계단형, E5 x, 충전 ^).
 - 역할 디코더: logits = ξ_dec(h_i ‖ ξ_ctx(c_i) ‖ s^S_i ‖ s^F_i). s^S_i = 후보 생존자 multi-head attention 요약 (head 수 =
   `gnn.attn_heads`, 인코더 집계와 같은 방식) — q_i = W_Q [h_i ‖ ξ_ctx(c_i)], k_j = W_K [h_j ‖ e_ij], v_j = W_V [h_j ‖ e_ij] (U–S 간선)
   를 head 마다 D / H 로 나눠 softmax_{j∈M_i}(q·k / √(D / H)) 로 v 가중합, head 를 이어 붙여 W_O. M_i = 그 차례의 rescue_mask
@@ -433,8 +463,11 @@ python -m tests.role.smoke_role_policy                                        # 
 - `map_mode: random` 이면 **매 에피소드 장애물 맵을 새로 생성**: 랜덤 직사각형(건물/비행금지구역)을 `obstacle_ratio`
   (기본 20 ~ 30%) 까지 놓고 → depot 주변 비움 → depot 에서 flood fill(UAV 이동 규칙과 동일) 로 **갈 수 없는 빈 칸은 장애물로 메움**
   → 비율이 범위 안이면 채택, 아니면 재생성. 따라서 갇힌 영역 / 도달 불가 조난자가 생기지 않는다.
-- `target_mode: random` 이면 매 에피소드 조난자 수(`num_targets`, 예: [10, 20]) 와 위치를 새로 뽑는다 (depot 에서 도달 가능한 칸만).
-  골든타임은 항상 `target_golden_time` 범위에서 매 에피소드 새로.
+- `target_mode: random` 이면 매 에피소드 조난자 수(`num_targets`, 기본 [30, 100]) 와 위치를 새로 뽑는다 — 왕복 가능 셀만
+  (실제 지도 depot BFS d* 로 2 d* ≤ B). 배치 `target_layout`: `uniform` (균일) | `cluster` (기본 — 확률 `cluster_uniform_prob`
+  0.2 로 균일, 아니면 군집 수 K ~ `cluster_k` [3, 10], 퍼짐 σ ~ `cluster_sigma` [3, 8], 배경 비율 ρ_bg ~ `cluster_bg` [0.1, 0.5];
+  조난자마다 ρ_bg 확률로 균일, 아니면 중심 하나에서 BFS 거리 round(|z| σ) 인 셀, 한 셀에 하나). 배치 정보는 info
+  `event_stats.layout_*` · 평가 지표 · GUI 에 남는다. 골든타임은 항상 `target_golden_time` 범위에서 매 에피소드 새로.
 - depot: `depot` (월드 x, y) 를 주면 고정, 없으면 맵마다 랜덤.
 - 학습 중 맵 크기(`rows`, `cols`)는 고정 (critic state 크기). 테스트는 다른 크기 / UAV 수도 가능 (가중치 크기가 맵과 무관).
 - GUI: **Change Map** = 새 랜덤 맵 + 조난자, **Targets** = 조난자만 다시, **Reset** = 같은 맵/조난자 재생.

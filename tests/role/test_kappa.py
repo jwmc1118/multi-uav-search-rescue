@@ -102,7 +102,8 @@ def main():
     n, seq, trace, st = check(sim, [{"periodic"}] * 4 + [set()], "cbba")
     g1 = next(e["graph"] for e in trace if e["stage"] == "role" and e["graph"]["ii"].tolist() == [1])
     u0 = g1["x"]["U"][0, 0].numpy()                                   # UAV 1 의 그래프에서 앞 차례 RESCUE UAV 0
-    assert u0[K] == 1.0 and np.allclose(u0[6:8], u0[0:2]) and u0[4] == 1.0, u0
+    GX, RR = U_FEATURES.index("goal_x"), U_FEATURES.index("role_rescue")
+    assert u0[K] == 1.0 and np.allclose(u0[GX:GX + 2], u0[0:2]) and u0[RR] == 1.0, u0
     print(f"[2] learn_cbba_utility id order: role {seq['role']} — previous RESCUE UAV 0 has κ 1 with no survivor yet (goal = its "
           f"position, role RESCUE) in UAV 1's graph; κ matches in {n} graphs {st}")
     sim = scene()

@@ -122,7 +122,9 @@ def check_decoding():
     want = np.asarray(sim.frame.normalized(sim.blob_rep(g, sim.clusters_of(1)[0])), np.float32)
     assert np.allclose(ob["agents"][1]["k_rep"][0], want), (ob["agents"][1]["k_rep"][0], want)
     g2 = next(e["graph"] for e in model.net.debug_trace if e["stage"] == "role" and e["graph"]["ii"].tolist() == [2])
-    got = g2["x"]["U"][0, 1, 6:8].numpy()                                  # UAV 2 의 역할 그래프에서 UAV 1 의 목표 좌표
+    from env.role.graph_obs import U_FEATURES
+    gx = U_FEATURES.index("goal_x")
+    got = g2["x"]["U"][0, 1, gx:gx + 2].numpy()                            # UAV 2 의 역할 그래프에서 UAV 1 의 목표 좌표
     near = ob["agents"][1]["k_pos"][0]
     assert np.allclose(got, near, atol=1e-6), (got, near)
     fpos = g2["x"]["F"][0, 0, 0:2].numpy()                                 # UAV 2 그래프의 F 노드 0 위치 = r(C_0)

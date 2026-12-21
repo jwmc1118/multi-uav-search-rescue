@@ -128,7 +128,7 @@ def check_no_memory_keys():
         assert len(info["dup_chase"]) == env.sim.n_agents
         if done:
             break
-    assert dims == {10} and n_graph > 0, dims
+    assert dims == {11} and n_graph > 0, dims
     assert "dup_chase" in info_keys and not hasattr(env.sim, "memory") and not hasattr(env.sim, "memory_cfg")
     st = env.sim.rw_stats
     assert st["dup_steps"] == st["dup_steps_A"] + st["dup_steps_B"]

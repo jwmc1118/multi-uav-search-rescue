@@ -83,12 +83,13 @@ def check_flow(combo, seeds=(0, 1, 2)):
                 continue
             tot["events"] += 1
             pend = seen.get("pending", [])
-            want = sorted(i for i in deciding if cap[i] > 0)
-            assert pend == want, (combo, seed, sim.time, pend, want)        # 용량 > 0 은 전부 할당 참여
+            e5 = {i for i in deciding if "5" in sim.last_events[i]}        # 강제 귀환 (E5) = RETURN (할당 불참)
+            want = sorted(i for i in deciding if cap[i] > 0 and i not in e5)
+            assert pend == want, (combo, seed, sim.time, pend, want)        # 용량 > 0 (E5 제외) 은 전부 할당 참여
             tot["pending"] += len(pend)
             for i in deciding:
                 mode, tgt, can_explore = seen["after"][i]
-                if cap[i] == 0:
+                if cap[i] == 0 or i in e5:
                     assert mode is Mode.RETURN, (combo, seed, i)
                     tot["cap0_return"] += 1
                     continue
@@ -121,9 +122,9 @@ def check_cbba_rules(seeds=range(6), steps=250):
             ctx = {}
             orig = cb.cbba
 
-            def spy(agents, fixed, cap, cand, d0, dpair, deadline, t, lam, max_rounds):
+            def spy(agents, fixed, cap, cand, d0, dpair, deadline, t, lam, max_rounds, **kw):
                 ctx.setdefault("calls", []).append((list(agents), {i: list(f) for i, f in fixed.items()}))
-                return orig(agents, fixed, cap, cand, d0, dpair, deadline, t, lam, max_rounds)
+                return orig(agents, fixed, cap, cand, d0, dpair, deadline, t, lam, max_rounds, **kw)
             cb.cbba = spy
             try:
                 for _ in range(steps):

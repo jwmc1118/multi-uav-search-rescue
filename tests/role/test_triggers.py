@@ -219,7 +219,8 @@ def _llf_pick(sim):
 
 def check_rule_slack():
     from policies.role_rules import rule_rescue
-    sim = fresh(1)
+    sim = fresh(1, battery_capacity=1000)                           # 에너지 제약 밖 (BFS 80 칸 왕복) — 여유 시간 규칙만 점검
+    sim.depot = (1, 1)                                              # depot 도 통로 위 (에너지 실현 가능 판정의 depot 거리)
     place(sim, [(1, 1)])
     wall = np.ones((ROWS, COLS), bool)                            # 뱀 모양 통로만 열림: 행 1 -> 행 3 -> 행 5
     wall[1, 1:39] = wall[2:4, 38] = wall[3, 1:39] = wall[4:6, 1] = wall[5, 1:39] = False
