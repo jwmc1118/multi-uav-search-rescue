@@ -3,12 +3,14 @@
 독립된 네트워크 3 개 (encoder · GNN · decoder · critic 파라미터 공유 없음, models/role/gnn.py HeteroGNN, 그래프 사양
 env/role/graph_obs.py). 세 네트워크의 그래프는 같은 구성:
     노드 U (결정 UAV 의 현재 통신 그룹 멤버, 역할 무관) · S (생존자) · F (frontier 덩어리)
-      U 10 = [x, y, c / c_max, 역할 one-hot 3, 목표 위치 g_l (2), depot BFS, κ], S 4 = [x, y, 골든타임 경과, claim],
+      U 11 = [x, y, q / q_max, e / B, 역할 one-hot 3, 목표 위치 g_l (2), d_kn depot BFS, κ], S 4 = [x, y, 골든타임 경과, claim],
       F 4 = [r(C_k) 의 x, y (관측 k_rep), size, claim_frac] — claim (κ = 1 인 팀원 (자신 제외) 의 목표 생존자) · claim_frac (κ = 1 인
       팀원 (자신 제외) 중 그 덩어리에 배정된 수 / 그룹 UAV 수) 는 build() 가 차례마다 tgt · slot_now · κ 로 계산
-    관계 S→U, U→S, F→U, U→F, U→U (gnn.knn_edges true 면 + S→S, F→F, S→F, F→S), gnn.edge_update true 면 U–S / U–F 간선
-    층마다 갱신 (false 면 pointer key 의 간선 = encoder 임베딩 e^0)
-    encoder = 노드 종류별 · 간선 종류별 2 층 MLP (ReLU) -> D, 그룹 context c_i = [ρ_i, η_i, ν_i, ω_i, t / T_max] 는 ξ_ctx (2 층 MLP) -> D
+    관계 U→U, U→S, U→F (+ gnn.knn_relations 의 S→S (BFS kNN, 양방향) · S→F (덩어리마다 BFS 로 가장 가까운 생존자 k 개, dst 기준
+    kNN)) — S→U · F→U 없음 (U 노드는 U→U 로만 갱신). gnn.edge_update true 면 U–S / U–F 간선 층마다 갱신 (false 면 pointer key 의
+    간선 = encoder 임베딩 e^0). U–U 간선 = [Δx, Δy, BFS]
+    encoder = 노드 종류별 · 간선 종류별 2 층 MLP (ReLU) -> D, 그룹 context c_i = [ρ_i, η_i, ν_i, c_bl, ω_i, t / T_max] 는 ξ_ctx
+    (2 층 MLP) -> D
 [역할 선택]   logits = ξ^role_dec( h_i^(L) ‖ ξ_ctx(c_i) ‖ s^S_i ‖ s^F_i ) ∈ R^3 -> role_mask -> softmax
               후보 attention 요약 (multi-head, head 수 H = gnn.attn_heads, clip 없음, 가중치는 역할 네트워크 안, S · F 요약이 각자):
               q_i = W_Q [h_i^(L) ‖ ξ_ctx(c_i)], k_j = W_K [h_j ‖ e_ij], v_j = W_V [h_j ‖ e_ij] (각 D, head 마다 D / H 로 나눔),
@@ -26,7 +28,8 @@ env/role/graph_obs.py). 세 네트워크의 그래프는 같은 구성:
               role    : V^role (extra = [role_self, role_group]) + ValueNorm
               rescue  : V^res  (extra = [role_self, role_group] ‖ 전역 g_t) + ValueNorm
               explore : V^exp  (extra = [role_self, role_group] ‖ 전역 g_t) + ValueNorm
-                        g_t = critic_task_global (3: 미발견 비율, 대기 비율, t / T_max — 학습 전용, actor 는 읽지 않음).
+                        g_t = critic_task_global (4: 미발견 비율, 대기 비율, t / T_max, 팀 평균 에너지 — 학습 전용, actor 는
+                        읽지 않음). critic 공통 전역 입력 critic_global (6) 에도 팀 평균 에너지.
                         V^res / V^exp 는 상태 가치 (고른 행동 특징 없음) — 역할을 벗어난 시점 bootstrap 에도 같은 입력
 components (custom_model_config, train.py 가 env.yaml components 에서 넣음): 모델이 있는 조합 (eval_common/model_loader.py
     COMBOS) = learn_llf_minpos · learn_cbba_utility (role 만 learn) · learn_learn_learn (세 네트워크 모두 learn).
@@ -56,7 +59,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as Fn
 
-from env.role.graph_obs import EFF, ESF, ESS, EUF, EUS, EUU, FC, FF, FS, FU, KNN_EDGES_DEFAULT
+from env.role.graph_obs import ESF, ESS, EUF, EUS, EUU, FC, FF, FS, FU, KNN_RELATION_NAMES, KNN_RELATIONS_DEFAULT
 from policies.decision_order import id_front
 from models.role.gnn import HeteroGNN, mlp2
 from models.common.critic import RichCentralCritic, CRITIC_TASK_DIM, CRITIC_GLOBAL_DIM
@@ -68,7 +71,7 @@ N_ROLES = 3
 NETWORKS = ("role", "rescue", "explore")        # actor 네트워크 = value head (네트워크마다 critic 1 개)
 
 GNN_DEFAULTS = {"embed_dim": 128, "n_layers": 1, "knn_k": 6, "s_max": 16, "attn_heads": 4,
-                "knn_edges": KNN_EDGES_DEFAULT,            # knn_edges: S–S / F–F / S–F kNN 간선 · 관계 (env_config.knn_edges 와 같은 값)
+                "knn_relations": list(KNN_RELATIONS_DEFAULT),   # 켤 kNN 관계 S2S · S2F (env_config.knn_relations 와 같은 값)
                 "edge_update": False}                      # edge_update: U–S / U–F 간선 층마다 갱신 (false = encoder 임베딩 그대로)
 CRITIC_DEFAULTS = {"cnn_filters": [[16, 3, 2], [32, 3, 2], [64, 3, 1]], "state_features": 128, "local_features": 64,
                    "hidden": [128, 64], "set_dim": 64, "set_heads": 4}
@@ -89,23 +92,28 @@ DEFAULT_ROLE_MODEL_OPTIONS = {"activation": "relu",
                               "components": {"role": "learn", "rescue": "learn", "explore": "learn"}}
 
 # 간선 BASE 방향 (a 행, b 열) 과 관계 (이름, src, dst, 간선 키) — 세 네트워크 공통
-BASE = {"UU": ("U", "U"), "US": ("U", "S"), "UF": ("U", "F"), "SS": ("S", "S"), "FF": ("F", "F"), "SF": ("S", "F")}
-UAV_RELATIONS = (("S2U", "S", "U", "US"), ("U2S", "U", "S", "US"), ("F2U", "F", "U", "UF"), ("U2F", "U", "F", "UF"),
-                 ("U2U", "U", "U", "UU"))
-KNN_RELATIONS = (("S2S", "S", "S", "SS"), ("F2F", "F", "F", "FF"), ("S2F", "S", "F", "SF"), ("F2S", "F", "S", "SF"))
-KNN_KEYS = ("SS", "FF", "SF")                      # kNN 간선 (gnn.knn_edges)
-RELATIONS = UAV_RELATIONS + KNN_RELATIONS           # knn_edges true 의 관계 (이 순서 = 파라미터 이름 · 순서)
+BASE = {"UU": ("U", "U"), "US": ("U", "S"), "UF": ("U", "F"), "SS": ("S", "S"), "SF": ("S", "F")}
+UAV_RELATIONS = (("U2U", "U", "U", "UU"), ("U2S", "U", "S", "US"), ("U2F", "U", "F", "UF"))
+KNN_RELATIONS = (("S2S", "S", "S", "SS"), ("S2F", "S", "F", "SF"))
+KNN_KEY = {"S2S": "SS", "S2F": "SF"}               # kNN 관계 -> 간선 키 (gnn.knn_relations)
+RELATIONS = UAV_RELATIONS + KNN_RELATIONS           # 관계 5 개 (이 순서 = 파라미터 이름 · 순서)
+assert tuple(r[0] for r in KNN_RELATIONS) == KNN_RELATION_NAMES
 
 
-NODE_DIMS = {"U": FU, "S": FS, "F": FF}            # 노드 종류별 입력 차원 (env/role/graph_obs.py U_FEATURES 10)
-EDGE_DIMS = {"UU": EUU, "US": EUS, "UF": EUF, "SS": ESS, "FF": EFF, "SF": ESF}
+NODE_DIMS = {"U": FU, "S": FS, "F": FF}            # 노드 종류별 입력 차원 (env/role/graph_obs.py U_FEATURES 11)
+EDGE_DIMS = {"UU": EUU, "US": EUS, "UF": EUF, "SS": ESS, "SF": ESF}
 EDGE_UPDATE = ("US", "UF")                         # gnn.edge_update true 면 층마다 갱신하는 간선
 
 
-def graph_spec(knn_edges):
-    """(edge_dims, base, relations) — knn_edges false 면 kNN 간선 (S–S / F–F / S–F) 과 그 관계 4 개를 뺀다 (관계 5 개)."""
-    keys = [k for k in EDGE_DIMS if knn_edges or k not in KNN_KEYS]
-    return {k: EDGE_DIMS[k] for k in keys}, {k: BASE[k] for k in keys}, (RELATIONS if knn_edges else UAV_RELATIONS)
+def graph_spec(knn_relations):
+    """(edge_dims, base, relations) — knn_relations 에 없는 kNN 관계 (S2S / S2F) 와 그 간선을 뺀다."""
+    on = set(knn_relations)
+    bad = on - set(KNN_RELATION_NAMES)
+    if bad:
+        raise ValueError(f"gnn.knn_relations {sorted(bad)} — 선택지 {KNN_RELATION_NAMES}")
+    rel = UAV_RELATIONS + tuple(r for r in KNN_RELATIONS if r[0] in on)
+    keys = [k for k in EDGE_DIMS if k in ("UU", "US", "UF") or any(KNN_KEY[r] == k for r in on)]
+    return {k: EDGE_DIMS[k] for k in keys}, {k: BASE[k] for k in keys}, rel
 
 
 def resolve_model_options(options):
@@ -132,8 +140,9 @@ def resolve_model_options(options):
 AGENT_KEYS = ("local", "role_self", "role_group", "role_mask", "role_needed",
               "s_ids", "s_pos", "s_tau", "s_held", "s_elapsed", "rescue_mask", "us_d", "us_sigma", "ss_dist",
               "asg_d", "asg_tau", "asg_pair",
-              "k_pos", "k_rep", "k_size", "uk_d", "kk_dist", "explore_mask", "explore_cur", "explore_kcap", "sf_dist")
+              "k_pos", "k_rep", "k_size", "uk_d", "explore_mask", "explore_cur", "explore_kcap", "sf_dist", "asg_dep")
 TEAM_KEYS = ("team_ctx", "team_cap", "team_comm", "team_target", "team_slot", "team_gpos", "team_depot_d", "depot_pos",
+             "team_energy", "team_backlog", "team_budget", "uu_d",
              "team_rho", "team_eta", "team_nu", "team_time", "team_omega", "team_kappa", "team_avail", "team_capn",
              "team_bundle", "team_ev2", "geo", "adj", "group", "time", "state",
              "critic_tasks", "critic_task_present", "critic_team", "critic_global", "critic_task_global")
@@ -185,12 +194,12 @@ def own(x):
 
 
 class GraphNetwork(nn.Module):
-    """공통 블록: HeteroGNN (노드 U · S · F, graph_spec(knn_edges) 의 관계, edge_update 면 U–S / U–F 간선 갱신) + 그룹 context
+    """공통 블록: HeteroGNN (노드 U · S · F, graph_spec(knn_relations) 의 관계, edge_update 면 U–S / U–F 간선 갱신) + 그룹 context
     encoder ξ_ctx."""
 
     def __init__(self, D, g):
         super().__init__()
-        edge_dims, base, rel = graph_spec(bool(g["knn_edges"]))
+        edge_dims, base, rel = graph_spec(g["knn_relations"])
         self.gnn = HeteroGNN(NODE_DIMS, edge_dims, base, rel, D, g["n_layers"], g["attn_heads"],
                              edge_update=EDGE_UPDATE if g["edge_update"] else ())
         self.ctx = mlp2(FC, D, D)
@@ -291,7 +300,7 @@ class RoleNet(nn.Module):
         act = {"relu": nn.ReLU, "leakyrelu": nn.LeakyReLU}[cfg["activation"]]
         g = cfg["gnn"]
         D = int(g["embed_dim"])
-        self.D, self.knn_k, self.knn = D, int(g["knn_k"]), bool(g["knn_edges"])
+        self.D, self.knn_k, self.knn = D, int(g["knn_k"]), tuple(g["knn_relations"])
         self.role_net = RoleNetwork(D, g)
         self.rescue_net = PointerNetwork(D, g, cfg["rescue"]["pointer_clip"], "S", "US")
         self.explore_net = PointerNetwork(D, g, cfg["explore"]["pointer_clip"], "F", "UF")
@@ -352,8 +361,8 @@ class RoleNet(nn.Module):
         B, N = ob["role_self"].shape[:2]
         T, K, dev = self.T, self.K, ob["role_self"].device
         role_ctx = torch.cat([ob["role_self"], ob["role_group"]], dim=-1)
-        ctx = torch.stack([ob["team_rho"], ob["team_eta"], ob["team_nu"], ob["team_omega"], ob["team_time"]],
-                          -1)                                               # 그룹 context c_i (B,N,FC=5), ω = 결정 UAV 자신의 team_omega
+        ctx = torch.stack([ob["team_rho"], ob["team_eta"], ob["team_nu"], ob["team_backlog"], ob["team_omega"],
+                           ob["team_time"]], -1)                            # 그룹 context c_i (B,N,FC=6), ω = 결정 UAV 자신의 team_omega
         cur_role = ob["team_ctx"][..., 0:3].argmax(-1)                       # 현재 역할
         group = ob["group"] > 0.5
         eye = torch.eye(N, dtype=torch.bool, device=dev)[None]
@@ -402,8 +411,8 @@ class RoleNet(nn.Module):
             sl = slot_now[bi]
             me = torch.arange(N, device=dev)[None, :] == ii[:, None]          # 결정하는 UAV 자신
             kap = mU & fin[bi] & ~me                                          # κ: 자신은 0
-            xU = torch.cat([p, cap[bi][..., None], Fn.one_hot(role_act[bi], N_ROLES).float(), goal[bi],
-                            ob["team_depot_d"][bi][..., None], kap.float()[..., None]], -1)
+            xU = torch.cat([p, cap[bi][..., None], ob["team_energy"][bi][..., None], Fn.one_hot(role_act[bi], N_ROLES).float(),
+                            goal[bi], ob["team_depot_d"][bi][..., None], kap.float()[..., None]], -1)
             dp = p[:, None, :, :] - p[:, :, None, :]                        # [a, b] = p_b - p_a
             sid = A("s_ids")
             mS = sid >= 0
@@ -417,17 +426,18 @@ class RoleNet(nn.Module):
             x = {"U": xU, "S": torch.cat([sp, A("s_elapsed")[..., None], s_claim[..., None]], -1),
                  "F": torch.cat([kp, A("k_size")[..., None], f_claim[..., None]], -1)}
             mask = {"U": mU, "S": mS, "F": mF}
-            edge = {"UU": dp,
+            edge = {"UU": torch.cat([dp, ob["uu_d"][bi][..., None]], -1),
                     "US": torch.stack([A("us_d"), A("us_sigma"), is_t.float()], -1),
                     "UF": torch.stack([A("uk_d"), asg.float()], -1)}
             adj = {"UU": mU[:, :, None] & mU[:, None, :] & ~eye, "US": mU[:, :, None] & mS[:, None, :],
                    "UF": mU[:, :, None] & mF[:, None, :]}
-            if self.knn:                                                    # kNN 간선 (knn_edges false 면 만들지 않음)
-                edge.update({"SS": torch.cat([sp[:, None, :, :] - sp[:, :, None, :], A("ss_dist")[..., None]], -1),
-                             "FF": torch.cat([kp[:, None, :, :] - kp[:, :, None, :], A("kk_dist")[..., None]], -1),
-                             "SF": torch.cat([kp[:, None, :, :] - sp[:, :, None, :], A("sf_dist")[..., None]], -1)})
-                adj.update({"SS": knn_adj(A("ss_dist"), mS, self.knn_k), "FF": knn_adj(A("kk_dist"), mF, self.knn_k),
-                            "SF": knn_adj(A("sf_dist"), mS, self.knn_k, mF)})
+            if "S2S" in self.knn:                                           # S–S: BFS kNN, 양방향 (끈 관계는 만들지 않음)
+                edge["SS"] = torch.cat([sp[:, None, :, :] - sp[:, :, None, :], A("ss_dist")[..., None]], -1)
+                a_ss = knn_adj(A("ss_dist"), mS, self.knn_k)
+                adj["SS"] = a_ss | a_ss.transpose(1, 2)
+            if "S2F" in self.knn:                                           # S -> F: 덩어리마다 가장 가까운 생존자 k 개 (dst 기준)
+                edge["SF"] = torch.cat([kp[:, None, :, :] - sp[:, :, None, :], A("sf_dist")[..., None]], -1)
+                adj["SF"] = knn_adj(A("sf_dist").transpose(1, 2), mF, self.knn_k, mS).transpose(1, 2)
             return {"bi": bi, "ii": ii, "ctx": ctx[bi, ii], "x": x, "mask": mask, "edge": edge, "adj": adj,
                     "cand_S": res_mask[bi, ii], "cand_F": exp_mask[bi, ii]}   # 역할 후보 요약 마스크 (이 차례 값)
 

@@ -7,7 +7,7 @@
 # ==== 1) rescue / explore 네트워크 · 학습 설정 (rescue learn | llf | cbba, explore learn | utility | minpos 는 env.yaml components) ====
 # ---- 네트워크 (models/role/net.py): rescue · explore 두 네트워크 (encoder · GNN · decoder · critic 모두 따로, 공유 파라미터 없음,
 #   env.yaml model.gnn 설정). 입력 그래프는 같음: 노드 U (결정 UAV 의 현재 통신 그룹 — 역할 무관) · S · F,
-#   관계 S↔U, F↔U, U↔U (gnn.knn_edges true 면 + S↔S, F↔F, S↔F) (gnn.edge_update true 면 U–S / U–F 간선 층마다 갱신)
+#   관계 U→U, U→S, U→F + gnn.knn_relations (S→S BFS kNN 양방향, S→F 덩어리마다 가장 가까운 생존자 k 개) (gnn.edge_update true 면 U–S / U–F 간선 층마다 갱신)
 #   pointer decoder: q_i = W_Q [h_i^L ‖ ξ_ctx(c_i)] (c_i = 그룹 context [ρ, η, ν, ω, t / T_max], 역할 one-hot 없음),
 #     k_j = W_K [h_j^L ‖ e_ij^L], u_ij = C tanh(q_iᵀ k_j / √D), π = softmax(u + M)
 #     rescue  : 후보 S (U–S 간선), M = 할당 가능 생존자 (같은 그룹 앞 차례가 고른 생존자 제외)
@@ -108,7 +108,8 @@ env_config:
   #   삽입 후 경로의 어느 생존자라도 마감을 넘기면 불가, 번들 최대 길이 = 남은 용량. 그룹 안 동기 라운드 (번들 -> 합의), 동률은
   #   번호 작은 UAV. 재결정 때 (주기 · 모든 이벤트 공통) 참여 = 이번에 RESCUE 를 고른 UAV (번들을 전부 내려놓고 다시 입찰) ∪
   #   재결정하지 않는 RESCUE UAV (실행 중인 첫 항목만 유지, 나머지 다시 입찰). RESCUE 가 아닌 역할을 고르면 번들 전부 해제. 번들 해제로
-  #   풀린 생존자가 있으면 같은 step 에 그룹의 RESCUE UAV 전원 (첫 항목 유지) 으로 한 번 더 합의
+  #   풀린 생존자가 있으면 같은 step 에 그룹의 RESCUE UAV 전원 (첫 항목 유지) 으로 한 번 더 합의. 에너지: 번들 이동 길이 L^i (현재 위치
+  #   -> 번들 순서대로 BFS 거리 합) + d(마지막 생존자, depot) <= e^i 를 어기는 삽입은 입찰하지 않음. 강제 귀환 (E5) UAV 는 번들을 비움
   cbba:
     lambda: 0.99                # 시간 할인 λ
     max_rounds_factor: 1.0      # 합의 라운드 상한 = 계수 x N_t (입찰 대상 수) x D (그룹 통신 그래프 지름)

@@ -37,8 +37,8 @@
 없으면 메타데이터가 없는 옛 모델이라 지원하지 않음 (MissingMetadata).
 이름: role learn = learn_<rescue>_<explore>, role llf / cbba = <role>_<explore> (run 폴더는 뒤에 _s<seed>_<YYYYMMDD_HHMMSS>[_smoke]).
 로드 불가 (IncompatibleModel, GUI 목록에서는 "(cannot load)"): 모드 · 조합이 지금 규칙이 아님 (COMPONENT_MODES 밖의 예전 모드 이름,
-COMBOS 밖의 조합), learn 구성요소의 입력 차원 (U 노드 · 그룹 context · U–U 간선) 이 지금 그래프 (env/role/graph_obs.py FU = 10,
-FC = 5, EUU = 2) 와 다름 (gnn-slim 이전 모델 = U 11 · context 4 · U–U 4, κ 추가 전 = U 12),
+COMBOS 밖의 조합), learn 구성요소의 입력 차원 (U 노드 · 그룹 context · U–U 간선) 이 지금 그래프 (env/role/graph_obs.py FU = 11,
+FC = 6, EUU = 3) 와 다름 (배터리 이전 gnn-slim 모델 = U 10 · context 5 · U–U 2),
 메모리 노드 모델 (UnsupportedMemoryModel — 메타데이터 memory.enabled true 이거나 U 노드 입력 13 차원: 이 버전은 메모리 노드를 지원하지
 않음) — 새로 학습해야 한다.
 """
@@ -270,7 +270,7 @@ def inspect_model(path, with_weights=False, use=COMPONENT_KEYS):
             bad = [f"{n} {got[n]} (지금 {d})" for n, (_, d) in want.items() if got[n] is not None and got[n] != d]
             if bad:
                 raise IncompatibleModel(f"cannot load: {rel(path)} — {k} 네트워크의 입력 차원이 지금 그래프와 다름: {', '.join(bad)} "
-                                        f"(gnn-slim 이전 모델 = U 11 · context 4 · U–U 4, κ 추가 전 = U 12) — 새로 학습하세요")
+                                        f"(배터리 이전 gnn-slim 모델 = U 10 · context 5 · U–U 2) — 새로 학습하세요")
         if comp["role"]["mode"] == "learn" and "role" in use and ACTOR["role"] + "att.S.w_o.weight" not in weights:
             raise IncompatibleModel(f"cannot load: {rel(path)} — 역할 디코더에 multi-head 후보 attention 요약 (att.S · att.F) 이 없는 예전 모델 "
                                     f"— 새로 학습하세요")

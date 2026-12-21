@@ -10,13 +10,15 @@ env_config:
     return_min_deficit: 1       # 부분 귀환 (용량이 남아도 RETURN) 허용 최소 부족분 (cap_max - cap). 충전 직후 RETURN 은 자동으로
                                 #   막힘 (반복 귀환 방지). 역할 마스크: cap 0 -> RETURN, EXPLORE / 0 < cap < cap_max 이고
                                 #   부족분 >= return_min_deficit -> RESCUE, EXPLORE, RETURN / 그 외 (cap_max 포함) -> RESCUE, EXPLORE
-                                #   (그룹 belief 발견 수 = N_T 면 EXPLORE 제외, 전부 막히면 RETURN)
+                                #   (그룹 belief 발견 수 = N_T 면 EXPLORE 제외, 전부 막히면 RETURN). 에너지: e / B <= return_energy_frac
+                                #   (env.yaml) 면 RETURN 추가 (자발적 충전 귀환), 강제 귀환 (E5, 재결정 원인 "5") 이면 RETURN 만.
+                                #   RESCUE / EXPLORE 후보는 에너지 실현 가능 ε^i(p) = 1[e >= d(p_i, p) + d(p, depot)] 인 것만
 
   # ---- 결정 흐름 (env/role/simulation.py _decide — 모든 조합, env · 모델 같은 순서 · 같은 할당 함수) ----
   #   그룹 안 UAV 번호 오름차순 (policies/decision_order.py id_front, 한 대마다 다시 계산):
-  #   [역할 단계] role learn: 재결정 UAV 마다 역할 (역할 네트워크). role llf / cbba (규칙 role): 용량 0 = RETURN, 용량 > 0 은 전부
+  #   [역할 단계] role learn: 재결정 UAV 마다 역할 (역할 네트워크). role llf / cbba (규칙 role): 용량 0 또는 E5 = RETURN, 나머지는 전부
   #     RESCUE 후보 (역할 마스크 · κ 단계 없음, rescue = role). role learn 이고 rescue learn 이면 RESCUE 를 고른 UAV 는 바로 구조 네트워크로 생존자까지,
-  #     rescue llf / cbba 면 역할만 (RESCUE 마스크 |A_g| > n^res_<i: 그룹 누군가가 마감 안에 닿고 재결정하지 않는 UAV 가 맡지
+  #     rescue llf / cbba 면 역할만 (RESCUE 마스크 |A_g| > n^res_<i: 에너지 조건을 만족하는 결정 UAV 가 마감 안에 닿고 재결정하지 않는 UAV 가 맡지
   #     않은 생존자 수 > 이번 이벤트에서 앞 차례에 RESCUE 를 고른 수)
   #   [구조 할당] (rescue llf / cbba, policies/rescue_assign.py) 이번에 RESCUE 를 고른 UAV 끼리:
   #     llf = LLF 매칭 (남은 생존자 중 여유 시간 σ_k = max_i (τ_k - t - d_ik) 최소 -> 생존자 번호, 마감 안에 닿는 남은 UAV 중
@@ -72,8 +74,9 @@ env_config:
       w_sw: 0.2                 # 자발적 역할 전환 penalty (/ N_T, 전환한 UAV 만)
 
 # ---- 네트워크 (models/role/net.py): 역할 선택 네트워크 (독립 encoder · GNN, env.yaml model.gnn 설정)
-#   노드 U (결정 UAV 의 현재 통신 그룹) · S · F, 관계 S→U, U→S, F→U, U→F, U→U (gnn.knn_edges true 면 + S→S, F→F, S↔F) (gnn.edge_update true 면 U–S / U–F 간선 층마다 갱신), attention 집계
-#   logits = ξ_dec(h_i^L ‖ ξ_ctx(c_i)) ∈ R^3 (c_i = 그룹 context [ρ, η, ν, ω, t / T_max]) -> role_mask -> softmax. RETURN 의 목표 = depot
+#   노드 U (결정 UAV 의 현재 통신 그룹) · S · F, 관계 U→U, U→S, U→F + gnn.knn_relations (S→S, S→F) (gnn.edge_update true 면 U–S / U–F 간선 층마다 갱신), attention 집계
+#   logits = ξ_dec(h_i^L ‖ ξ_ctx(c_i) ‖ s^S_i ‖ s^F_i) ∈ R^3 (c_i = 그룹 context [ρ, η, ν, c_bl, ω, t / T_max]) -> role_mask -> softmax.
+#   RETURN 의 목표 = depot (이동은 귀환 거리장 d_kn 경로)
 model:
   custom_model_config:
     loss:

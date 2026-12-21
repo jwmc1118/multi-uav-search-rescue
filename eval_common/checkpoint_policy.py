@@ -26,7 +26,7 @@ import random
 
 import numpy as np
 
-from env.role.graph_obs import KNN_EDGES_DEFAULT
+from env.role.graph_obs import KNN_RELATIONS_DEFAULT
 
 
 # 관측 / 모델 shape (또는 관측 정규화 분모) 를 정하는 env 설정 — 실행 시에도 체크포인트 값을 따라야 한다
@@ -50,9 +50,10 @@ def runtime_env_config(train_env, caller_env=None, free_keys=()):
     """실행용 env_config = 호출자 env_config (평가 yaml 등) 그대로, SHAPE_KEYS (+ cluster.k_max) 만 체크포인트 값으로 고정.
     호출자 값이 없으면 (None) 체크포인트 env_config. free_keys: SHAPE_KEYS 중 호출자 값을 그대로 둘 키 (main_mc: FREE_KEYS =
     rows / cols / max_targets / max_episode_len / s_max — 모델 파라미터와 무관, 입력 정규화 분모 · S 노드 수만 바뀜). 반환: (env_config, 경고 문자열 목록).
-    knn_edges (env 가 kNN 간선 거리를 계산할지) 는 항상 체크포인트 값 (모델 gnn.knn_edges — 학습 때 config_loader 가 env_config 로 넣음)."""
+    knn_relations (env 가 어느 kNN 간선 거리를 계산할지) 는 항상 체크포인트 값 (모델 gnn.knn_relations — 학습 때 config_loader 가
+    env_config 로 넣음)."""
     cfg = dict(train_env if caller_env is None else caller_env)
-    cfg["knn_edges"] = bool(train_env.get("knn_edges", KNN_EDGES_DEFAULT))
+    cfg["knn_relations"] = list(train_env.get("knn_relations", KNN_RELATIONS_DEFAULT))
     warnings = []
     for k in SHAPE_KEYS:
         if k in free_keys:
@@ -81,7 +82,7 @@ def _get(cfg, key, default=None):
 def structure_diff(train_cfg, env_config, model_config=None):
     """관측 차원 · 네트워크 구조를 정하는 값 중 체크포인트와 실행 설정이 다른 것 [(키, 체크포인트 값, 실행 값)].
     env: max_targets, s_max, cluster.k_max, explore.n_sub_max.
-    model (model_config 를 주면): activation, gnn (embed_dim / n_layers / knn_k / s_max / attn_heads / knn_edges)."""
+    model (model_config 를 주면): activation, gnn (embed_dim / n_layers / knn_k / s_max / attn_heads / knn_relations / edge_update)."""
     from env.role.explore import EXPLORE_DEFAULTS
     from env.role.simulation import CLUSTER_DEFAULTS
     from models.role.net import resolve_model_options

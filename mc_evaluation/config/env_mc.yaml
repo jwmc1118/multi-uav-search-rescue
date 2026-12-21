@@ -9,10 +9,15 @@ env_config:
   cols: 60
   obstacle_ratio: [0.1, 0.3]    # random 맵 장애물 비율
   min_passage_width: 2          # random 맵 통로 최소 폭 (칸). 2 = 1 칸 틈 / 대각선 끼임 없이 생성, 1 = 제한 없음
-  target_mode: random           # random: 매 에피소드 조난자 수/위치 새로 (depot 에서 도달 가능한 칸만)
-  num_targets: [20, 50]         # 조난자 수 범위 (양끝 포함)
+  target_mode: random           # random: 매 에피소드 조난자 수/위치 새로 (왕복 가능 셀 C_ok = 2 d*(depot, p) <= B 인 칸만)
+  num_targets: [30, 100]        # 조난자 수 범위 (양끝 포함)
   target_golden_time: [100, 400]  # 조난자 골든타임 범위 (마감 = 에피소드 시작 기준)
-  max_targets: 50               # critic 조난자 슬롯 수 (전체 조난자). num_targets 최댓값 이상
+  max_targets: 100              # critic 조난자 슬롯 수 (전체 조난자). num_targets 최댓값 이상
+  target_layout: cluster        # 조난자 배치 (env/core/map_gen.py sample_targets): uniform | cluster
+  cluster_k: [3, 10]            # cluster: 군집 수 K (에피소드마다 정수 균일)
+  cluster_sigma: [3.0, 8.0]     # cluster: 군집 퍼짐 σ (BFS 칸, 실수 균일) — 중심에서 BFS 거리 round(|z| σ), z ~ N(0, 1)
+  cluster_bg: [0.1, 0.5]        # cluster: 배경 균일 비율 ρ_bg (실수 균일) — 조난자마다 이 확률로 C_ok 균일
+  cluster_uniform_prob: 0.2     # cluster: 에피소드 전체를 균일 배치로 하는 확률
   max_episode_len: 400          # 에피소드 최대 길이 t_max. 시간 / 거리 특징의 정규화 분모
   d_max: null                   # 노드 특징 거리 정규화 분모 (최대 BFS 거리). null = rows + cols = 100 (40 x 60 맵)
 
@@ -22,15 +27,20 @@ env_config:
                                 # 추가 가능: frontier, explored, target  예) [obstacle, agents, frontier]
   global_downsample: 1          # critic 중앙 state 축소 배율
   s_max: 16                     # S (생존자) 노드 수 = 할당 행동의 생존자 슬롯 수 (training/config 는 model.custom_model_config.gnn.s_max)
-  knn_edges: false              # env 가 kNN 간선 거리 (ss_dist · kk_dist · sf_dist) 를 계산할지 (training/config 는 model.custom_model_config.gnn.knn_edges,
-                                #   모델이 있으면 체크포인트 값으로 고정 — eval_common/checkpoint_policy.py runtime_env_config)
+  knn_relations: [S2S, S2F]     # env 가 계산할 kNN 간선 거리 (S2S = ss_dist, S2F = sf_dist) (training/config 는
+                                #   model.custom_model_config.gnn.knn_relations, 모델이 있으면 체크포인트 값으로 고정 —
+                                #   eval_common/checkpoint_policy.py runtime_env_config)
   n_hop: 4                      # 통신 hop 수. 그룹(지도 병합 · 순차 디코딩 · 공유 클러스터) 범위
 
   # ---- UAV ----
   position_mode: depot          # 모든 UAV 가 depot 에서 출발
   depot: null                   # depot = 모든 UAV 출발 / 재보충 지점, 월드 좌표 (x, y). null = random 맵이면 매 에피소드 랜덤
                                 #   (학습은 null — main_gui.py 는 env_gui.yaml 의 고정 depot 을 쓴다)
-  capacity: 3                   # UAV 한 대의 구호품 수. depot 에서 재보충
+  capacity: 5                   # UAV 한 대의 구호품 수 q_max. depot 에서 재보급
+  battery_capacity: 150         # 최대 에너지 B — depot 에서 구호품과 함께 B 로 충전 (머무는 UAV 는 매 step 충전)
+  battery_drain: 1              # 매 step 에너지 소모 (이동 · 정지 모두). 강제 귀환 (E5): e - drain < drain · d_kn(다음 셀) 이면 RETURN
+  return_energy_frac: 0.5       # e / B <= 이 값이면 역할 마스크에 RETURN 허용 (학습 정책의 자발적 충전 귀환, 규칙 파이프라인은 쓰지 않음).
+                                #   null = 사용 안 함
   agents:                       # UAV 별 센서 범위와 통신 범위
     - {sensor_range: 5, comm_range: 10}
     - {sensor_range: 5, comm_range: 10}

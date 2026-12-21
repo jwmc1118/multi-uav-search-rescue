@@ -1,7 +1,9 @@
 """UAV 정의 (고정 고도 2D 격자).
 
 각 로봇은 위치/센서 범위/통신 반경/방문 기록과 함께
-할당 상태(구호품 용량 capacity, mode, 배정 생존자, 이동 목표점)를 들고 있다. heading 은 없다.
+할당 상태(구호품 용량 capacity, mode, 배정 생존자, 이동 목표점)와 에너지 (배터리 energy, 최대 energy_max = B) 를 들고 있다.
+heading 은 없다. 에너지는 매 step battery_drain 만큼 줄고 (이동 · 정지 모두) depot 에서 구호품과 함께 B 로 충전된다
+(env/core/base_sim.py _process_refill, env/role/simulation.py 강제 귀환 E5).
 - 센서: 전방향(360도) LiDAR 스타일 레이캐스팅 — 장애물 뒤 셀은 가려진다.
 - 이동: 8방향 한 칸 이동 + stay. 대각선은 양 옆 두 칸이 모두 장애물이면 막힌다 (센서 코너 컷팅 규칙과 동일).
 sense() / move() 는 GUI(gui/grid_map.py)와 학습(env/core/base_sim.py, env/role/simulation.py) 양쪽에서 공유한다.
@@ -59,17 +61,23 @@ class Robot:
     MOVES = [(-1, 0), (-1, 1), (0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (0, 0)]
     _count = 0
 
-    def __init__(self, start_pos, sensor_range, color=None, comm_range=4, capacity=3):
+    def __init__(self, start_pos, sensor_range, color=None, comm_range=4, capacity=5, battery=150):
         self.start_pos = tuple(start_pos)
         self.pos = tuple(start_pos)
         self.sensor_range = sensor_range
         self.comm_range = comm_range
         self.color = color if color is not None else self._auto_color()
         self.visited = {self.pos}
+        self.prev_pos = self.pos             # 직전 step 위치 (depot 도착 = 충전 횟수)
 
         # ---- 할당 상태 (role / rescue / explore 결정의 결과) ----
         self.capacity_max = capacity
         self.capacity = capacity              # 잔여 구호품 c^i
+        self.energy_max = battery             # 최대 에너지 B (battery_capacity)
+        self.energy = battery                 # 잔여 에너지 e^i
+        self.charges = 0                      # 에피소드 충전 횟수 (depot 도착)
+        self.forced_return = False            # 강제 귀환 (E5) 중 — depot 도착까지
+        self.return_cause = None              # 마지막 RETURN 시작 원인 (env/role/simulation.py RETURN_CAUSES, GUI 표시)
         self._reset_assign_state()
         self.alive = True
 
@@ -87,13 +95,20 @@ class Robot:
             self.start_pos = tuple(start_pos)
         self.pos = tuple(self.start_pos)
         self.visited = {self.pos}
+        self.prev_pos = self.pos
         self.capacity = self.capacity_max
+        self.energy = self.energy_max
+        self.charges = 0
+        self.forced_return = False
+        self.return_cause = None
         self._reset_assign_state()
         self.alive = True
         self.local_window = None
 
     def refill(self):
+        """depot: 구호품 재보급 + 에너지 충전."""
         self.capacity = self.capacity_max
+        self.energy = self.energy_max
 
     @classmethod
     def _auto_color(cls):

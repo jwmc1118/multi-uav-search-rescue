@@ -34,3 +34,7 @@ class StepContext:
 
     # depot
     refilled: Set[int] = field(default_factory=set)                # 이번 tick 재보충한 UAV
+    charged: Set[int] = field(default_factory=set)                 # 이번 tick depot 에 도착해 충전한 UAV
+    energy: List[int] = field(default_factory=list)                # tick 끝 UAV 별 에너지 e^i
+    forced_return: List[bool] = field(default_factory=list)        # 이번 tick 강제 귀환 (E5) 이 일어난 UAV
+    return_cause: List = field(default_factory=list)               # 이번 tick RETURN 을 시작한 원인 (없으면 None)
