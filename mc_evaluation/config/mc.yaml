@@ -31,7 +31,7 @@ methods:
     label: Proposed
     models:
       - marl_models/best_model/learn_learn_learn/model_v01
-      - marl_models/best_model/learn_learn_learn/model_v02
+      # - marl_models/best_model/learn_learn_learn/model_v02
       # - marl_models/best_model/learn_learn_learn/model_v03
       # - marl_models/best_model/learn_learn_learn/model_v04
       # - marl_models/best_model/learn_learn_learn/model_v05
@@ -202,21 +202,21 @@ sweep:                          # 시나리오 스윕 (python main_mc.py --sweep
   params:                       # param: {values, methods, metrics} (mc_evaluation/compare.py SWEEP_PARAMS, 값이 빈 param 은 건너뜀)
                                 #   metrics = 그림 패널 · 표 열 지표 (기본 [rescue_rate], 이름 = eval_common/paper_style.py LABEL).
                                 #   그림에 학습 조건 값 (모델 메타데이터 env) 을 세로 점선 (범위면 옅은 음영) 으로 표시
-    golden_time_scale: {values: [],          # target_golden_time 배율 (최댓값 <= max_episode_len)
-                        methods: [learn_learn_learn, learn_cbba_utility, learn_llf_minpos],
+    golden_time_scale: {values: [0.4, 0.6, 0.8, 1.0],          # target_golden_time 배율 (최댓값 <= max_episode_len)
+                        methods: [learn_learn_learn, learn_cbba_utility, learn_llf_minpos, cbba_utility, llf_minpos],
                         metrics: [rescue_rate, rescue_over_ub, expired]}
     n_survivors:       {values: [20, 40, 60, 80, 100, 120],  # num_targets (+ max_targets), 학습 [30, 100]
-                        methods: [learn_learn_learn, learn_cbba_utility, learn_llf_minpos],
+                        methods: [learn_learn_learn, learn_cbba_utility, learn_llf_minpos, cbba_utility, llf_minpos],
                         metrics: [rescue_rate, discover_rate, expire_found_rate, dec_role_rescue, dec_role_explore,
                                   dec_role_return, ret_energy_frac, ret_no_candidate_frac, charges_per_uav]}
     cluster_bg:        {values: [0.1, 0.3, 0.5, 1.0],       # 조난자 배치: cluster ρ_bg 고정 (군집 배치만), 1.0 = uniform. 학습 cluster
-                        methods: [learn_learn_learn, learn_cbba_utility, learn_llf_minpos],     #   ρ_bg [0.1, 0.5] + 균일 20 %
+                        methods: [learn_learn_learn, learn_cbba_utility, learn_llf_minpos, cbba_utility, llf_minpos],     #   ρ_bg [0.1, 0.5] + 균일 20 %
                         metrics: [rescue_rate, discover_rate, expire_found_rate, ret_energy_frac]}
-    n_uav:             {values: [],                             # agents 목록 길이 (첫 UAV 복제), 학습 5
-                        methods: [learn_learn_learn, learn_cbba_utility, learn_llf_minpos],
+    n_uav:             {values: [2, 3, 4, 5],                             # agents 목록 길이 (첫 UAV 복제), 학습 5
+                        methods: [learn_learn_learn, learn_cbba_utility, learn_llf_minpos, cbba_utility, llf_minpos],
                         metrics: [rescue_rate]}
-    comm_range:        {values: [5, 7, 10, 20, 30, 50],                        # agents[*].comm_range, 학습 10
-                        methods: [learn_learn_learn, learn_cbba_utility, learn_llf_minpos],
+    comm_range:        {values: [5, 7, 10],                        # agents[*].comm_range, 학습 10
+                        methods: [learn_learn_learn, learn_cbba_utility, learn_llf_minpos, cbba_utility, llf_minpos],
                         metrics: [rescue_rate, discover_rate, expire_unassigned_rate]}
   conflict_metrics: [conflict_concurrent, wasted_trips, wasted_steps, conflict_reward]   # param 마다 충돌 그림
                                 #   figures/fig_sweep_<param>_conflict (같은 형식, 표에는 안 들어감). 없으면 충돌 그림 없음
@@ -266,4 +266,4 @@ scale:                          # 규모 확장 평가 (python main_mc.py --scal
     - {name: fig_scale_drop, metrics: [dropped_urgent_S, best_dropped_S, decision_ms]}
     - {name: fig_scale_conflict, metrics: [conflict_concurrent, wasted_trips, wasted_steps, conflict_reward]}   # 구조 할당 충돌
   pairs: [[learn_learn_learn, learn_cbba_utility], [learn_learn_learn, learn_llf_minpos],
-          [learn_learn_learn, cbba_utility], [learn_learn_learn, llf_minpos]]
+          [learn_cbba_utility, cbba_utility], [learn_llf_minpos, llf_minpos]]
