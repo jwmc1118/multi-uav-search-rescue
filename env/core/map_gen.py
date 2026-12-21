@@ -12,10 +12,15 @@
        도달 불가능한 빈 칸(갇힌 섬)은 장애물로 메운다 -> 모든 빈 칸은 depot 에서 갈 수 있다.
     4) 최종 비율이 범위 안이고 도달 가능 영역이 충분히 크면 채택, 아니면 다시 생성 (rejection sampling).
 
-조난자
-    - 수: num_targets 범위에서 균등 (예: [10, 20])
-    - 위치: depot 에서 도달 가능한 빈 칸 중에서만 (depot 근처 min_target_dist 칸 이내 제외)
-      -> 장애물에 둘러싸여 발견/도달 불가능한 조난자는 생기지 않는다.
+조난자 (sample_targets)
+    - 수: num_targets 범위에서 균등 (예: [30, 100])
+    - 왕복 가능 셀 C_ok: 실제 지도 (참값) 기준 depot BFS 거리 d* 로 2 d*(p_dep, p) <= B (battery_capacity) 인 빈 칸
+      (depot Chebyshev min_target_dist 칸 이내는 남는 셀이 충분하면 제외) -> 배터리로 왕복할 수 없는 조난자는 생기지 않는다.
+    - 배치 (target_layout): uniform = C_ok 에서 비복원 균일 추출. cluster = 에피소드마다 확률 cluster_uniform_prob 로 균일,
+      아니면 군집 수 K ~ cluster_k (정수 균일), 퍼짐 σ ~ cluster_sigma, 배경 비율 ρ_bg ~ cluster_bg (실수 균일) 를 뽑고
+      중심 K 개를 C_ok 에서 균일 추출 (중심별 실제 지도 BFS 장은 한 번만). 조난자마다 확률 ρ_bg 로 C_ok 균일, 아니면 중심 하나를
+      균일 선택하고 r = round(|z| σ), z ~ N(0, 1), 그 중심에서 BFS 거리가 정확히 r 인 빈 C_ok 셀 중 균일 (없으면 r 을 1 씩 늘림,
+      끝까지 없으면 C_ok 균일). 한 셀에 조난자 하나.
     - 골든타임: 기존대로 target_golden_time 범위에서 매 에피소드 뽑는다 (simulation._sample_golden).
 """
 from collections import deque
@@ -170,3 +175,71 @@ def sample_count(spec, rng):
     if isinstance(spec, (list, tuple)):
         return int(rng.randint(int(spec[0]), int(spec[1]) + 1))
     return int(spec)
+
+
+def depot_distance(obstacles, depot):
+    """실제 지도 (obstacles) 에서 depot 출발 8-연결 BFS 거리 (rows, cols) int, 도달 불가 -1 (env/core/pathfinding.py bfs_field)."""
+    from env.core.pathfinding import bfs_field
+    grid = np.asarray(obstacles, dtype=bool)
+    return bfs_field(tuple(depot), grid, grid.shape[0], grid.shape[1])[0]
+
+
+def roundtrip_cells(obstacles, depot, battery, min_target_dist=3):
+    """왕복 가능 셀 C_ok = 2 d*(depot, p) <= battery 인 빈 칸 (depot Chebyshev min_target_dist 이내는 남는 셀이 있으면 제외).
+    반환 (k, 2) int 배열 (셀 인덱스 순)."""
+    d = depot_distance(obstacles, depot)
+    ok = (d >= 0) if battery is None else (d >= 0) & (2 * d <= int(battery))
+    cells = np.argwhere(ok)
+    far = np.maximum(np.abs(cells[:, 0] - depot[0]), np.abs(cells[:, 1] - depot[1])) > min_target_dist
+    return cells[far] if far.any() else cells
+
+
+def sample_targets(obstacles, depot, rng, n, battery=None, layout="uniform", cluster_k=(3, 10), cluster_sigma=(3.0, 8.0),
+                   cluster_bg=(0.1, 0.5), cluster_uniform_prob=0.2, min_target_dist=3):
+    """조난자 n 명의 셀 (왕복 가능 셀 C_ok 안, 중복 없음) 과 배치 정보 {layout, K, sigma, rho_bg} (uniform 이면 K · sigma · rho_bg
+    = None). 위 모듈 docstring 의 규칙."""
+    cells = roundtrip_cells(obstacles, depot, battery, min_target_dist)
+    n = min(int(n), len(cells))
+    info = {"layout": "uniform", "K": None, "sigma": None, "rho_bg": None}
+    if layout not in ("uniform", "cluster"):
+        raise ValueError(f"target_layout={layout!r} — 'uniform' / 'cluster'")
+    if layout == "uniform" or n == 0 or rng.rand() < float(cluster_uniform_prob):
+        idx = rng.choice(len(cells), size=n, replace=False)
+        return [tuple(int(v) for v in cells[k]) for k in idx], info
+    from env.core.pathfinding import bfs_field
+    K = int(sample_count(cluster_k, rng))
+    sigma = _sample_ratio(cluster_sigma, rng)
+    rho = _sample_ratio(cluster_bg, rng)
+    info = {"layout": "cluster", "K": K, "sigma": sigma, "rho_bg": rho}
+    grid = np.asarray(obstacles, dtype=bool)
+    rows, cols = grid.shape
+    ok = np.zeros((rows, cols), bool)
+    ok[cells[:, 0], cells[:, 1]] = True
+    centers = [tuple(int(v) for v in cells[k]) for k in rng.choice(len(cells), size=min(K, len(cells)), replace=False)]
+    fields = [bfs_field(c, grid, rows, cols)[0] for c in centers]
+    used = np.zeros((rows, cols), bool)
+
+    def uniform_free():
+        free = np.argwhere(ok & ~used)
+        return tuple(int(v) for v in free[rng.randint(len(free))])
+
+    out = []
+    for _ in range(n):
+        if rng.rand() < rho:
+            c = uniform_free()
+        else:
+            f = fields[rng.randint(len(fields))]
+            r = int(round(abs(rng.randn()) * sigma))
+            c = None
+            rmax = int(f.max())
+            while r <= rmax:
+                ring = np.argwhere((f == r) & ok & ~used)
+                if len(ring):
+                    c = tuple(int(v) for v in ring[rng.randint(len(ring))])
+                    break
+                r += 1
+            if c is None:
+                c = uniform_free()
+        used[c] = True
+        out.append(c)
+    return out, info
