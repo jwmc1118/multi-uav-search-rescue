@@ -29,6 +29,22 @@ def agent_rgb(i):
     return hex_to_rgb(agent_hex(i))
 
 
+# 배터리 막대 색 (GUI 지도 · 카드, gui_evaluation/assign_plots.py 공용): e / B > 0.5 초록, 0.25 < e / B <= 0.5 주황, <= 0.25 빨강
+BATTERY_HIGH = "#2CA02C"
+BATTERY_MID = "#FF8C00"
+BATTERY_LOW = "#D0021B"
+BATTERY_MID_FRAC, BATTERY_LOW_FRAC = 0.5, 0.25
+
+
+def battery_hex(frac):
+    """에너지 비율 e / B -> 막대 색 (#RRGGBB)."""
+    return BATTERY_HIGH if frac > BATTERY_MID_FRAC else (BATTERY_MID if frac > BATTERY_LOW_FRAC else BATTERY_LOW)
+
+
+def battery_rgb(frac):
+    return hex_to_rgb(battery_hex(frac))
+
+
 def lighten(rgb, amount=0.55):
     """흰색 쪽으로 섞은 색 (방문 칸 트레일처럼 넓게 칠하는 곳에 사용)."""
     return tuple(int(v + (255 - v) * amount) for v in rgb)

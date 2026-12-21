@@ -65,6 +65,8 @@ class AssignRecorder:
             "n_targets": len(sim.targets), "n_agents": sim.n_agents,
             "depot": list(self.depot),
             "max_episode_len": sim.cfg.get("max_episode_len"),
+            "battery_capacity": int(sim.cfg.get("battery_capacity") or 0),
+            **{f"layout_{k}": v for k, v in (getattr(sim, "layout_info", None) or {}).items()},
         }
         self._prev = [(a.mode.name, -1) for a in sim.agents]
         self._record_state(sim, t=0, free=[False] * sim.n_agents)
@@ -92,7 +94,13 @@ class AssignRecorder:
                                 "detail": ",".join(map(str, holders))})
         for i in sorted(ctx.refilled):
             self.events.append({"t": t, "type": "refill", "agent": i, "target": -1, "detail": ""})
-        self._record_state(sim, t, free=ctx.free_choice, modes=ctx.chosen_mode, targets=ctx.chosen_target)
+        for i in sorted(getattr(ctx, "charged", ())):
+            self.events.append({"t": t, "type": "charge", "agent": i, "target": -1, "detail": ""})
+        for i, f in enumerate(getattr(ctx, "forced_return", []) or []):
+            if f:
+                self.events.append({"t": t, "type": "forced_return", "agent": i, "target": -1, "detail": "E5"})
+        self._record_state(sim, t, free=ctx.free_choice, modes=ctx.chosen_mode, targets=ctx.chosen_target,
+                           forced=getattr(ctx, "forced_return", None), causes=getattr(ctx, "return_cause", None))
         self._record_team(sim)
 
     # ------------------------------------------------------------ 내부
@@ -101,7 +109,8 @@ class AssignRecorder:
     def _label(mode, tgt):
         return f"T{tgt}" if mode == "RESCUE" and tgt >= 0 else mode.lower()
 
-    def _record_state(self, sim, t, free, modes=None, targets=None):
+    def _record_state(self, sim, t, free, modes=None, targets=None, forced=None, causes=None):
+        """step 행: 위치 · 역할 · 목표 · 결정 여부 · 구호품 · 에너지 (energy, step 끝) · 강제 귀환 (E5, 이번 step) · RETURN 시작 원인."""
         groups = _components(np.asarray(sim.knowledge.adjacency))
         for i, a in enumerate(sim.agents):
             mode = (modes[i] if modes is not None else a.mode).name
@@ -111,6 +120,8 @@ class AssignRecorder:
                 "target": tgt if mode == "RESCUE" and tgt is not None else -1,
                 "free_choice": int(bool(free[i])),
                 "capacity": a.capacity, "group": groups[i],
+                "energy": int(a.energy), "forced_return": int(bool(forced[i])) if forced else 0,
+                "return_cause": (causes[i] if causes and causes[i] else ""),
                 "goal_r": a.goal[0] if a.goal is not None else -1,
                 "goal_c": a.goal[1] if a.goal is not None else -1,
                 "policy": self.policy,

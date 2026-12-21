@@ -59,7 +59,7 @@ from eval_common.model_loader import (COMPONENT_KEYS, COMPONENT_MODES, EXPLORE_O
                                       needs_model)
 from gui.model_library import (RunEntry, check_entry, run_checkpoints, saved_combos, saved_models,
                                saved_models_for, summary, training_runs)
-from gui.style import (STYLE, UI, Usage, cluster_color, draw_cell, draw_edges, draw_marker, draw_path, legend_icon,
+from gui.style import (STYLE, UI, Usage, cluster_color, draw_battery, draw_cell, draw_edges, draw_marker, draw_path, legend_icon,
                        font as style_font)
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -651,12 +651,14 @@ class GridMap:
         return cells
 
     def _draw_path_on(self, surf, i, to_px, width, usage, keep=None, dash=6):
+        """UAV i 의 계획 경로: RETURN = 귀환 거리장 d_kn 경로 (짧은 점, return_path), 그 밖 = BFS 경로 (점선, path)."""
         path = self.sim.planned_path(i)[0]
         if not path or len(path) < 2:
             return
         pts = [to_px(p) for p in path if keep is None or keep(p)]
+        key = "return_path" if self.sim.agents[i].mode is Mode.RETURN else "path"
         if len(pts) > 1:
-            draw_path(surf, "path", pts, self.sim.agents[i].color, width, usage, dash=dash)
+            draw_path(surf, key, pts, self.sim.agents[i].color, width, usage, dash=dash)
 
     def _draw_targets(self, u):
         surf, sim = self.screen, self.sim
@@ -678,10 +680,16 @@ class GridMap:
                 draw_marker(surf, "survivor_mine", c, self.cs * 0.62, sim.agents[self.selected].color, u)
 
     def _draw_agents(self, u):
+        """UAV 아이콘 (번호) + 역할 배지 (오른쪽 위) + 배터리 막대 (아이콘 아래, e / B) + 강제 귀환 (E5) 중이면 빨간 사각 테두리."""
         surf = self.screen
         for i, a in enumerate(self.sim.agents):
             c = self.cell_center(*a.pos)
+            if getattr(a, "forced_return", False):
+                draw_marker(surf, "forced_return", c, self.cs * 0.62, usage=u)
             draw_marker(surf, "uav", c, self.cs * 0.5, a.color, u, self._uav_number(i), self.f_xs, UI["badge_text"])
+            bw, bh = max(8, int(self.cs * 1.0)), max(3, int(self.cs * 0.2))
+            draw_battery(surf, pygame.Rect(int(c[0] - bw / 2), int(c[1] + self.cs * 0.55), bw, bh),
+                         a.energy / max(1, a.energy_max), u)
             if i == self.selected:
                 draw_marker(surf, "uav_selected", c, self.cs * 0.62, usage=u)
             letter = {Mode.EXPLORE: "E", Mode.RESCUE: "R", Mode.RETURN: "D"}[a.mode]   # 역할 배지: E / R / D (depot 복귀)
@@ -744,7 +752,7 @@ class GridMap:
                             str(k + 1), self.f_xs, UI["badge_text"])
 
     MAIN_LEGEND = ("obstacle", "free", "unknown", "frontier", "out_of_map", "survivor", "depot", "uav", "path",
-                   "sensor_range", "comm_range")
+                   "return_path", "battery", "forced_return", "sensor_range", "comm_range")
 
     def _draw_main_legend(self):
         """메인 맵 아래 (버튼 바 위) 고정 legend 바 — 일반 기호. 맵 셀 영역 아래 빈 공간에 그려 셀을 가리지 않는다 (H 토글)."""
@@ -820,10 +828,22 @@ class GridMap:
                                    True, UI["subtext"]), (x, y))
         y += 22
         surf.blit(self.f_sm.render(f"active {info['active']}    found {info['discovered_total']}", True, UI["subtext"]), (x, y))
+        y += 22
+        surf.blit(self.f_sm.render(self.layout_text(), True, UI["subtext"]), (x, y))
         y += 30
         y = self._draw_robots(x, y, w)
         y += 12
         self._draw_target_list(x, y, w)
+
+    def layout_text(self):
+        """조난자 배치 정보 (env/core/map_gen.py sample_targets): layout, K, σ, ρ_bg."""
+        li = getattr(self.sim, "layout_info", None) or {"layout": "-"}
+        if li.get("layout") != "cluster":
+            return f"layout {li.get('layout')}"
+        return f"layout cluster  K {li['K']}  \u03c3 {li['sigma']:.1f}  \u03c1_bg {li['rho_bg']:.2f}"
+
+    RETURN_CAUSE_TEXT = {"return_supply": "supply", "return_energy": "forced", "return_voluntary_energy": "voluntary",
+                         "return_no_candidate": "no candidate", "return_partial": "partial"}
 
     def _draw_robots(self, x, y, w):
         surf = self.screen
@@ -833,7 +853,7 @@ class GridMap:
         self.robot_card_rects = []
         mouse = pygame.mouse.get_pos()
         for i, a in enumerate(self.sim.agents):
-            h = 78
+            h = 98
             card = pygame.Rect(x, y, w, h)
             self.robot_card_rects.append((card.copy(), i))
             bg = "card_hi" if i == self.selected else ("card_hover" if card.collidepoint(mouse) else "card")
@@ -846,11 +866,18 @@ class GridMap:
             badge = pygame.Rect(x + 74, y + 12, bw, 20)
             pygame.draw.rect(surf, UI[MODE_UI[a.mode]], badge, border_radius=10)
             surf.blit(self.f_xs.render(name, True, UI["text"]), (badge.x + 8, badge.y + 3))
+            if a.mode is Mode.RETURN and a.return_cause:              # 귀환 원인 (강제 / 자발 / 물품 / 후보 없음 / 부분)
+                why = self.RETURN_CAUSE_TEXT.get(a.return_cause, a.return_cause)
+                surf.blit(self.f_xs.render(f"({why})", True, UI["warn"] if a.forced_return else UI["subtext"]),
+                          (badge.right + 6, badge.y + 3))
             surf.blit(self.f_sm.render(f"supply {a.capacity}/{a.capacity_max}", True, UI["subtext"]), (x + 34, y + 36))
-            px = x + 34 + self.f_sm.size("supply 0/0")[0] + 14
+            px = x + 34 + self.f_sm.size("energy 000/000")[0] + 14
             for k in range(a.capacity_max):
                 pygame.draw.rect(surf, UI["supply_on"] if k < a.capacity else UI["supply_off"],
                                  pygame.Rect(px + k * 15, y + 38, 11, 12), border_radius=2)
+            surf.blit(self.f_sm.render(f"energy {a.energy}/{a.energy_max}", True, UI["subtext"]), (x + 34, y + 56))
+            draw_battery(surf, pygame.Rect(px, y + 59, max(20, min(15 * a.capacity_max - 4, x + w - px - 8)), 12),
+                         a.energy / max(1, a.energy_max))
             plan = self._bundle_plan(i) if self.sim.components["rescue"] == "cbba" else []
             if len(plan) > 1:                                # CBBA 번들 (방문 순서)
                 txt = "-> bundle " + " > ".join(f"T{j}" for j in plan)
@@ -865,7 +892,7 @@ class GridMap:
                 txt = f"-> blob C{a.blob}" + (f", {len(a.cluster)} cells" if a.cluster else "")
             else:
                 txt = "-> frontier" if a.goal else "-> --"
-            surf.blit(self.f_sm.render(txt, True, UI["subtext"]), (x + 34, y + 56))
+            surf.blit(self.f_sm.render(txt, True, UI["subtext"]), (x + 34, y + 76))
             y += h + 8
         return y
 

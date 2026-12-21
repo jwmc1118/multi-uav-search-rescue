@@ -8,6 +8,7 @@
     trajectories   궤적 지도 (UAV 경로, 시간이 갈수록 진하게 / 조난자 최종 상태)
     cumulative     발견 / 구조 / 만료 누적 (/ N_T) + 팀 탐색률
     capacity       UAV 별 구호품 잔량 (계단형)
+    energy         UAV 별 에너지 e^i (계단형, 강제 귀환 E5 시점 x 마커, 충전 (depot 도착) 시점 ^ 마커, B 점선)
     snapshots      균등 간격 K 시점의 할당 (UAV → 목표 화살표)
     각각 .png (300 dpi) + .pdf (벡터),  steps.csv / events.csv / targets.csv / team.csv / meta.json
 UAV 색은 gui/colors.py (GUI 와 같은 색).
@@ -26,7 +27,7 @@ from matplotlib.collections import LineCollection
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch, Rectangle
 
-from gui.colors import agent_hex, hex_to_rgb, lighten
+from gui.colors import BATTERY_LOW, BATTERY_LOW_FRAC, agent_hex, hex_to_rgb, lighten
 
 STYLE = {"font.size": 9, "axes.titlesize": 10, "axes.labelsize": 9, "legend.fontsize": 8,
          "xtick.labelsize": 8, "ytick.labelsize": 8, "savefig.dpi": 300, "pdf.fonttype": 42}
@@ -316,6 +317,36 @@ def plot_capacity(data, out_dir):
     _save(fig, out_dir, "capacity")
 
 
+def plot_energy(data, out_dir):
+    """UAV 별 에너지 계단형 (plot_capacity 와 같은 형식) — 강제 귀환 (E5) 시점 x, 충전 (depot 도착) 시점 ^, B 와 저전력 기준
+    (e / B = BATTERY_LOW_FRAC) 점선."""
+    n = data["meta"]["n_agents"]
+    rows = _by_agent(data["steps"], n)
+    B = int(data["meta"].get("battery_capacity") or max((s.get("energy", 0) for s in data["steps"]), default=1))
+    fig, ax = plt.subplots(figsize=(6.0, 3.0))
+    for i in range(n):
+        col = _rgb01(agent_hex(i))
+        ts = [s["t"] for s in rows[i]]
+        es = [s.get("energy", 0) for s in rows[i]]
+        ax.step(ts, es, where="post", color=col, lw=1.4, label=f"R{i}")
+        f = [(s["t"], s.get("energy", 0)) for s in rows[i] if s.get("forced_return")]
+        if f:
+            ax.scatter(*zip(*f), marker="x", color=col, s=28, zorder=3)
+    ch = [(e["t"], e["agent"]) for e in data["events"] if e["type"] == "charge"]
+    for t, i in ch:
+        ax.scatter([t], [B], marker="^", color=_rgb01(agent_hex(i)), s=18, zorder=3)
+    ax.axhline(B, color="0.5", lw=0.8, ls=":")
+    ax.axhline(B * BATTERY_LOW_FRAC, color=_rgb01(BATTERY_LOW), lw=0.8, ls=":")
+    ax.set_xlim(0, max(1, data["meta"]["final_t"]))
+    ax.set_ylim(0, B * 1.08)
+    ax.set_xlabel("time step")
+    ax.set_ylabel("energy e (B = %d)" % B)
+    ax.set_title("UAV energy (x = forced return E5, ^ = charge)")
+    ax.legend(frameon=False, ncol=min(n, 8), loc="upper center", bbox_to_anchor=(0.5, -0.22))
+    ax.grid(alpha=0.25)
+    _save(fig, out_dir, "energy")
+
+
 # ---------------------------------------------------------------- 6) 할당 스냅샷
 
 def plot_snapshots(data, out_dir, k=6):
@@ -372,7 +403,7 @@ def folder_name(meta, now=None):
 
 
 def save_assign_plots(data, figures_root):
-    """그래프 6 종 (png + pdf) + 원자료 (csv / json) 저장. 반환: 저장 폴더."""
+    """그래프 7 종 (png + pdf) + 원자료 (csv / json) 저장. 반환: 저장 폴더."""
     counts = check_consistency(data)
     out_dir = os.path.join(figures_root, folder_name(data["meta"]))
     os.makedirs(out_dir, exist_ok=True)
@@ -382,6 +413,7 @@ def save_assign_plots(data, figures_root):
         plot_trajectories(data, out_dir)
         plot_cumulative(data, out_dir)
         plot_capacity(data, out_dir)
+        plot_energy(data, out_dir)
         plot_snapshots(data, out_dir)
     _write_csv(os.path.join(out_dir, "steps.csv"), data["steps"])
     _write_csv(os.path.join(out_dir, "events.csv"), data["events"])

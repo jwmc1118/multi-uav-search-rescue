@@ -17,7 +17,7 @@ from dataclasses import dataclass
 
 import pygame
 
-from gui.colors import lighten
+from gui.colors import battery_rgb, lighten
 
 
 @dataclass(frozen=True)
@@ -62,6 +62,9 @@ STYLE = {
     "medoid":         Style("diamond_outline", BLACK, label="Segment medoid"),   # 테두리만 (1 칸 구간 색을 가리지 않게)
     "depot":          Style("square", WHITE, outline=BLACK, label="Depot"),
     "path":           Style("dashed", None, label="BFS path (dashed)"),
+    "return_path":    Style("dotted", None, label="Return path d_kn (dotted, observed cells only)"),
+    "battery":        Style("bar", None, outline=BLACK, label="Battery e/B (green > 50 %, orange > 25 %, red <= 25 %)"),
+    "forced_return":  Style("square_outline", (208, 2, 27), label="Forced return E5 (red square)"),
     # ---- 범위 오버레이 (V) ----
     "sensor_range":   Style("square_area", None, label="Sensor range (shaded, UAV color)", alpha=60, main_label="Sensor range"),
     "comm_range":     Style("square_dashed", None, label="Comm range (dashed square, UAV color)", main_label="Comm range"),
@@ -261,6 +264,8 @@ def draw_path(surf, key, pts, uav, width=2, usage=None, dash=6):
         pygame.draw.line(surf, BLACK, pts[0], pts[-1], width + 2)
         pygame.draw.line(surf, col, pts[0], pts[-1], width)
     else:
+        if s.shape == "dotted":                                       # 짧은 점 (귀환 경로 d_kn) — BFS 경로 점선과 구분
+            dash = max(2, int(width) + 1)
         on, acc = True, 0.0
         for (x0, y0), (x1, y1) in zip(pts[:-1], pts[1:]):
             seg = math.hypot(x1 - x0, y1 - y0)
@@ -297,8 +302,13 @@ def legend_icon(surf, key, rect, uav=None, fnt=None):
         if s.shape == "overlay":
             surf.fill(STYLE["unknown"].color, rect)
         draw_cell(surf, key, rect, uav, text="1" if key == "seg_other" else None, fnt=fnt)
-    elif s.shape in ("dashed", "line"):
+    elif s.shape in ("dashed", "line", "dotted"):
         draw_path(surf, key, [(rect.left, c[1]), (rect.right, c[1])], uav, 2, dash=4)
+    elif key == "battery":
+        draw_battery(surf, pygame.Rect(rect.left, c[1] - max(2, rect.h // 4), rect.w, max(4, rect.h // 2)), 0.7)
+    elif key == "forced_return":
+        draw_marker(surf, "uav", c, r - 2, uav)
+        draw_marker(surf, key, c, r, uav)
     elif s.shape == "square_area":
         surf.fill(STYLE["free"].color, rect)
         draw_marker(surf, key, c, r, uav)
@@ -317,3 +327,15 @@ def legend_icon(surf, key, rect, uav=None, fnt=None):
         draw_marker(surf, key, c, r, text="D", fnt=fnt)
     else:
         draw_marker(surf, key, c, r, uav)
+
+
+def draw_battery(surf, rect, frac, usage=None):
+    """가로 배터리 막대 (rect): 바탕 UI supply_off, 채움 비율 frac = e / B (색 = gui/colors.py battery_rgb), 검은 테두리."""
+    frac = max(0.0, min(1.0, float(frac)))
+    pygame.draw.rect(surf, UI["supply_off"], rect)
+    w = int(round(rect.w * frac))
+    if w > 0:
+        pygame.draw.rect(surf, battery_rgb(frac), pygame.Rect(rect.x, rect.y, w, rect.h))
+    pygame.draw.rect(surf, BLACK, rect, 1)
+    if usage is not None:
+        usage.add("battery")
