@@ -175,7 +175,7 @@ def run_env_config(policies, env_config=None):
         e = strip_policy_keys(e)
         if run_env is not None and e != run_env:
             keys = sorted(k for k in set(e) | set(run_env) if e.get(k) != run_env.get(k))
-            raise ValueError(f"{p['label']}: 관측 shape 키 (또는 knn_edges) 가 다른 모델과 달라 같은 env 로 비교할 수 없음 "
+            raise ValueError(f"{p['label']}: 관측 shape 키 (또는 knn_relations) 가 다른 모델과 달라 같은 env 로 비교할 수 없음 "
                              f"({', '.join(keys)}{'; ' if w else ''}{'; '.join(w)})")
         run_env = e
         warnings += [f"{p['label']}: {x}" for x in w]
@@ -379,6 +379,8 @@ SWEEP_PARAMS = {                     # 스윕 param -> 바꾸는 평가 env 키 
     "n_survivors": "num_targets (고정 수) + max_targets (값보다 작으면 값으로 — critic 슬롯, FREE_KEYS)",
     "golden_time_scale": "target_golden_time (min, max 를 배율로, 반올림) — 최댓값이 max_episode_len 을 넘으면 건너뜀",
     "comm_range": "agents[*].comm_range (모든 UAV)",
+    "cluster_bg": "조난자 배치: cluster 의 배경 비율 ρ_bg 고정 (cluster_bg = [값, 값], cluster_uniform_prob 0 — 매 에피소드 군집 배치). "
+                  "값 1.0 = uniform (전부 배경 = 균일 배치와 같은 분포, target_layout uniform 으로 실행)",
 }
 
 
@@ -408,6 +410,14 @@ def sweep_env(base, param, value):
         if float(value) <= 0:
             raise SkipValue(f"comm_range {value} <= 0")
         env["agents"] = [dict(a, comm_range=value) for a in agents]
+    elif param == "cluster_bg":
+        v = float(value)
+        if not 0.0 <= v <= 1.0:
+            raise SkipValue(f"cluster_bg {value} 가 [0, 1] 밖")
+        if v >= 1.0:
+            env["target_layout"] = "uniform"
+        else:
+            env.update(target_layout="cluster", cluster_bg=[v, v], cluster_uniform_prob=0.0)
     else:
         raise SkipValue(f"알 수 없는 스윕 param {param!r} — {list(SWEEP_PARAMS)}")
     return env

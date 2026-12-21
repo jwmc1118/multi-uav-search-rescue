@@ -28,6 +28,10 @@ class RoleCallbacks(DefaultCallbacks):
         dup_steps_A / dup_steps_B : 에피소드 중복 추격 UAV-step 수 (task_conflict 판정 — (A) 이미 구조된 생존자 / (B) 더 가까운
                            UAV 가 있음, env/role/simulation.py _dup_chase)                                       (fig_diagnostics)
         switch_voluntary / switch_forced : UAV 당 에피소드 역할 전환 수 (자발적 = periodic + "1", 강제)  (fig_training_performance f)
+        ret_<원인>_frac : RETURN 시작 원인 비율 (env/role/simulation.py RETURN_CAUSES — supply / energy (E5) / voluntary_energy /
+                           no_candidate / partial, 에피소드 RETURN 시작 수로 나눔, RETURN 이 없으면 기록 안 함)
+        charges_per_uav : UAV 당 에피소드 충전 (depot 도착) 횟수,  forced_return : 강제 귀환 (E5) 수,
+        energy_depleted : e < 0 이 된 UAV-step (0 이어야 함),  energy_mean : step 평균 팀 에너지 / B
     iteration (on_train_result)
         decisions_per_batch_{role,rescue,explore} : train batch 당 네트워크별 학습 결정 수            (fig_learning c)
         eval/rescue_rate (+ _std), eval/expired_rate, eval/episode_len, eval/explored_rate, eval/n_seeds : eval.every iteration
@@ -65,6 +69,13 @@ class RoleCallbacks(DefaultCallbacks):
             m["switch_voluntary"] = rw["switch_voluntary_periodic"] + rw["switch_voluntary_ev1"]
             m["switch_forced"] = rw["switch_forced"]
             m["dup_steps_A"], m["dup_steps_B"] = rw["dup_steps_A"], rw["dup_steps_B"]
+            rc = es.get("return_causes") or {}
+            n_ret = sum(rc.values())
+            if n_ret:
+                m.update({f"ret_{k[len('return_'):]}_frac": v / n_ret for k, v in rc.items()})
+            for k in ("charges_per_uav", "forced_return", "energy_depleted", "energy_mean"):
+                if k in es and es[k] == es[k]:
+                    m[k] = float(es[k])
 
     # train.py 가 trainer 를 만들기 전에 넣는다 (yaml eval: {every, n_seeds}). None 이면 평가 안 함
     eval_cfg = None

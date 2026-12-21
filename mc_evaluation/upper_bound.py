@@ -10,10 +10,12 @@
        (--checkpoint 가 있으면 그 체크포인트의 학습 env_config, 없으면 --config (기본 training/config/env.yaml + role.yaml + task.yaml)).
   구조 판정 = env 그대로: UAV 가 조난자와 같은 칸, 같은 tick 에 구조가 마감 처리보다 먼저 -> 도착 시각 <= τ_j 면 구조.
   UAV 는 depot 에서 t = 0 출발, tick 당 8방향 한 칸 (코너 컷팅 금지) -> 도착 시각 = ground truth 장애물 BFS 거리.
-  d_j = depot -> 조난자 j BFS 거리,  feasible_j = d_j <= τ_j  (τ_j = env.core.targets.deadline: end_time, 없으면 golden_time)
+  d_j = depot -> 조난자 j BFS 거리,  feasible_j = d_j <= τ_j 이고 왕복 가능 2 d_j <= B (battery_capacity — 배치가 이미
+  왕복 가능 셀만 쓰므로 보통 참)  (τ_j = env.core.targets.deadline: end_time, 없으면 golden_time)
   UB_loose  = Σ feasible_j / N_T — 위치 전부 앎, 용량 무제한, 조난자마다 UAV 하나씩 간다고 가정한 낙관적 상한
-  UB_edf    = 위치 전부 앎, UAV N 대 · 용량 c · depot 재보충 준수, 매 결정마다 "도착 시각 <= τ_j" 인 조난자 중
-              마감이 가장 임박한 곳으로 이동 (용량 0 이면 depot 복귀, 이동시간 = BFS 거리, UAV 간 충돌 무시) 의 구조 비율.
+  UB_edf    = 위치 전부 앎, UAV N 대 · 용량 c · 에너지 B (1 칸 = 1) · depot 재보급 + 충전 준수, 매 결정마다 "도착 시각 <= τ_j
+              이고 남은 에너지 >= d(p, j) + d(j, depot)" 인 조난자 중 마감이 가장 임박한 곳으로 이동 (용량 0 이거나 마감은 되지만
+              에너지가 모자라 갈 수 없으면 depot 복귀 = 충전, 이동시간 = BFS 거리, UAV 간 충돌 무시) 의 구조 비율.
               EDF (마감 최단 우선) 휴리스틱이라 엄밀한 최적값은 아니다 (전지적 정보 + 단순 스케줄 기준선).
 
 [실패 원인] --checkpoint 를 주면 같은 seed 로 evaluate 와 같은 방식 (모든 네트워크 argmax, mode greedy) 에피소드 실행,
@@ -53,6 +55,7 @@ def episode_instance(sim, seed):
     targets = [(tuple(t.pos), int(_deadline(t)), int(t.golden_time)) for t in sim.targets]
     return {"obstacles": np.array(sim.obstacles, bool), "depot": tuple(sim.depot), "targets": targets,
             "capacity": int(sim.cfg["capacity"]), "n_agents": sim.n_agents,
+            "battery": int(sim.cfg["battery_capacity"]),
             "t_max": int(sim.cfg["max_episode_len"])}
 
 
@@ -72,24 +75,34 @@ def bounds(inst):
         return d if d >= 0 else 10 ** 9
 
     limit = lambda j: min(tg[j][1], inst["t_max"])
+    B = inst.get("battery")
     d = [dist("D", j) for j in range(n_t)]
-    feasible = [d[j] <= limit(j) for j in range(n_t)]
+    feasible = [d[j] <= limit(j) and (B is None or 2 * d[j] <= B) for j in range(n_t)]
 
-    # EDF 스케줄러
-    uavs = [{"pos": "D", "t": 0, "cap": inst["capacity"]} for _ in range(inst["n_agents"])]
+    # EDF 스케줄러 (에너지: 이동 1 칸 = 1, depot 에서 B 로 충전)
+    full = float("inf") if B is None else B
+    uavs = [{"pos": "D", "t": 0, "cap": inst["capacity"], "e": full} for _ in range(inst["n_agents"])]
     remaining, active, rescued = set(range(n_t)), list(range(len(uavs))), 0
+
+    def home(u):
+        u["t"] += dist(u["pos"], "D"); u["pos"] = "D"; u["cap"] = inst["capacity"]; u["e"] = full
+
     while active and remaining:
         k = min(active, key=lambda k: (uavs[k]["t"], k))
         u = uavs[k]
         if u["cap"] == 0:
-            u["t"] += dist(u["pos"], "D"); u["pos"] = "D"; u["cap"] = inst["capacity"]
+            home(u)
             continue
         cands = [j for j in remaining if u["t"] + dist(u["pos"], j) <= limit(j)]
-        if not cands:
+        ok = [j for j in cands if u["e"] >= dist(u["pos"], j) + dist(j, "D")]
+        if not ok:
+            if cands and u["pos"] != "D":                     # 마감은 되지만 에너지 부족: 충전하러 귀환 후 다시
+                home(u)
+                continue
             active.remove(k)
             continue
-        j = min(cands, key=lambda j: (tg[j][1], dist(u["pos"], j), j))
-        u["t"] += dist(u["pos"], j); u["pos"] = j; u["cap"] -= 1
+        j = min(ok, key=lambda j: (tg[j][1], dist(u["pos"], j), j))
+        u["t"] += dist(u["pos"], j); u["e"] -= dist(u["pos"], j); u["pos"] = j; u["cap"] -= 1
         remaining.discard(j)
         rescued += 1
     return {"ub_loose": sum(feasible) / max(1, n_t), "ub_edf": rescued / max(1, n_t),

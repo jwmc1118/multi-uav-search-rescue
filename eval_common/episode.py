@@ -182,7 +182,8 @@ def upper_bounds(sim):
     from mc_evaluation.upper_bound import bounds
     inst = {"obstacles": np.array(sim.obstacles, bool), "depot": tuple(sim.depot),
             "targets": [(tuple(t.pos), int(_deadline(t)), int(t.golden_time)) for t in sim.targets],
-            "capacity": int(sim.cfg["capacity"]), "n_agents": sim.n_agents, "t_max": int(sim.cfg["max_episode_len"])}
+            "capacity": int(sim.cfg["capacity"]), "n_agents": sim.n_agents, "t_max": int(sim.cfg["max_episode_len"]),
+            "battery": int(sim.cfg["battery_capacity"])}
     b = bounds(inst)
     return {"ub_loose": b["ub_loose"], "ub_edf": b["ub_edf"]}
 
@@ -238,8 +239,14 @@ def run_episode_detailed(sim, policy, seed, timeseries=True, decision_log=None, 
     dist_clip_frac: 관측 거리 특징 (d / d_max — U–S · U–F · S–S · S–F · F–F · depot, 도달 가능한 거리만) 중 1 을 넘어 1 로 잘린
       비율 (env/role/simulation.py _count_clip, 계산할 때 1 회씩 — 관측을 만들지 않는 모델 없는 조합은 nan).
     event_log (list) 를 주면 이벤트마다 {event, t_<단계>_ms, decision_ms, wall_ms (창 시간 - skip, 단계 합 점검용), event_shape}.
+    에너지 · 귀환: ret_<원인>_frac (RETURN 시작 원인 비율 — supply / energy (E5) / voluntary_energy / no_candidate / partial,
+      env/role/simulation.py RETURN_CAUSES, RETURN 이 없으면 nan), n_returns (RETURN 시작 수), forced_return (E5 수),
+      charges_per_uav (UAV 당 충전 횟수), energy_depleted (e < 0 UAV-step, 0 이어야 함), energy_mean (step 평균 팀 에너지 / B),
+      expire_found_rate (발견 후 만료 / N_T = expire_unassigned_rate + expire_assigned_rate).
+    역할 결정 비율: dec_role_explore / dec_role_rescue / dec_role_return (그 에피소드 역할 결정 중 각 역할 비율 — 실종자 수 sweep 으로
+      실종자 수별 역할 비율). 배치: layout (uniform / cluster / file), layout_K, layout_sigma, layout_rho_bg.
     시계열: step, cum_rescue_rate, cum_discover_rate, explored, role_explore / role_rescue / role_return (UAV 비율),
-      conflict_concurrent (그 step 의 동시 추격 수)."""
+      conflict_concurrent (그 step 의 동시 추격 수), energy_mean (팀 평균 에너지 / B)."""
     from env.core.targets import deadline
     from env.role.stage_timer import STAGES, add
     sim.random_state = np.random.RandomState(seed)
@@ -256,6 +263,7 @@ def run_episode_detailed(sim, policy, seed, timeseries=True, decision_log=None, 
     st_sum = dict.fromkeys(STAGES, 0.0)                            # 이벤트 단계 시간 합 (초)
     dec_events = dec_uavs = 0
     tracker = ConflictTracker(sim)
+    role_dec = np.zeros(3)                                         # 역할 결정 수 (EXPLORE, RESCUE, RETURN)
     done, info, ts = False, {}, []
     while not done:
         event = any(k is not None for k in sim.kind)               # 이번 step 재결정 이벤트 (결정 대상 UAV 있음)
@@ -277,6 +285,9 @@ def run_episode_detailed(sim, policy, seed, timeseries=True, decision_log=None, 
                                   "wall_ms": 1000.0 * (tt["_window"] - tt["_skip"]), **shape})
             dec_events += 1
         n_conc = tracker.after(sim)
+        for i, v in enumerate(info["role_valid"]):
+            if v:
+                role_dec[int(info["role"][i])] += 1
         n_dec = int(sum(info["role_valid"]) + sum(info["rescue_valid"]) + sum(info["explore_valid"]))
         decisions += n_dec
         conflict += int(info["rescue_conflict_cross"])
@@ -296,7 +307,7 @@ def run_episode_detailed(sim, policy, seed, timeseries=True, decision_log=None, 
             ts.append({"step": int(info["time"]), "cum_rescue_rate": info["rescued_total"] / n_t,
                        "cum_discover_rate": info["discovered_total"] / n_t, "explored": float(info["explored"]),
                        "role_explore": float(roles[0]), "role_rescue": float(roles[1]), "role_return": float(roles[2]),
-                       "conflict_concurrent": n_conc})
+                       "conflict_concurrent": n_conc, "energy_mean": float(info.get("energy_mean", float("nan")))})
     rescued = [t for t in sim.targets if t.rescued_at is not None]
     m = {"rescue_rate": info["rescued_total"] / n_t, "expire_rate": info["expired_total"] / n_t,
          "discover_rate": info["discovered_total"] / n_t, "explored": info["explored"],
@@ -331,4 +342,17 @@ def run_episode_detailed(sim, policy, seed, timeseries=True, decision_log=None, 
          **{f"t_{k}_ms": 1000.0 * st_sum[k] / dec_events if dec_events else float("nan") for k in STAGES},
          "decision_ms": 1000.0 * sum(st_sum.values()) / dec_events if dec_events else float("nan"), "decision_events": dec_events,
          "dist_clip_frac": sim.dclip[0] / sim.dclip[1] if sim.dclip[1] else float("nan")}
+    es = sim.event_summary()
+    rc = es["return_causes"]
+    n_ret = sum(rc.values())
+    m.update({f"ret_{k[len('return_'):]}_frac": (v / n_ret if n_ret else float("nan")) for k, v in rc.items()})
+    nd = role_dec.sum()
+    m.update({"n_returns": int(n_ret), "forced_return": int(es["forced_return"]), "charges_per_uav": es["charges_per_uav"],
+              "energy_depleted": int(es["energy_depleted"]), "energy_mean": es["energy_mean"],
+              "expire_found_rate": (exp_cause["unassigned"] + exp_cause["assigned"]) / n_t,
+              **{f"dec_role_{r}": (float(role_dec[j] / nd) if nd else float("nan"))
+                 for j, r in enumerate(("explore", "rescue", "return"))},
+              "layout": sim.layout_info["layout"],
+              **{f"layout_{k}": (float("nan") if sim.layout_info[k] is None else float(sim.layout_info[k]))
+                 for k in ("K", "sigma", "rho_bg")}})
     return m, ts, sig

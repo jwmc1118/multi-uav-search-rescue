@@ -249,7 +249,8 @@ def make_comparison(comp, summary, pstats, tmeans, methods, sty, out_dir, fig_cf
 
 
 SWEEP_LABEL = {"n_uav": "Number of UAVs", "n_survivors": "Number of survivors", "golden_time_scale": "Golden-time scale",
-               "comm_range": "Communication range"}                 # 스윕 param x 축 이름
+               "comm_range": "Communication range",
+               "cluster_bg": r"Background ratio $\rho_{bg}$ (1 = uniform)"}   # 스윕 param x 축 이름
 INT_PARAMS = ("n_uav", "n_survivors")                            # 정수 눈금
 
 

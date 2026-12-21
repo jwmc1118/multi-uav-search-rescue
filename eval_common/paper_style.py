@@ -60,6 +60,13 @@ LABEL = {"rescue_rate": "Rescue rate", "expire_rate": "Expire rate", "discover_r
          "rule_unassigned_return": "Unassigned → return",
          "cbba_rounds_max": "CBBA rounds (max)", "expired": "Expired survivors", "discover_time_mean": "Discovery time",
          "decision_ms": "Decision time (ms / event)", "dist_clip_frac": "Clipped distance ratio", "decision_events": "Decision events / episode",
+         "ret_supply_frac": "Return: supply", "ret_energy_frac": "Return: forced (energy)",
+         "ret_voluntary_energy_frac": "Return: voluntary (energy)", "ret_no_candidate_frac": "Return: no candidate",
+         "ret_partial_frac": "Return: partial", "n_returns": "Returns / episode", "forced_return": "Forced returns (E5)",
+         "charges_per_uav": "Charges / UAV", "energy_depleted": "Energy depleted (UAV-steps)", "energy_mean": "Mean energy / B",
+         "expire_found_rate": "Expired after discovery", "dec_role_explore": "Role decisions: explore",
+         "dec_role_rescue": "Role decisions: rescue", "dec_role_return": "Role decisions: return",
+         "layout_rho_bg": r"$\rho_{bg}$", "layout_K": "Clusters K", "layout_sigma": r"Cluster spread $\sigma$",
          **{f"t_{k}_ms": f"{v} (ms / event)" for k, v in STAGE_NAMES.items()}}
 _HIGHER = ("rescue_rate", "discover_rate", "explored", "rescued_per_uav", "golden_slack_mean", "rescue_over_ub")
 _LOWER = ("expire_rate", "expire_undiscovered_rate", "expire_unassigned_rate", "expire_assigned_rate", "expired", "undiscovered",
@@ -67,7 +74,8 @@ _LOWER = ("expire_rate", "expire_undiscovered_rate", "expire_unassigned_rate", "
           "conflict_concurrent_same_group", "conflict_concurrent_cross_group", "wasted_trips", "wasted_steps", "conflict_reward",
           "conflict_concurrent_per_dec", "conflict_concurrent_same_group_per_dec", "conflict_concurrent_cross_group_per_dec",
           "wasted_trips_per_dec", "wasted_steps_per_dec", "conflict_reward_per_dec", "same_cell", "conflict_cross",
-          "decision_ms", "infer_ms_per_uav", "unresolved_end_rate", *(f"t_{k}_ms" for k in STAGE_NAMES))
+          "decision_ms", "infer_ms_per_uav", "unresolved_end_rate", "expire_found_rate", "energy_depleted", "forced_return",
+          *(f"t_{k}_ms" for k in STAGE_NAMES))
 BETTER = {**{k: 1 for k in _HIGHER}, **{k: -1 for k in _LOWER}}   # 지표의 좋은 방향 (없는 지표 = 방향 없음: 굵게 · 분리 판정 안 함)
 ROLE_COLORS = {"explore": OKABE_ITO["skyblue"], "rescue": OKABE_ITO["orange"], "return": OKABE_ITO["gray"]}
 
