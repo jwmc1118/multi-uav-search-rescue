@@ -93,7 +93,7 @@ def check_deep_merge():
         and g["n_layers"] == 1   # 기본 구조 (관계 5 개)
     e = cfg["env_config"]
     assert (e["capacity"], e["battery_capacity"], e["battery_drain"], e["return_energy_frac"]) == (5, 150, 1, 0.5)
-    assert (e["num_targets"], e["max_targets"], e["target_layout"]) == ([30, 100], 100, "cluster")
+    assert (e["num_targets"], e["max_targets"], e["target_layout"]) == ([20, 80], 100, "cluster")
     assert cfg["model"]["custom_model_config"]["role_gamma"] == cfg["role_gamma"] == 1.0   # role SMDP γ_r (gamma 0.99 와 별개)
     print("[2] load_config deep-merges dicts key by key (env_config.rewards: role / task from head yamls; "
           "role_gamma -> model.custom_model_config.role_gamma), lists / scalars replaced")

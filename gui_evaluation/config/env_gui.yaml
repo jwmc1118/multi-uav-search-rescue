@@ -30,9 +30,9 @@ env_config:
   obstacle_ratio: [0.1, 0.3]    # random 맵 장애물 비율
   min_passage_width: 2          # random 맵 통로 최소 폭 (칸). 2 = 1 칸 틈 / 대각선 끼임 없이 생성, 1 = 제한 없음
   target_mode: random           # random: 매 에피소드 조난자 수/위치 새로 (왕복 가능 셀 C_ok = 2 d*(depot, p) <= B 인 칸만)
-  num_targets: [30, 100]        # 조난자 수 범위 (양끝 포함)
+  num_targets: [20, 80]         # 조난자 수 범위 (양끝 포함)
   target_golden_time: [100, 400]  # 조난자 골든타임 범위 (마감 = 에피소드 시작 기준)
-  max_targets: 100              # critic 조난자 슬롯 수 (전체 조난자). num_targets 최댓값 이상
+  max_targets: 100              # critic 조난자 슬롯 수 (전체 조난자). num_targets 최댓값 이상 (MC 는 120 명까지 평가)
   target_layout: cluster        # 조난자 배치 (env/core/map_gen.py sample_targets): uniform | cluster
   cluster_k: [3, 10]            # cluster: 군집 수 K (에피소드마다 정수 균일)
   cluster_sigma: [2.0, 5.0]     # cluster: 군집 퍼짐 σ (BFS 칸, 실수 균일) — 중심에서 BFS 거리 round(|z| σ), z ~ N(0, 1)

@@ -463,7 +463,7 @@ python -m tests.role.smoke_role_policy                                        # 
 - `map_mode: random` 이면 **매 에피소드 장애물 맵을 새로 생성**: 랜덤 직사각형(건물/비행금지구역)을 `obstacle_ratio`
   (기본 20 ~ 30%) 까지 놓고 → depot 주변 비움 → depot 에서 flood fill(UAV 이동 규칙과 동일) 로 **갈 수 없는 빈 칸은 장애물로 메움**
   → 비율이 범위 안이면 채택, 아니면 재생성. 따라서 갇힌 영역 / 도달 불가 조난자가 생기지 않는다.
-- `target_mode: random` 이면 매 에피소드 조난자 수(`num_targets`, 기본 [30, 100]) 와 위치를 새로 뽑는다 — 왕복 가능 셀만
+- `target_mode: random` 이면 매 에피소드 조난자 수(`num_targets`, 기본 [20, 80]) 와 위치를 새로 뽑는다 — 왕복 가능 셀만
   (실제 지도 depot BFS d* 로 2 d* ≤ B). 배치 `target_layout`: `uniform` (균일) | `cluster` (기본 — 확률 `cluster_uniform_prob`
   0.2 로 균일, 아니면 군집 수 K ~ `cluster_k` [3, 10], 퍼짐 σ ~ `cluster_sigma` [2, 5], 배경 비율 ρ_bg ~ `cluster_bg` [0.05, 0.3];
   조난자마다 ρ_bg 확률로 균일, 아니면 중심 하나에서 BFS 거리 round(|z| σ) 인 셀, 한 셀에 하나). 배치 정보는 info

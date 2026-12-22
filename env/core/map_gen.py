@@ -13,7 +13,7 @@
     4) 최종 비율이 범위 안이고 도달 가능 영역이 충분히 크면 채택, 아니면 다시 생성 (rejection sampling).
 
 조난자 (sample_targets)
-    - 수: num_targets 범위에서 균등 (예: [30, 100])
+    - 수: num_targets 범위에서 균등 (예: [20, 80])
     - 왕복 가능 셀 C_ok: 실제 지도 (참값) 기준 depot BFS 거리 d* 로 2 d*(p_dep, p) <= B (battery_capacity) 인 빈 칸
       (depot Chebyshev min_target_dist 칸 이내는 남는 셀이 충분하면 제외) -> 배터리로 왕복할 수 없는 조난자는 생기지 않는다.
     - 배치 (target_layout): uniform = C_ok 에서 비복원 균일 추출. cluster = 에피소드마다 확률 cluster_uniform_prob 로 균일,
