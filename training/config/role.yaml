@@ -81,7 +81,7 @@ model:
     loss:
       lambda_role: 1.0          # L = λ_role L^role + λ_rescue L^rescue + λ_explore L^explore (training/role/ppo.py)
     role:
-      entropy_coeff: 0.01       # role 엔트로피 보너스 계수
+      entropy_coeff: 0.03       # role 엔트로피 보너스 계수 (선택지 2 개 이상인 결정만 평균, training/role/ppo.py)
       value_norm: true          # V^role ValueNorm (MAPPO)
       critic:                     # role critic (CTDE rich critic, actor 와 인코더 비공유)
         cnn_filters: [[16, 3, 2], [32, 3, 2], [64, 3, 1]]   # critic CNN 층 [채널, 커널, stride]

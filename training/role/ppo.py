@@ -21,7 +21,9 @@ UAV i 마다 따로 보상 / advantage / value target. rescue · explore 결정�
             (λ = model.custom_model_config.loss.lambda_<k>, c_e^k = <k>.entropy_coeff, clip_k = rescue / explore.clip_param,
             role 은 최상위 clip_param — training/config/role.yaml / task.yaml)
             policy / KL / entropy 마스크 = info <k>_train (결정을 실제로 했고 모델 출력 그대로 실행) & 구간 완료
-            value 마스크 = 결정 step & 구간 완료. 학습하지 않는 네트워크 (env_config.components 가 learn 이 아님) 의 표본은
+                & 선택지 2 개 이상 (결정 시점 마스크 뒤 logit > MASK_VALUE / 2 인 칸 수 — 강제 귀환 E5 의 RETURN 만 · 후보 1 개 등
+                선택지가 1 개뿐인 결정은 logp = 0 · entropy = 0 이라 gradient 없이 평균 · advantage 표준화만 희석하므로 뺀다)
+            value 마스크 = 결정 step & 구간 완료 (선택지 1 개 결정도 그대로 쓴다). 학습하지 않는 네트워크 (env_config.components 가 learn 이 아님) 의 표본은
             두 마스크 모두 0
     학습하지 않는 네트워크: components 가 learn 이 아닌 네트워크는 파라미터 requires_grad False
             (models/role/net.py) 이고 optimizer_fn 이 requires_grad 인 파라미터만 넘겨 optimizer 에서도 빠진다
@@ -31,6 +33,8 @@ UAV i 마다 따로 보상 / advantage / value target. rescue · explore 결정�
             배율로 모든 group 에 적용: lr_k(t) = lr_k · lr_schedule(t) / lr (NetworkLRSchedule)
     ValueNorm (네트워크별): rollout 의 VF_PREDS* 와 bootstrap 은 실제 스케일, loss 는 미니배치마다 갱신 후 정규화 공간에서.
     진단 stats: 네트워크별 approx KL (mean(logp_old - logp_new)) · clip 비율 (|ratio - 1| > clip_k) — fig_diagnostics.
+            entropy_<k> = 학습 결정 전체 (선택지 1 개 포함) 평균 entropy, entropy_free_<k> = 선택지 2 개 이상 결정만의 평균 entropy
+            (= entropy 보너스 항), forced_frac_<k> = 학습 결정 중 선택지 1 개 비율 — fig_learning.
 """
 import numpy as np
 
@@ -46,7 +50,7 @@ from ray.rllib.utils.framework import try_import_torch
 from ray.rllib.utils.torch_ops import apply_grad_clipping, explained_variance
 
 from models.role.rllib_model import ACTION_LOGP_TASK, VF_PREDS_EXPLORE, VF_PREDS_RESCUE
-from models.role.net import NETWORKS, ROLE_EXPLORE, ROLE_RESCUE
+from models.role.net import MASK_VALUE, NETWORKS, ROLE_EXPLORE, ROLE_RESCUE
 
 torch, nn = try_import_torch()
 
@@ -178,8 +182,18 @@ def clip_params(policy, model):
     return {k: float(policy.config["clip_param"] if k == "role" else model.net.cfg[k]["clip_param"]) for k in NETWORKS}
 
 
+def n_options(logits, n):
+    """결정 시점 마스크 뒤 선택지 수 {role, task} (B, N) — 모델 출력 레이아웃 [role N*3 | task N*(T+K) | passthrough 2N]
+    (models/role/rllib_model.py), 마스크된 칸 = MASK_VALUE. task 는 rescue 결정이면 S 칸, explore 결정이면 F 칸만 열려 있다."""
+    B = logits.shape[0]
+    w = (logits.shape[1] - 2 * n - 3 * n) // n
+    ok = logits.detach() > MASK_VALUE / 2
+    return {"role": ok[:, :3 * n].reshape(B, n, 3).sum(-1), "task": ok[:, 3 * n:3 * n + w * n].reshape(B, n, w).sum(-1)}
+
+
 def role_ppo_loss(policy, model, dist_class, train_batch):
     logits, _ = model.from_batch(train_batch, is_training=True)
+    n_opt = n_options(logits, model.n_agents)
     curr = dist_class(logits, model)
     prev = dist_class(train_batch[SampleBatch.ACTION_DIST_INPUTS], model)
     logps = curr.logp(train_batch[SampleBatch.ACTIONS])
@@ -195,7 +209,8 @@ def role_ppo_loss(policy, model, dist_class, train_batch):
     stats = {}
     total, pols, kls, vls, ents = 0.0, [], [], [], []
     for k in NETWORKS:
-        pm, vm = train_batch[PMASK[k]].float(), train_batch[VMASK[k]].float()
+        pm_all, vm = train_batch[PMASK[k]].float(), train_batch[VMASK[k]].float()
+        pm = pm_all * (n_opt[ACT[k]] >= 2).float()                       # 선택지 2 개 이상 (policy / KL / entropy)
         # value loss
         vt, prev_vf = train_batch[VT[k]], train_batch[VF[k]]
         vnh = vnorm.get(k)
@@ -227,7 +242,8 @@ def role_ppo_loss(policy, model, dist_class, train_batch):
             stats.update({
                 f"vf_explained_var_{k}": ev, f"vf_loss_{k}": l_v, f"value_target_mean_{k}": _mmean(vt, vm),
                 f"value_target_std_{k}": (_mmean(vt ** 2, vm) - _mmean(vt, vm) ** 2).clamp(min=0).sqrt(),
-                f"entropy_{k}": l_ent.detach(), f"n_decisions_{k}": pm.sum(),
+                f"entropy_{k}": _mmean(ent[ACT[k]], pm_all), f"entropy_free_{k}": l_ent.detach(),
+                f"forced_frac_{k}": (pm_all - pm).sum() / pm_all.sum().clamp(min=1.0), f"n_decisions_{k}": pm_all.sum(),
                 f"policy_loss_{k}": l_pi, f"kl_{k}": l_kl, f"approx_kl_{k}": _mmean(d, pm),
                 f"clip_frac_{k}": _mmean(((ratio - 1).abs() > clip).float(), pm)})
             if vnh is not None:
