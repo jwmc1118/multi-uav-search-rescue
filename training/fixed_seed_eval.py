@@ -18,10 +18,11 @@ ACT_KEYS = ("role", "task")
 
 
 def evaluate_greedy(policy, env_config, n_seeds=20, logdir=None, iteration=None):
-    """반환 {eval/rescue_rate, eval/expired_rate, eval/episode_len, eval/explored_rate (평균), ..._std, eval/n_seeds, eval/time_s}.
+    """반환 {eval/rescue_rate, eval/expired_rate, eval/episode_len, eval/explored_rate (평균), ..._std, eval/n_seeds, eval/time_s,
+    eval/rescue_rate_dem<lo>_<hi> · eval/n_dem<lo>_<hi> (c_dem 구간별 구조율 · seed 수, training/behavior.py DEM_BINS)}.
     학습용 모델의 greedy 플래그 · train/eval 모드 · torch grad 모드는 끝나면 (에러여도) 평가 전 값으로 되돌린다."""
     import torch
-    from training.behavior import EVAL_LATEST, episode_record
+    from training.behavior import DEM_BINS, EVAL_LATEST, dem_bin, episode_record
     from ray.rllib.models import ModelCatalog
     from env.role.gym_env import RoleEnv
     t0 = time.perf_counter()
@@ -54,6 +55,11 @@ def evaluate_greedy(policy, env_config, n_seeds=20, logdir=None, iteration=None)
         v = np.array([r[k] for r in recs], float)
         out[f"eval/{k}"], out[f"eval/{k}_std"] = float(v.mean()), float(v.std())
     out["eval/n_seeds"] = n_seeds
+    for lo, hi in DEM_BINS:                           # c_dem 구간별 평균 구조율 · seed 수 (구간에 seed 가 없으면 기록 안 함)
+        name = dem_bin(lo)
+        v = [r["rescue_rate"] for r in recs if dem_bin(r["demand"]) == name]
+        if v:
+            out[f"eval/rescue_rate_{name}"], out[f"eval/n_{name}"] = float(np.mean(v)), len(v)
     if logdir:
         with open(os.path.join(logdir, EVAL_LATEST), "w") as f:
             json.dump({"iteration": iteration, "n_seeds": n_seeds, "episodes": recs}, f)

@@ -10,11 +10,14 @@
     fig_rewards               항목별 한 패널 (UAV 당 에피소드 합, 패널마다 y 범위 독립): Role 합계 | 팀 항 | 늦지 않은 발견 |
                               전환 penalty / Rescue 합계 | 대기 | 발견 후 만료 | 중복 추격 | 목표 전환 / Explore 합계 | 미발견 |
                               목표 전환 (학습하지 않는 구성요소 행은 제목에 (llf) / (cbba) / (utility) / (minpos))
-    fig_learning              (a) critic explained variance (V^role / V^res / V^exp) (b) 정책 entropy (c) iteration 당 결정
-                              (학습 표본) 수 — 네트워크별 role / rescue / explore 세 줄 (learn 이 아닌 구성요소 줄은 숨김, run_meta.json)
+    fig_learning              (a) critic explained variance (V^role / V^res / V^exp) (b) 정책 entropy (학습 결정 전체)
+                              (c) free entropy (선택지 2 개 이상 결정만 — entropy 보너스 · policy loss 에 들어가는 결정)
+                              (d) forced fraction (선택지 1 개뿐인 결정 비율) (e) iteration 당 결정 (학습 표본) 수
+                              — 네트워크별 role / rescue / explore 세 줄 (learn 이 아닌 구성요소 줄은 숨김, run_meta.json)
     fig_behavior              최근 평가 (고정 seed, greedy, 학습 모델) 의 에피소드 진행률 10 % 구간 평균:
                               (a) 역할 비율 (b) 누적 발견 · 구조율 (c) 평균 그룹 연결도 ω^g
                               (d) 귀환 시작 시점의 남은 용량 분포 (e) iteration 별 에피소드 평균 역할 비율
+                              (f) 실종자 수 구간 (20–40 / 40–60 / 60–80) 별 학습 에피소드 RESCUE (실선) · EXPLORE (점선) 비율
     fig_undiscovered          최근 평가에서 끝까지 발견 못 한 생존자 위치 (여러 seed 누적, 학습 모델)
     fig_diagnostics           (진단, 논문용 아님) 네트워크별 approx KL · clip 비율, 에피소드 중복 추격 step (A / B)
 각 그림은 .png (dpi 200) + .pdf. 원시값은 얇고 연하게 (alpha 0.25), EMA (창 = env.yaml plot.ema_window) 는 진하게. 보조 축 없음,
@@ -341,14 +344,22 @@ def _net_lines(nets, key):
 
 
 def fig_learning(logdir, rows, x, window):
-    """(a) critic EV (V^role / V^res / V^exp) (b) 정책 entropy (c) train batch 당 학습 결정 수 — 네트워크별 (learn 인 네트워크만)."""
+    """(a) critic EV (b) 정책 entropy (학습 결정 전체) (c) free entropy (선택지 2 개 이상 결정만) (d) forced fraction (선택지
+    1 개 결정 비율) (e) train batch 당 학습 결정 수 — 네트워크별 (learn 인 네트워크만)."""
     nets = _nets(logdir)
-    fig, ax = plt.subplots(1, 3, figsize=(15, 4.2))
+    fig, ax = plt.subplots(2, 3, figsize=(15, 8.4))
+    ax = ax.ravel()
     _panel(ax[0], x, rows, _net_lines(nets, _STATS + "vf_explained_var_{}"),
-           "Critic explained variance (per network)", "explained variance", window)
-    _panel(ax[1], x, rows, _net_lines(nets, _STATS + "entropy_{}"), "Policy entropy (per network)", "entropy (nats)", window)
-    _panel(ax[2], x, rows, _net_lines(nets, CM + "decisions_per_batch_{}"),
-           "Training samples per iteration", "decisions per train batch", window)
+           "(a) Critic explained variance (per network)", "explained variance", window)
+    _panel(ax[1], x, rows, _net_lines(nets, _STATS + "entropy_{}"), "(b) Policy entropy (all decisions)", "entropy (nats)",
+           window)
+    _panel(ax[2], x, rows, _net_lines(nets, _STATS + "entropy_free_{}"), "(c) Free entropy (≥ 2 options)", "entropy (nats)",
+           window)
+    _panel(ax[3], x, rows, _net_lines(nets, _STATS + "forced_frac_{}"), "(d) Forced fraction (1 option)",
+           "share of trained decisions", window)
+    _panel(ax[4], x, rows, _net_lines(nets, CM + "decisions_per_batch_{}"),
+           "(e) Training samples per iteration", "decisions per train batch", window)
+    ax[5].axis("off")
     _save(fig, logdir, "fig_learning")
 
 
@@ -400,8 +411,8 @@ def _cap_hist(recs):
 
 def fig_behavior(logdir, rows, x, window):
     from training.behavior import N_BINS, mean_curves
+    from training.behavior import NT_BINS
     fig, ax = plt.subplots(2, 3, figsize=(16, 7.5))
-    ax[1][2].axis("off")
     prog = np.arange(N_BINS) * (100 / N_BINS) + 50 / N_BINS                # 구간 중앙 (%)
     it, learned = _eval_latest(logdir)
     cur = mean_curves([r["curves"] for r in learned]) if learned else None
@@ -456,6 +467,21 @@ def fig_behavior(logdir, rows, x, window):
         a.legend(loc="lower left")
     else:
         _no_data(a, t_e, ylabel="share of UAV-steps")
+    a = ax[1][2]
+    t_f = "(f) Role share by number of survivors"
+    nt_color = ("#9ecae1", "#3182bd", "#08519c")                         # 20–40 / 40–60 / 60–80 (옅음 -> 짙음)
+    drawn = False
+    for (lo, hi), c in zip(NT_BINS, nt_color):
+        for r, ls in (("rescue", "-"), ("explore", ":")):
+            drawn |= _plot(a, x, _col(rows, f"{CM}role_{r}_nt{lo}_{hi}_mean"), c, f"{r.upper()} N_T {lo}–{hi}", window, ls=ls)
+    if drawn:
+        a.set_ylim(0, 1)
+        a.set_title(t_f + f" (EMA {window})")
+        a.set_xlabel("training iteration")
+        a.set_ylabel("share of UAV-steps")
+        a.legend(loc="best", fontsize=7)
+    else:
+        _no_data(a, t_f, ylabel="share of UAV-steps")
     _save(fig, logdir, "fig_behavior")
 
 
