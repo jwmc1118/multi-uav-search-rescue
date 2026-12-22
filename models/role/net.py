@@ -9,7 +9,7 @@ env/role/graph_obs.py). 세 네트워크의 그래프는 같은 구성:
     관계 U→U, U→S, U→F (+ gnn.knn_relations 의 S→S (BFS kNN, 양방향) · S→F (덩어리마다 BFS 로 가장 가까운 생존자 k 개, dst 기준
     kNN)) — S→U · F→U 없음 (U 노드는 U→U 로만 갱신). gnn.edge_update true 면 U–S / U–F 간선 층마다 갱신 (false 면 pointer key 의
     간선 = encoder 임베딩 e^0). U–U 간선 = [Δx, Δy, BFS]
-    encoder = 노드 종류별 · 간선 종류별 2 층 MLP (ReLU) -> D, 그룹 context c_i = [ρ_i, η_i, ν_i, c_bl, ω_i, t / T_max] 는 ξ_ctx
+    encoder = 노드 종류별 · 간선 종류별 2 층 MLP (ReLU) -> D, 그룹 context c_i = [ρ_i, η_i, ν_i, c_bl, c_dem, ω_i, t / T_max] 는 ξ_ctx
     (2 층 MLP) -> D
 [역할 선택]   logits = ξ^role_dec( h_i^(L) ‖ ξ_ctx(c_i) ‖ s^S_i ‖ s^F_i ) ∈ R^3 -> role_mask -> softmax
               후보 attention 요약 (multi-head, head 수 H = gnn.attn_heads, clip 없음, 가중치는 역할 네트워크 안, S · F 요약이 각자):
@@ -28,8 +28,8 @@ env/role/graph_obs.py). 세 네트워크의 그래프는 같은 구성:
               role    : V^role (extra = [role_self, role_group]) + ValueNorm
               rescue  : V^res  (extra = [role_self, role_group] ‖ 전역 g_t) + ValueNorm
               explore : V^exp  (extra = [role_self, role_group] ‖ 전역 g_t) + ValueNorm
-                        g_t = critic_task_global (4: 미발견 비율, 대기 비율, t / T_max, 팀 평균 에너지 — 학습 전용, actor 는
-                        읽지 않음). critic 공통 전역 입력 critic_global (6) 에도 팀 평균 에너지.
+                        g_t = critic_task_global (5: 미발견 비율, 대기 비율, t / T_max, 팀 평균 에너지, 수요 비율 c_dem — 학습
+                        전용, actor 는 읽지 않음). critic 공통 전역 입력 critic_global (7) 에도 팀 평균 에너지 · c_dem.
                         V^res / V^exp 는 상태 가치 (고른 행동 특징 없음) — 역할을 벗어난 시점 bootstrap 에도 같은 입력
 components (custom_model_config, train.py 가 env.yaml components 에서 넣음): 모델이 있는 조합 (eval_common/model_loader.py
     COMBOS) = learn_llf_minpos · learn_cbba_utility (role 만 learn) · learn_learn_learn (세 네트워크 모두 learn).
@@ -142,7 +142,7 @@ AGENT_KEYS = ("local", "role_self", "role_group", "role_mask", "role_needed",
               "asg_d", "asg_tau", "asg_pair",
               "k_pos", "k_rep", "k_size", "uk_d", "explore_mask", "explore_cur", "explore_kcap", "sf_dist", "asg_dep")
 TEAM_KEYS = ("team_ctx", "team_cap", "team_comm", "team_target", "team_slot", "team_gpos", "team_depot_d", "depot_pos",
-             "team_energy", "team_backlog", "team_budget", "uu_d",
+             "team_energy", "team_backlog", "team_demand", "team_budget", "uu_d",
              "team_rho", "team_eta", "team_nu", "team_time", "team_omega", "team_kappa", "team_avail", "team_capn",
              "team_bundle", "team_ev2", "geo", "adj", "group", "time", "state",
              "critic_tasks", "critic_task_present", "critic_team", "critic_global", "critic_task_global")
@@ -361,8 +361,8 @@ class RoleNet(nn.Module):
         B, N = ob["role_self"].shape[:2]
         T, K, dev = self.T, self.K, ob["role_self"].device
         role_ctx = torch.cat([ob["role_self"], ob["role_group"]], dim=-1)
-        ctx = torch.stack([ob["team_rho"], ob["team_eta"], ob["team_nu"], ob["team_backlog"], ob["team_omega"],
-                           ob["team_time"]], -1)                            # 그룹 context c_i (B,N,FC=6), ω = 결정 UAV 자신의 team_omega
+        ctx = torch.stack([ob["team_rho"], ob["team_eta"], ob["team_nu"], ob["team_backlog"], ob["team_demand"],
+                           ob["team_omega"], ob["team_time"]], -1)          # 그룹 context c_i (B,N,FC=7), ω = 결정 UAV 자신의 team_omega
         cur_role = ob["team_ctx"][..., 0:3].argmax(-1)                       # 현재 역할
         group = ob["group"] > 0.5
         eye = torch.eye(N, dtype=torch.bool, device=dev)[None]

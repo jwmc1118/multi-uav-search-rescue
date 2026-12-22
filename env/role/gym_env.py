@@ -27,13 +27,15 @@ UAV 별 (agents 튜플, 좌표는 절대 정규화 (x / W, y / H), BFS 거리는
     team_ctx (N, 8) [role one-hot, goal 셀 x, y, 결정 대상, 위치 x, y] / team_cap (N,) / team_comm (N,) R_c /
     team_target (N,) 목표 생존자 (-1) / team_slot (N,) 영역 슬롯 (-1) / team_gpos (N, 2) 목표 지점 g_l / team_has_goal (N,) /
     team_depot_d (N,) d_kn (관측된 free 셀만 지나는 depot BFS) / d_max / team_energy (N,) e / B / team_backlog (N,) c_bl (그룹 context) /
+    team_demand (N,) c_dem = N_T / (N_T + |U| q_max) (그룹 context, 에피소드 상수 · 모든 UAV 같은 값) /
     team_budget (N,) e / drain (CBBA 에너지 제약) / uu_d (N, N) UAV a 의 BFS 장에서 b 위치 / d_max (U–U 간선) / team_rho (N,) 미발견 비율 / team_eta (N,) 미관측 비율 (그룹 지식이 관측하지 않은 셀 / 맵 전체 셀) / team_nu (N,) 발견 · 미구조 비율 / team_time (N,) 에피소드 경과 비율 t / T_max (그룹 context) /
     team_omega (N,) 그룹 연결도 ω^g = (|U_i| - 1) / (|U| - 1) (그룹 context) / team_kappa (N,) 재결정 안 함 (κ 시작값) /
     team_avail (N,) |A_g| (rescue llf / cbba RESCUE 마스크) / team_capn (N,) 남은 용량 (정수) / team_bundle (N, S) CBBA 번들
     (생존자 번호, -1 채움) / team_ev2 (N,) 재결정 원인에 이벤트 "2" (구조 완료) /
     depot_pos (2,) / geo (3,) [W, H, d_max] / adj (N, N) 현재 통신 링크 / group (N, N) / reach (N, N) /
     time (1,) / state (gh, gw, 6) (+ 목표 지점 채널) / critic_tasks (T, 9) / critic_task_present (T,) / critic_team (N, 12) /
-    critic_global (6,) (+ 팀 평균 에너지) / critic_task_global (4,) [|S \ F| / (N_T - |E \ F|), |F \ (R ∪ E)| / N_T, t / T_max, 팀 평균 e / B]
+    critic_global (7,) (+ 팀 평균 에너지, c_dem) / critic_task_global (5,) [|S \ F| / (N_T - |E \ F|), |F \ (R ∪ E)| / N_T, t / T_max,
+    팀 평균 e / B, c_dem]
     ([0, 1] 로 자름, task critic 전용 —
     전역 실제 값, actor 는 읽지 않음)
 """
@@ -94,6 +96,7 @@ class RoleEnv(gym.Env):
             "team_depot_d": box(0.0, 1.0, (n,)),
             "team_energy": box(0.0, 1.0, (n,)),
             "team_backlog": box(0.0, 1.0, (n,)),
+            "team_demand": box(0.0, 1.0, (n,)),
             "team_budget": box(0.0, np.inf, (n,)),
             "uu_d": box(0.0, 1.0, (n, n)),
             "team_omega": box(0.0, 1.0, (n,)),

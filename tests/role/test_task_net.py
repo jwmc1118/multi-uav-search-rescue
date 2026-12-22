@@ -2,7 +2,7 @@
 
     python -m tests.role.test_task_net
 
-[1] 특징: U 노드 11 차원 (이름 순서, 에너지 4 번째, κ 마지막), 그룹 context 6 차원 (backlog · ω 포함), U–U 간선 (Δx, Δy, BFS),
+[1] 특징: U 노드 11 차원 (이름 순서, 에너지 4 번째, κ 마지막), 그룹 context 7 차원 (backlog · demand · ω 포함), U–U 간선 (Δx, Δy, BFS),
     S–S = 생존자끼리 BFS kNN 양방향 (동률 포함), S–F = 덩어리마다 BFS 로 가장 가까운 생존자 k 개에게서 받음 (dst 기준 kNN, 동률 포함)
     · 차원 3 (knn_relations [S2S, S2F] 설정만)
 [3] rescue / explore 네트워크: RESCUE 차례면 F logit 전부 마스크, EXPLORE 차례면 S 전부 마스크, 출력 확률 합 1 —
@@ -38,8 +38,8 @@ def check_features(traces):
     from models.role.net import knn_adj
     base = ("x", "y", "cap", "energy", "role_explore", "role_rescue", "role_return", "goal_x", "goal_y", "depot_bfs")
     assert U_FEATURES == base + ("kappa",) and FU == 11
-    assert CONTEXT_FEATURES == ("rho_undiscovered", "eta_unobserved", "nu_found_unrescued", "backlog", "omega_group",
-                                "time_elapsed") and FC == 6
+    assert CONTEXT_FEATURES == ("rho_undiscovered", "eta_unobserved", "nu_found_unrescued", "backlog", "demand",
+                                "omega_group", "time_elapsed") and FC == 7
     assert EDGE_FEATURES["UU"] == ("dx", "dy", "bfs") and "FF" not in EDGE_FEATURES
     assert EDGE_FEATURES["SF"] == ("dx", "dy", "bfs") and EDGE_FEATURES["SS"] == ("dx", "dy", "bfs")
     n_sf = n_ss = 0

@@ -38,7 +38,7 @@
 이름: role learn = learn_<rescue>_<explore>, role llf / cbba = <role>_<explore> (run 폴더는 뒤에 _s<seed>_<YYYYMMDD_HHMMSS>[_smoke]).
 로드 불가 (IncompatibleModel, GUI 목록에서는 "(cannot load)"): 모드 · 조합이 지금 규칙이 아님 (COMPONENT_MODES 밖의 예전 모드 이름,
 COMBOS 밖의 조합), learn 구성요소의 입력 차원 (U 노드 · 그룹 context · U–U 간선) 이 지금 그래프 (env/role/graph_obs.py FU = 11,
-FC = 6, EUU = 3) 와 다름 (배터리 이전 gnn-slim 모델 = U 10 · context 5 · U–U 2),
+FC = 7, EUU = 3) 와 다름 (배터리 이전 gnn-slim 모델 = U 10 · context 5 · U–U 2, c_dem 이전 배터리 모델 = context 6),
 메모리 노드 모델 (UnsupportedMemoryModel — 메타데이터 memory.enabled true 이거나 U 노드 입력 13 차원: 이 버전은 메모리 노드를 지원하지
 않음) — 새로 학습해야 한다.
 """

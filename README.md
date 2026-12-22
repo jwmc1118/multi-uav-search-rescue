@@ -110,7 +110,7 @@ best_model 은 seed 와 상관없이 번호만 올라간다 — 학습 시작 �
 모델 경로 하나로 구성요소를 정한다 (`eval_common/model_loader.py`): meta.json → run_meta.json 의 components.
 둘 다 없거나 components 가 없으면 메타데이터가 없는 옛 모델이라 지원하지 않는다 (`MissingMetadata`, 폴더 이름 · params.json 으로 추측하지 않음).
 지금 모드 이름 (`COMPONENT_MODES`) 이 아닌 예전 모델과 입력 차원 (U 노드 10 · 그룹 context 5 · U–U 간선 2) 이 다른 모델
-(gnn-slim 이전 = U 11 · context 4 · U–U 4) 은 "cannot load" 로 표시되고
+(gnn-slim 이전 = U 11 · context 4 · U–U 4, gnn-battery c_dem 이전 = context 6 · critic 전역 6 / 4) 은 "cannot load" 로 표시되고
 로드되지 않는다 (새로 학습). 메모리 노드 모델 (main 브랜치에서 메타데이터 `memory.enabled: true` 로 학습했거나 U 노드 13 차원) 은
 `UnsupportedMemoryModel` — "메모리 노드 모델은 지원하지 않음" 에러. `marl_models/best_model/` 아래 조합 이름이 아닌 폴더 (예: `_archive/`) 는 GUI 목록 · M 키와 평가에서 쓰지 않는다.
 
@@ -287,8 +287,9 @@ python -m tests.role.test_stage_timer     # 결정 시간 단계 (배타 구간 
   claim], F 4 = [r(C_k) x, y, size, claim_frac]. claim = κ = 1 인 그룹 팀원 (결정 UAV 자신 제외) 의 목표 생존자면 1,
   claim_frac = κ = 1 인 팀원 (자신 제외) 중 그 덩어리에 배정된 수 / 그룹 UAV 수 — 모델이 순차 디코딩 차례마다 계산 (rescue llf / cbba
   에서 역할만 고른 UAV 는 목표가 없으므로 claim 에 들어가지 않는다).
-- 그룹 context c_i = [ρ, η, ν, c_bl, ω, t/T_max] (ω = 결정 UAV 의 그룹 연결도 (|U_i| − 1)/(|U| − 1), 관측 `team_omega`;
-  c_bl = backlog = min(1, 그룹이 아는 발견 · 미구조 · 미만료 생존자 수 / (그룹 UAV 구호 물품 합 + 1)), 관측 `team_backlog`):
+- 그룹 context c_i = [ρ, η, ν, c_bl, c_dem, ω, t/T_max] (7) (ω = 결정 UAV 의 그룹 연결도 (|U_i| − 1)/(|U| − 1), 관측 `team_omega`;
+  c_bl = backlog = min(1, 그룹이 아는 발견 · 미구조 · 미만료 생존자 수 / (그룹 UAV 구호 물품 합 + 1)), 관측 `team_backlog`;
+  c_dem = 수요 비율 |M| / (|M| + |U| · q_max) (|M| = 에피소드 전체 실종자 수 N_T, |U| = 팀 전체 UAV 수, 에피소드 상수), 관측 `team_demand`):
   η = 1 − (그룹 지식이 관측한 free + 장애물 셀) / (맵 전체 셀 N_r · N_c) — 실제 free 셀 수를 쓰지 않는다.
 - 그래프 U 노드 = 결정 UAV 의 현재 통신 그룹 멤버 (그룹 밖 UAV 는 그래프에 없음), U 노드 입력 11 차원 (`env/role/graph_obs.py U_FEATURES`
   = [x, y, q/q_max, e/B, 역할 one-hot 3, 목표 (x, y), d_kn depot BFS, κ]). U–U 간선 = (Δx, Δy, BFS) (BFS = UAV 별 BFS 장에서 읽음).
@@ -298,7 +299,7 @@ python -m tests.role.test_stage_timer     # 결정 시간 단계 (배타 구간 
   간선 거리 (`ss_dist` / `sf_dist`) 를 계산하지 않고 1 로 채운다 (관측 키 · shape 는 그대로). 평가에서는 체크포인트의 값을 따른다.
   `edge_update` (기본 false) — true 면 U–S / U–F 간선을 층마다 갱신, false 면 rescue / explore pointer key 의 간선은 encoder 임베딩.
   `n_layers` (기본 1) — 메시지 전달 층 수.
-- critic 전역 입력에 팀 평균 에너지 (1/|U|) Σ e^i / B — role critic `critic_global` 6, task critic `critic_task_global` 4.
+- critic 전역 입력에 팀 평균 에너지 (1/|U|) Σ e^i / B 와 수요 비율 c_dem — role critic `critic_global` 7, task critic `critic_task_global` 5.
 
 ## 배터리 · 귀환 (env/role/simulation.py — 설정 env.yaml env_config)
 
@@ -341,7 +342,7 @@ python -m tests.role.test_stage_timer     # 결정 시간 단계 (배타 구간 
 집합은 전역 (S 전체 생존자, F 발견, R 구조, E 만료). 중복 추격 (매 step, 개인, 학습 보상 전용 — 전역 정보, `_dup_chase`):
 그 step 에 실제로 향한 생존자 m 이 (A) 이미 다른 UAV 에게 구조됨, 또는 (B) 같은 m 을 향한 다른 RESCUE UAV (그룹 무관) 가 실제 지도
 BFS 로 더 가까움 (같으면 번호 큰 쪽) — 그 step 에 구조를 완료한 UAV 는 제외, w_dup 기본 1.0. RETURN step 의 task 보상은 0. rescue / explore critic 은 학습 전용 전역 입력
-`critic_task_global` = [미발견 비율, 대기 비율, t/T_max] 를 받는다 (actor 는 읽지 않음).
+`critic_task_global` = [미발견 비율, 대기 비율, t/T_max, 팀 평균 에너지, c_dem] 을 받는다 (actor 는 읽지 않음).
 
 ## 평가 결과 위치
 

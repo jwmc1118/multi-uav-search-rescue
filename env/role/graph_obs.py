@@ -28,11 +28,12 @@ depot 은 노드가 아니다 (U 노드의 depot BFS 특징 · σ 의 depot 경�
               관측 k_pos (덩어리에서 결정 UAV i 기준 가장 가까운 셀 c* = argmin_{c ∈ 도달 가능 셀} BFS(i → c), U–F 거리와 같은 장,
               동률이면 셀 인덱스가 작은 쪽, 도달 가능 셀이 없으면 r(C_m)) 은 노드 특징이 아니라 1 단계를 고른 UAV 의 목표 좌표와
               탐색 후보의 에너지 실현 가능 판정 (ε^i(c*)) 에만 쓴다
-그룹 context (노드 아님, 결정하는 UAV i 의 그룹 belief): c_i = [ρ_i, η_i, ν_i, c_bl, ω_i, t / T_max]                 = 6
+그룹 context (노드 아님, 결정하는 UAV i 의 그룹 belief): c_i = [ρ_i, η_i, ν_i, c_bl, c_dem, ω_i, t / T_max]          = 7
     ρ 미발견 비율 (N_T - |D_i|) / N_T (D_i = i 의 지도에 들어온 생존자 ∪ 구조됨을 아는 생존자 — 미발견 상태로 만료된 생존자도 칸을
     보면 셈, 전역 발견은 보지 않음), η 미관측 비율 1 - (|K_i^free| + |K_i^obs|) / (N_r · N_c) (그룹 지식이 관측한 free · 장애물 셀
     / 맵 전체 셀 수), ν 발견 · 미구조 비율 |N_i^s| / N_T, c_bl backlog = min(1, |N_i^s| / (Σ_{그룹 UAV} q^l_t + 1)) (분자 = ν 의
-    분자와 같은 집합, 분모 = 그룹 UAV 현재 구호 물품 합 + 1), ω 그룹 연결도 ω^g = (|U_i| - 1) / (|U| - 1) (env 관측 team_omega
+    분자와 같은 집합, 분모 = 그룹 UAV 현재 구호 물품 합 + 1), c_dem 수요 비율 = |M| / (|M| + |U| · q_max) (|M| = 에피소드 전체 실종자 수 N_T,
+    |U| = 팀 전체 UAV 수 (그룹 크기 아님), q_max = capacity — 에피소드 동안 상수, 관측 team_demand), ω 그룹 연결도 ω^g = (|U_i| - 1) / (|U| - 1) (env 관측 team_omega
     의 i 값), t / T_max 에피소드 경과 비율 (t = 결정 시점 step, T_max = max_episode_len, [0, 1] clip) — 같은 그룹이면 같은 값
     — 역할 / 할당 decoder 입력
 간선 (엣지 텐서 E[a, b] 는 a 행 · b 열, 상대 위치 = pos_b - pos_a — 받는 노드 기준 보내는 노드의 위치)
@@ -70,7 +71,7 @@ BFS 거리 -> 번호) 먼저 -> 나머지 아는 생존자
 """
 import math
 
-FS, FF, FC = 4, 4, 6
+FS, FF, FC = 4, 4, 7
 KNN_RELATION_NAMES = ("S2S", "S2F")   # 켤 수 있는 kNN 관계 (S–S 실종자끼리 · S -> F 덩어리, 논문 M–M · M–F)
 KNN_RELATIONS_DEFAULT = ("S2S", "S2F")   # model gnn.knn_relations = env_config.knn_relations 기본값
 EUU, EUS, EUF, ESS, ESF = 3, 3, 2, 3, 3
@@ -89,7 +90,8 @@ FU = len(U_FEATURES)                         # U 노드 입력 차원 11
 
 S_FEATURES = ("x", "y", "elapsed", "claim")
 F_FEATURES = ("x_med", "y_med", "size", "claim_frac")
-CONTEXT_FEATURES = ("rho_undiscovered", "eta_unobserved", "nu_found_unrescued", "backlog", "omega_group", "time_elapsed")
+CONTEXT_FEATURES = ("rho_undiscovered", "eta_unobserved", "nu_found_unrescued", "backlog", "demand", "omega_group",
+                    "time_elapsed")
 EDGE_FEATURES = {"UU": ("dx", "dy", "bfs"), "US": ("bfs", "sigma", "is_target"),
                  "UF": ("bfs", "assigned"), "SS": ("dx", "dy", "bfs"), "SF": ("dx", "dy", "bfs")}
 EDGE_DIMS = {k: len(v) for k, v in EDGE_FEATURES.items()}

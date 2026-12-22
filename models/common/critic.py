@@ -21,7 +21,7 @@ from models.common.encoders import GridCNN, MLP, per_agent
 # critic 전용 관측 차원 기본값 (env/core/base_sim.py BaseSimulation.CRITIC_*_DIM 과 같아야 함)
 CRITIC_TASK_DIM = 9
 CRITIC_TEAM_DIM = 10
-CRITIC_GLOBAL_DIM = 5
+CRITIC_GLOBAL_DIM = 7
 SELF_FEAT_DIM = 3          # ξ^i = [x, y, c/c_max]
 TEAM_ACT_DIM = 3 + 2       # 팀원 할당: 슬롯 타입 one-hot (explore / rescue / return) + 선택 노드 좌표
 

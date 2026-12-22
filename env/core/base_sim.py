@@ -335,6 +335,13 @@ class BaseSimulation:
         """팀 평균 에너지 (1/|U|) Σ_i e^i / B ([0, 1]) — critic 전역 입력."""
         return float(np.clip(np.mean([a.energy / max(1, a.energy_max) for a in self.agents]), 0.0, 1.0))
 
+    def demand_ratio(self):
+        """수요 비율 c_dem = |M| / (|M| + |U| q_max) ([0, 1], 에피소드 동안 상수) — |M| = 에피소드 전체 실종자 수 N_T,
+        |U| q_max = 팀 전체 UAV 의 최대 구호품 합 Σ_i q_max^i (모두 같은 q_max 면 |U| · q_max). GNN 그룹 context · critic 전역 입력."""
+        m = float(len(self.targets))
+        q = float(sum(a.capacity_max for a in self.agents))
+        return m / (m + q) if m + q > 0 else 0.0
+
     def n_free_cells(self):
         """|C_free| — 맵 전체 free 셀 수 (탐색 비율 분모)."""
         return max(1, int(np.count_nonzero(~np.asarray(self.obstacles, dtype=bool))))
@@ -447,7 +454,7 @@ class BaseSimulation:
     # critic 전용 관측 차원 (env/role/gym_env.py 의 observation space 와 models/common/critic.py 가 같은 값을 쓴다)
     CRITIC_TASK_DIM = 9      # [x, y, 남은 골든타임, discovered, active, rescued, expired, 선택 UAV 수/N, 최근접 UAV BFS 거리]
     CRITIC_TEAM_DIM = 8      # [x, y, c/c_max, 모드 one-hot(3), 목적지 x, y]
-    CRITIC_GLOBAL_DIM = 6    # [미발견/N_T, 구조/N_T, 만료/N_T, 팀 탐색 비율, t/t_max, 팀 평균 에너지 e/B]
+    CRITIC_GLOBAL_DIM = 7    # [미발견/N_T, 구조/N_T, 만료/N_T, 팀 탐색 비율, t/t_max, 팀 평균 에너지 e/B, 수요 비율 c_dem]
 
     def critic_observation(self):
         """CTDE critic 전용 privileged 관측 (학습에만 사용, actor 는 이 키들을 읽지 않는다).
@@ -457,7 +464,8 @@ class BaseSimulation:
             최근접 UAV BFS 거리 = 각 UAV 의 _dist (자기 지식 기준 BFS) 중 최소 / t_max, 도달 불가 1
         critic_task_present (T,)    실제 조난자 슬롯 1, 패딩 0
         critic_team         (N, 8)  UAV 별 [x, y, c/c_max, 모드 one-hot (Mode.value 순), 현재 목적지 x, y (없으면 0)]
-        critic_global       (6,)    [미발견 수/N_T, 구조 수/N_T, 만료 수/N_T, 팀 탐색 비율, t/t_max, 팀 평균 에너지 (1/|U|) Σ e^i / B]"""
+        critic_global       (7,)    [미발견 수/N_T, 구조 수/N_T, 만료 수/N_T, 팀 탐색 비율, t/t_max, 팀 평균 에너지 (1/|U|) Σ e^i / B,
+                                     수요 비율 c_dem = N_T / (N_T + |U| q_max)]"""
         T, N = self.max_targets, self.n_agents
         t_max = float(self.cfg["max_episode_len"])
         n_t = max(1, len(self.targets))
@@ -487,5 +495,5 @@ class BaseSimulation:
                          sum(1 for t in self.targets if t.expired_at is not None) / n_t,
                          self.team_explored_ratio(),
                          min(1.0, self.time / t_max),
-                         self.energy_mean()], np.float32)
+                         self.energy_mean(), self.demand_ratio()], np.float32)
         return {"critic_tasks": tasks, "critic_task_present": present, "critic_team": team, "critic_global": glob}

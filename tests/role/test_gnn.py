@@ -3,9 +3,9 @@
     python -m tests.role.test_gnn
 
 [1] 그래프 구성 (모델이 직접 env 를 굴리며 순차 디코딩 trace 를 매 step 검사):
-    노드 · 간선 차원 (U 11, S 4, F 4, context 6 / UU 3, US 3, UF 2, SS 3, SF 3), U 노드 = 결정 UAV 의 현재 통신 그룹 (역할 무관,
-    세 네트워크 같음), S 노드 = 그룹이 아는 생존자만, 값: 절대 위치, 에너지 e / B, d_kn depot BFS, 그룹 context [ρ, η, ν, c_bl, ω^g_i,
-    t / T_max] (ω = 결정 UAV 자신의 team_omega, c_bl = backlog), U–U 간선 = (Δx, Δy, BFS(a, b)), U–S BFS 와 ETA 기반 σ, 앞 차례
+    노드 · 간선 차원 (U 11, S 4, F 4, context 7 / UU 3, US 3, UF 2, SS 3, SF 3), U 노드 = 결정 UAV 의 현재 통신 그룹 (역할 무관,
+    세 네트워크 같음), S 노드 = 그룹이 아는 생존자만, 값: 절대 위치, 에너지 e / B, d_kn depot BFS, 그룹 context [ρ, η, ν, c_bl, c_dem,
+    ω^g_i, t / T_max] (ω = 결정 UAV 자신의 team_omega, c_bl = backlog, c_dem = N_T / (N_T + |U| q_max)), U–U 간선 = (Δx, Δy, BFS(a, b)), U–S BFS 와 ETA 기반 σ, 앞 차례
     RESCUE 결정이 뒤 그래프에 반영
 [1b] σ: 용량 0 이면 depot 경유 ETA = BFS(l, depot) + BFS(depot, s), 용량 > 0 이면 ETA = BFS(l, s)
 [2] attention 집계 순열 불변, 패딩 노드 무영향 (출력 0), U–S 간선 갱신도 순열 불변
@@ -92,7 +92,7 @@ def check_graph(steps=200):
         for e in trace:
             g, st = e["graph"], e["stage"]
             kinds.add(st)
-            assert g["x"]["U"].shape[-1] == FU == 11 and g["edge"]["UU"].shape[-1] == EUU == 3 and g["ctx"].shape[-1] == FC == 6
+            assert g["x"]["U"].shape[-1] == FU == 11 and g["edge"]["UU"].shape[-1] == EUU == 3 and g["ctx"].shape[-1] == FC == 7
             assert g["x"]["S"].shape[-1] == FS and g["x"]["F"].shape[-1] == FF
             assert set(g["edge"]) == set(g["adj"]) == {"UU", "US", "UF", "SS", "SF"}     # 기본 knn_relations [S2S, S2F]
             dims = {"US": EUS, "UF": EUF, "SS": ESS, "SF": ESF}
@@ -106,7 +106,8 @@ def check_graph(steps=200):
                 role_now = xU[:, U_ROLE].argmax(-1)
                 omega = sim.group_connectivity()
                 assert np.allclose(g["ctx"][r].numpy(), [bel["team_rho"][i], bel["team_eta"][i], bel["team_nu"][i],
-                                                         sim.backlog()[i], omega[i], bel["team_time"][i]], atol=1e-6)
+                                                         sim.backlog()[i], sim.demand_ratio(), omega[i],
+                                                         bel["team_time"][i]], atol=1e-6)
                 for l in np.flatnonzero(mU):
                     assert np.allclose(xU[l, 0:2], sim.frame.normalized(sim.agents[l].pos), atol=1e-6)
                     assert abs(xU[l, U_DEPOT] - sim._nd(sim.d_kn(l))) < 1e-6           # d_kn (관측된 free 셀만)
@@ -154,7 +155,7 @@ def check_graph(steps=200):
     m.net.debug_trace = None
     assert kinds == {"role", "rescue", "s1"} and n_seq > 0 and n_uu > 0, (kinds, n_seq, n_uu)
     print(f"[1] graph: {n_rows} decision graphs (role / rescue / frontier) checked — dims, U = current group "
-          f"(U input {FU}, energy · d_kn depot BFS), context {FC} [ρ, η, ν, c_bl, ω, t / T_max], "
+          f"(U input {FU}, energy · d_kn depot BFS), context {FC} [ρ, η, ν, c_bl, c_dem, ω, t / T_max], "
           f"U–S BFS + ETA sigma, {n_uu} U–U (Δx, Δy, BFS) pairs, {n_seq} sequential RESCUE updates")
 
 

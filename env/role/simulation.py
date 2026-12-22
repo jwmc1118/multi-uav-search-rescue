@@ -218,7 +218,8 @@ ROLE_GROUP_FEATURES = ("group_frac_explore", "group_frac_rescue", "group_frac_re
                        "nearest_cluster_dist", "largest_cluster_size", "depot_dist")
 ROLE_SELF_DIM = len(ROLE_SELF_FEATURES)      # 8
 ROLE_GROUP_DIM = len(ROLE_GROUP_FEATURES)    # 12
-TASK_GLOBAL_DIM = 4     # task critic 전역 입력 critic_task_global = [미발견 비율, 대기 비율, t / T_max, 팀 평균 에너지] (학습 전용)
+TASK_GLOBAL_DIM = 5     # task critic 전역 입력 critic_task_global = [미발견 비율, 대기 비율, t / T_max, 팀 평균 에너지, 수요 비율 c_dem]
+                        #   (학습 전용)
 STATE_CHANNELS = 6             # critic 중앙 state: BaseSimulation 5 채널 + 목표 지점 g_l
 TEAM_CTX_DIM = 8               # 팀원 [role one-hot(3), 목표 x, y, 이번 step 결정 필요, 위치 x, y]
 CRITIC_TEAM_DIM_ROLE = 12      # 기본 critic_team 8 (BaseSimulation) + [배정 조난자 x, y, 배정 구간 medoid x, y]
@@ -2332,6 +2333,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
             "team_depot_d": np.array([self._nd(self.d_kn(j)) for j in range(n)], np.float32),   # d_kn (관측된 free 셀만) / d_max
             "team_energy": np.array([b.energy / max(1, b.energy_max) for b in self.agents], np.float32),   # e / B
             "team_backlog": self.backlog(),                                           # 그룹 context c_bl
+            "team_demand": np.full(n, self.demand_ratio(), np.float32),               # 그룹 context c_dem (에피소드 상수)
             "uu_d": np.array([[self._nd(self._dist(a_, self.agents[b_].pos)) for b_ in range(n)] for a_ in range(n)],
                              np.float32),                                             # U–U BFS (UAV 별 BFS 장) / d_max
             "team_omega": np.array(self.group_connectivity(), np.float32),   # ω^g (그룹 context omega_group, 보상과 같은 값)
@@ -2382,7 +2384,8 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                 team[i, base + 2:base + 4] = self.frame.normalized(a.cluster_medoid)
         out["critic_team"] = team
         undisc, wait, _ = self.task_global()                  # task critic 전역 입력 (학습 전용, actor 는 읽지 않음)
-        g = np.array([undisc, wait, self.time / float(self.cfg["max_episode_len"]), self.energy_mean()], np.float64)
+        g = np.array([undisc, wait, self.time / float(self.cfg["max_episode_len"]), self.energy_mean(),
+                      self.demand_ratio()], np.float64)
         # 미발견 비율 |S \ F| / (N_T - |E \ F|) 는 미발견 만료가 많으면 1 을 넘는다 (보상은 원래 값) -> critic 입력만 [0, 1]
         out["critic_task_global"] = np.clip(np.nan_to_num(g, nan=0.0, posinf=1.0, neginf=0.0), 0.0, 1.0).astype(np.float32)
         return out
