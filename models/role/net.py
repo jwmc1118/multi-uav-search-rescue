@@ -70,7 +70,7 @@ ROLE_EXPLORE, ROLE_RESCUE, ROLE_RETURN = 0, 1, 2
 N_ROLES = 3
 NETWORKS = ("role", "rescue", "explore")        # actor 네트워크 = value head (네트워크마다 critic 1 개)
 
-GNN_DEFAULTS = {"embed_dim": 128, "n_layers": 1, "knn_k": 6, "s_max": 16, "attn_heads": 4,
+GNN_DEFAULTS = {"embed_dim": 128, "n_layers": 1, "knn_k": 10, "s_max": 16, "attn_heads": 4,
                 "knn_relations": list(KNN_RELATIONS_DEFAULT),   # 켤 kNN 관계 S2S · S2F (env_config.knn_relations 와 같은 값)
                 "edge_update": False}                      # edge_update: U–S / U–F 간선 층마다 갱신 (false = encoder 임베딩 그대로)
 CRITIC_DEFAULTS = {"cnn_filters": [[16, 3, 2], [32, 3, 2], [64, 3, 1]], "state_features": 128, "local_features": 64,

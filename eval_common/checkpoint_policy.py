@@ -82,7 +82,9 @@ def _get(cfg, key, default=None):
 def structure_diff(train_cfg, env_config, model_config=None):
     """관측 차원 · 네트워크 구조를 정하는 값 중 체크포인트와 실행 설정이 다른 것 [(키, 체크포인트 값, 실행 값)].
     env: max_targets, s_max, cluster.k_max, explore.n_sub_max.
-    model (model_config 를 주면): activation, gnn (embed_dim / n_layers / knn_k / s_max / attn_heads / knn_relations / edge_update)."""
+    model (model_config 를 주면): activation, gnn (embed_dim / n_layers / s_max / attn_heads / knn_relations / edge_update). knn_k 는
+    비교하지 않는다 — 파라미터와 무관한 인접 관계뿐이고, 평가 모델은 체크포인트 config (params.json) 로 만들어 체크포인트의 knn_k 를
+    그대로 쓴다 (LightPolicy · CheckpointPolicy 모두)."""
     from env.role.explore import EXPLORE_DEFAULTS
     from env.role.simulation import CLUSTER_DEFAULTS
     from models.role.net import resolve_model_options
@@ -103,7 +105,8 @@ def structure_diff(train_cfg, env_config, model_config=None):
         mb = resolve_model_options(model_config)
         chk("model.activation", ma["activation"], mb["activation"])
         for k in ma["gnn"]:
-            chk(f"model.gnn.{k}", ma["gnn"][k], mb["gnn"].get(k))
+            if k != "knn_k":
+                chk(f"model.gnn.{k}", ma["gnn"][k], mb["gnn"].get(k))
     return out
 
 
