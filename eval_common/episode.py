@@ -242,6 +242,8 @@ def run_episode_detailed(sim, policy, seed, timeseries=True, decision_log=None, 
     에너지 · 귀환: ret_<원인>_frac (RETURN 시작 원인 비율 — supply / energy (E5) / voluntary_energy / no_candidate / partial,
       env/role/simulation.py RETURN_CAUSES, RETURN 이 없으면 nan), n_returns (RETURN 시작 수), forced_return (E5 수),
       charges_per_uav (UAV 당 충전 횟수), energy_depleted (e < 0 UAV-step, 0 이어야 함), energy_mean (step 평균 팀 에너지 / B),
+      E5 진단 e5_rescue_enroute / e5_search / e5_other (E5 때 역할 RESCUE / EXPLORE / 그 외 수), rescue_wasted_rate (E5 로 해제된
+      구조 목표 / 구조 목표 새 할당, 할당 없으면 nan), e5_fallback_depot_dist (d_kn 없어 depot_dist 대체값을 쓴 수, 0 이어야 함),
       expire_found_rate (발견 후 만료 / N_T = expire_unassigned_rate + expire_assigned_rate).
     역할 결정 비율: dec_role_explore / dec_role_rescue / dec_role_return (그 에피소드 역할 결정 중 각 역할 비율 — 실종자 수 sweep 으로
       실종자 수별 역할 비율). 배치: layout (uniform / cluster / file), layout_K, layout_sigma, layout_rho_bg.
@@ -349,6 +351,8 @@ def run_episode_detailed(sim, policy, seed, timeseries=True, decision_log=None, 
     nd = role_dec.sum()
     m.update({"n_returns": int(n_ret), "forced_return": int(es["forced_return"]), "charges_per_uav": es["charges_per_uav"],
               "energy_depleted": int(es["energy_depleted"]), "energy_mean": es["energy_mean"],
+              **{k: int(es[k]) for k in ("e5_rescue_enroute", "e5_search", "e5_other", "e5_fallback_depot_dist")},
+              "rescue_wasted_rate": es["rescue_wasted_rate"],
               "expire_found_rate": (exp_cause["unassigned"] + exp_cause["assigned"]) / n_t,
               **{f"dec_role_{r}": (float(role_dec[j] / nd) if nd else float("nan"))
                  for j, r in enumerate(("explore", "rescue", "return"))},

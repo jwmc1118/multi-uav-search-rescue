@@ -1124,7 +1124,7 @@ class GridMap:
         """Goal 2 줄 (설명 열 폭을 줄이려고 나눔).
         EXPLORE: 'Goal: R<id> → (x, y) · BFS <n> steps' / '★ goal point  /  ◆ segment medoid' (지도와 같은 아이콘)
         RESCUE : 'Rescue target T<id> (x, y)' / 'BFS <n> steps · deadline left <s>'
-        RETURN : 'Return to depot' / 'BFS <n> steps'"""
+        RETURN : 'Return to depot' / 'd_kn <n> steps' (귀환 거리 — 관측된 free 셀만)"""
         surf, sim = self.screen, self.sim
         a = sim.agents[i]
         bfs = lambda cell: (f"BFS {sim._dist(i, cell)} steps" if sim._dist(i, cell) < 10 ** 9 else "BFS unreachable")
@@ -1137,7 +1137,8 @@ class GridMap:
             return
         if a.mode is Mode.RETURN:
             line("Return to depot", y)
-            line(bfs(sim.depot), y + lh)
+            dk = sim.d_kn(i)
+            line(f"d_kn {dk} steps" if dk is not None else "d_kn unreachable", y + lh)
             return
         if a.goal is None:
             line(f"Goal: R{i} -- (no goal)", y, UI["subtext"])

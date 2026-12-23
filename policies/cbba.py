@@ -12,12 +12,12 @@
         dpair(j, k) 생존자 j -> k BFS 거리 (그룹 지도)
         deadline(j) 생존자 j 의 마감 τ_j,  t = 현재 시각,  lam = 시간 할인 λ
         budget      {i: e^i / drain} 남은 에너지로 갈 수 있는 칸 수 (None = 에너지 제약 없음)
-        ddep(j)     생존자 j -> depot BFS 거리 (그룹 지도, 미지 통과 — budget 과 함께)
+        ddep(j)     생존자 j -> depot 귀환 거리 d_known (그룹 지도, 관측된 free 셀만 — budget 과 함께, 번들 끝 구간에만 씀)
         반환 (경로 {i: [생존자] (이동 순서, 첫 항목 = assigned_target)}, {"rounds", "cap_hit"})
 
 경로 점수  S_i(p) = Σ_{j ∈ p} λ^(τ_ij(p) - t) 1[τ_ij(p) <= τ_j],  τ_ij = 현재 위치에서 p 순서대로 이동한 도착 시각 (1 칸 = 1 step).
            삽입 후 경로의 어느 생존자라도 마감을 넘기면 그 삽입은 불가 (그래서 남은 경로는 항상 모두 마감 안).
-           에너지: 경로 이동 길이 L^i(p) (현재 위치 -> 경로 순서대로 BFS 거리 합) + d(마지막 생존자, depot) <= e^i / drain 이 아니면
+           에너지: 경로 이동 길이 L^i(p) (현재 위치 -> 경로 순서대로 BFS 거리 합) + d_known(마지막 생존자, depot) <= e^i / drain 이 아니면
            그 삽입도 불가 (한계 점수 0 — 입찰하지 않음).
            삽입 위치 = fixed 뒤의 모든 위치, 한계 점수 c_ij = max_pos S(p ⊕_pos j) - S(p).
 1 단계     (번들 만들기) 경로 길이 < L_i 인 동안 이길 수 있는 (c_ij > y_j, 같으면 UAV 번호가 작은 쪽) 생존자 중 c_ij 최대

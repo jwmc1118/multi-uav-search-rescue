@@ -8,15 +8,17 @@
         RETURN 은 귀환 거리장 d_kn (관측된 free 셀만 지나는 depot BFS, 매 step 다시 계산) 을 따라 내려간다.
 에너지  e^i (최대 B = battery_capacity), 매 step battery_drain 소모 (이동 · 정지 모두), depot 에서 구호품과 함께 B 로 충전.
         d_kn(p) = 신념 지도에서 관측된 free 셀만 지나는 8-연결 BFS 거리 (미지 · 장애물 통과 불가) — 그룹 지도마다 step 당 1 회
-        (지도 내용이 같으면 캐시), 쓰는 곳은 RETURN 이동 경로 · 강제 귀환 판단 · U 노드 depot_bfs 뿐.
+        (지도 내용이 같으면 캐시). "어떤 지점 -> depot" 구간은 모두 d_kn: RETURN 이동 경로 · 강제 귀환 판단 · U 노드 depot_bfs ·
+        ε 의 귀환 구간 · CBBA 번들 끝 -> depot · σ 의 depot 경유 첫 구간 · critic role_group depot_dist. (목표까지 d(p_i, p) 와
+        σ 의 depot -> 생존자 구간은 미지 통과 BFS 그대로.)
         강제 귀환 (E5, 이벤트 "5"): 이동 전에 다음 셀 p' (계획 경로의 다음 셀, 정지면 현재 셀) 에 대해 e - drain < drain · d_kn(p')
         (p' 가 미관측이면 d_kn(p) + 1) 이면 그 UAV 는 p' 로 가지 않고 RETURN 으로 바꿔 d_kn 경로로 이동 (맡던 생존자 · CBBA 번들
         해제). 다음 step 재결정 원인 "5" (역할 마스크 RETURN 만), depot 도착 ("3") 까지 다른 재결정 원인 (periodic / "1" / "4") 에서 제외.
         불변식 e^i_t >= drain · d_kn(p^i_t) (d_kn 은 지도가 넓어질수록 줄기만 함) -> 고갈 없음 (energy_depleted = 0).
-        에너지 실현 가능성 ε^i(p) = 1[e^i_t >= drain · (d(p^i_t, p) + d(p, p_dep))] (d = 기존 BFS, 미지 통과, d(p, p_dep) = 그룹
-        depot 장): 구조 후보 (할당 가능 판정 _assignable · victim_slots · |A_g|) 와 탐색 후보 (덩어리의 가장 가까운 셀 k_pos,
+        에너지 실현 가능성 ε^i(p) = 1[e^i_t >= drain · (d(p^i_t, p) + d_kn(p, p_dep))] (d = 기존 BFS, 미지 통과, d_kn 도달 불가면
+        ε = 0): 구조 후보 (할당 가능 판정 _assignable · victim_slots · |A_g|) 와 탐색 후보 (덩어리의 가장 가까운 셀 k_pos,
         explore_mask) 에서 ε = 0 인 후보를 뺀다 (모든 파이프라인 공통, 점수 · 효용은 그대로). CBBA 는 경로 이동 길이 + 마지막
-        생존자 -> depot 거리 <= 에너지인 삽입만 (policies/cbba.py).
+        생존자 -> depot d_kn <= 에너지인 삽입만 (policies/cbba.py).
 역할    EXPLORE / RESCUE / RETURN (env.core.modes.Mode). 역할 마스크 (부분 귀환 포함):
             cap = 0                                       RETURN, EXPLORE
             0 < cap < cap_max, 부족분 >= return_min_deficit  RESCUE, EXPLORE, RETURN
@@ -445,7 +447,8 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         return d if d >= 0 else None
 
     def depot_dist(self, i, cell):
-        """d(cell, p_dep) — UAV i 그룹 지도의 depot BFS 장 (미지 통과, 기존 BFS) 에서 (도달 불가 None)."""
+        """d(cell, p_dep) — UAV i 그룹 지도의 depot BFS 장 (미지 통과, 기존 BFS) 에서 (도달 불가 None). 귀환 거리는 d_kn —
+        이 값은 _energy_short 의 마지막 대체값 (d_kn 이 없을 때, e5_fallback_depot_dist 로 셈) 에만 쓴다."""
         d = int(self.group_depot_field[self.comp[i]][cell[0], cell[1]])
         return d if d >= 0 else None
 
@@ -454,10 +457,10 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         return int(self.cfg["battery_drain"])
 
     def feasible(self, i, cell, d=None):
-        """에너지 실현 가능성 ε^i(p) = 1[e^i_t >= drain (d(p^i_t, p) + d(p, p_dep))] (d = 기존 BFS, 미지 통과). d = 이미 구한
-        d(p^i_t, p) (없으면 계산)."""
+        """에너지 실현 가능성 ε^i(p) = 1[e^i_t >= drain (d(p^i_t, p) + d_known(p, p_dep))] (d = 기존 BFS, 미지 통과 / d_known =
+        관측된 free 셀만 지나는 귀환 거리 d_kn, 도달 불가면 ε = 0). d = 이미 구한 d(p^i_t, p) (없으면 계산)."""
         d = self._dist(i, cell) if d is None else d
-        dd = self.depot_dist(i, cell)
+        dd = self.d_kn(i, cell)
         return d < 10 ** 9 and dd is not None and self.agents[i].energy >= self.drain * (d + dd)
 
     @timed("dist")
@@ -656,8 +659,8 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
     def _assign_inputs(self, i, s_list):
         """UAV i 의 구조 할당 입력 (정수 원값, policies/rescue_assign.py) — rl_observation 과 assign_view 가 같이 쓴다.
         s_list = S 노드 (s_nodes). 반환 (s_ids (S,) 생존자 번호 (-1 채움), asg_d (S,) i -> S BFS (도달 불가 -1), asg_tau (S,) τ - t,
-        asg_pair (S, S) S 끼리 그룹 지도 BFS 칸 수 (rescue cbba 이고 결정이 있는 그룹만, 아니면 -1), asg_dep (S,) S -> depot BFS
-        (그룹 depot 장, 미지 통과, 도달 불가 -1 — CBBA 에너지 제약))."""
+        asg_pair (S, S) S 끼리 그룹 지도 BFS 칸 수 (rescue cbba 이고 결정이 있는 그룹만, 아니면 -1), asg_dep (S,) S -> depot 귀환 거리
+        d_kn (그룹 지도, 관측된 free 셀만, 도달 불가 -1 — CBBA 에너지 제약))."""
         S = self.s_max
         s_ids = np.full(S, -1.0, np.float32)
         asg_d = np.full(S, -1.0, np.float32)
@@ -670,7 +673,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
             d_own = self._dist(i, t.pos)
             asg_d[s_] = float(d_own) if d_own < 10 ** 9 else -1.0
             asg_tau[s_] = float(_deadline(t) - self.time)
-            dd = self.depot_dist(i, t.pos)
+            dd = self.d_kn(i, t.pos)
             asg_dep[s_] = -1.0 if dd is None else float(dd)
         g = self.comp[i]
         if s_list and self.components["rescue"] == "cbba" and self._group_active(g):   # CBBA 경로 거리 (S 노드끼리)
@@ -1012,6 +1015,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         self._assign_rescue(i, ti)
         if not keep:
             self._log_rescue_choice(i, ti)
+            self.ev_stats["rescue_assigned"] += 1               # 구조 목표 새 할당 (같은 생존자 재선택 제외)
         sub_valid["rescue"][i] = not keep
         res_group.setdefault(g, []).append(i)
 
@@ -1124,7 +1128,8 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         cand = [ti for ti in pool if not any(ti in f for f in fixed.values())]
         diam = self._group_diameter(g)
         max_rounds = max(1, int(math.ceil(float(cfg["max_rounds_factor"]) * len(cand) * max(1, diam))))
-        dep = lambda j: (lambda d: float("inf") if d is None else float(d))(self.depot_dist(agents[0], cells[j]))
+        dep = lambda j: (lambda d: float("inf") if d is None else float(d))(self.d_kn(agents[0], cells[j]))   # 번들 끝 -> depot
+        #   d_known (그룹 g 의 지도 — agents 가 모두 그룹 g 라 같은 장)
         paths, info = cbba(agents, fixed, {i: int(self.agents[i].capacity) for i in agents}, cand, d0, dpair,
                            lambda j: _deadline(self.targets[j]), self.time, float(cfg["lambda"]), max_rounds,
                            budget={i: float(self.agents[i].energy // self.drain) for i in agents}, ddep=dep)
@@ -1363,7 +1368,11 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                                                                    # 규칙 role: 배정 못 받은 RESCUE 후보 -> EXPLORE / RETURN
                          "return_causes": {c: 0 for c in RETURN_CAUSES},   # RETURN 시작 원인 (_return_start)
                          "forced_return": 0, "energy_min": [],     # 강제 귀환 (E5) 수, step 별 팀 최소 에너지 / B
-                         "energy_mean": []}                        # step 별 팀 평균 에너지 / B
+                         "energy_mean": [],                        # step 별 팀 평균 에너지 / B
+                         # E5 진단: 강제 귀환 때 역할 (RESCUE / EXPLORE / 그 외), E5 로 해제된 구조 목표 · 구조 목표 새 할당 수,
+                         # _energy_short 에서 d_kn 이 없어 depot_dist 대체값을 쓴 수 (0 이어야 함)
+                         "e5_rescue_enroute": 0, "e5_search": 0, "e5_other": 0, "rescue_wasted": 0, "rescue_assigned": 0,
+                         "e5_fallback_depot_dist": 0}
         self._return_cause_now = {}                         # 이번 step RETURN 시작 원인 {UAV: 원인}
         self._partial_pending = [False] * n                 # 부분 귀환 중 (도착하면 그 뒤 구조 수 세기 시작)
         self._after_partial = [None] * n                    # 부분 귀환 충전 후 다음 충전까지 구조 수
@@ -1498,6 +1507,10 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                "return_causes": dict(st["return_causes"]),          # RETURN 시작 원인별 수 (RETURN_CAUSES)
                "forced_return": st["forced_return"],                # 강제 귀환 (E5) 수
                "energy_depleted": self.energy_depleted,             # e < 0 이 된 UAV-step (0 이어야 함)
+               "e5_rescue_enroute": st["e5_rescue_enroute"], "e5_search": st["e5_search"], "e5_other": st["e5_other"],
+               "rescue_wasted": st["rescue_wasted"], "rescue_assigned": st["rescue_assigned"],
+               "rescue_wasted_rate": st["rescue_wasted"] / st["rescue_assigned"] if st["rescue_assigned"] else float("nan"),
+               "e5_fallback_depot_dist": st["e5_fallback_depot_dist"],
                "charges_per_uav": float(np.mean([a.charges for a in self.agents])),   # UAV 당 충전 (depot 도착) 횟수
                "energy_mean": float(np.mean(st["energy_mean"])) if st["energy_mean"] else float("nan"),   # step 평균 팀 에너지 / B
                "energy_min": float(np.min(st["energy_min"])) if st["energy_min"] else float("nan"),       # 에피소드 최소 에너지 / B
@@ -1743,7 +1756,11 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         d = self.d_kn(i, nxt)
         if d is None:
             d0 = self.d_kn(i)
-            d = d0 + 1 if d0 is not None else (self.depot_dist(i, nxt) or 0)
+            if d0 is not None:
+                d = d0 + 1
+            else:                                               # 안전장치 (d_kn 둘 다 없음) — 횟수 e5_fallback_depot_dist (0 이어야 함)
+                self.ev_stats["e5_fallback_depot_dist"] += 1
+                d = self.depot_dist(i, nxt) or 0
         return a.energy - self.drain < self.drain * d
 
     def _force_return(self, i):
@@ -1751,6 +1768,14 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
         다른 재결정 원인 제외 (a.forced_return), 다음 step 재결정 원인 "5"."""
         a = self.agents[i]
         prev = a.mode
+        st = self.ev_stats
+        if prev is Mode.RESCUE:                                 # E5 진단: 그때 역할 (RESCUE = 목표 생존자로 가던 중)
+            st["e5_rescue_enroute"] += 1
+            st["rescue_wasted"] += int(a.assigned_target is not None)   # 구조 못 하고 해제된 구조 목표
+        elif prev is Mode.EXPLORE:
+            st["e5_search"] += 1
+        else:
+            st["e5_other"] += 1
         self._role_transition(i, prev, Mode.RETURN, prev_allowed=False)
         self._return_start(i, prev, "return_energy")
         self._assign_return(i)
@@ -1783,14 +1808,12 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
     def map_features(self, i):
         """critic role_group 의 지도 특징 3 개 (UAV i 의 그룹 공유 지도 기준) — 원래 단위 (칸 수). 도달 불가 / 없음 = None.
         덩어리 값은 추정 담당 셀을 뺀 셀 기준: nearest_cluster_dist = 덩어리마다 가장 가까운 셀 (blob_dist) 까지 BFS 의 최솟값,
-        largest_cluster_size = 가장 큰 셀 수."""
-        f = self.fields[i]
+        largest_cluster_size = 가장 큰 셀 수, depot_dist = 귀환 거리 d_kn(p_i, p_dep)."""
         cl = self.clusters_of(i)
         near = [d for d in (self.blob_dist(i, c) for c in cl) if d is not None]
-        dd = int(f[self.depot])
         return {"nearest_cluster_dist": min(near) if near else None,
                 "largest_cluster_size": max((len(self._blob_cells_for_split(self.comp[i], c)) for c in cl), default=0),
-                "depot_dist": dd if dd >= 0 else None}
+                "depot_dist": self.d_kn(i)}                     # 귀환 거리 d_kn (관측된 free 셀만)
 
     # ================================================================ 보상
 
@@ -2151,15 +2174,15 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
             goal[c[0], c[1], 0] = 1.0
         return np.concatenate([base, _pool(goal, self.cfg["global_downsample"])], axis=-1)
 
-    def eta(self, l, d_ls, d_ds):
-        """UAV l 이 생존자 s 에 닿는 예상 시간 (step, v = 1 칸 / step — Robot.MOVES 8 방향 1 칸): 용량이 있고 에너지 실현 가능
-        (e^l >= drain (d_ls + d_ds)) 이면 BFS(l, s), 그 외 (용량 0 또는 에너지 부족) 는 depot 경유 BFS(l, depot) + BFS(depot, s)
-        (d_ds = 그룹 depot 필드). 도달 불가면 None."""
+    def eta(self, l, cell, d_ls, d_ds):
+        """UAV l 이 생존자 s (위치 cell) 에 닿는 예상 시간 (step, v = 1 칸 / step — Robot.MOVES 8 방향 1 칸): 용량이 있고 에너지
+        실현 가능 (ε^l(p_s) = 1, feasible — e^l >= drain (d_ls + d_known(p_s, p_dep))) 이면 BFS(l, s), 그 외 (용량 0 또는 ε = 0) 는
+        depot 경유 d_known(p_l, p_dep) + BFS(depot, s) (d_ds = 그룹 depot 필드, 미지 통과). 도달 불가면 None."""
         a = self.agents[l]
-        if a.capacity > 0 and d_ls < 10 ** 9 and d_ds >= 0 and a.energy >= self.drain * (d_ls + d_ds):
+        if a.capacity > 0 and self.feasible(l, cell, d_ls):
             return float(d_ls)
-        d_ld = self._dist(l, self.depot)
-        return None if d_ld >= 10 ** 9 or d_ds < 0 else float(d_ld + d_ds)
+        d_ld = self.d_kn(l)
+        return None if d_ld is None or d_ds < 0 else float(d_ld + d_ds)
 
     def backlog(self):
         """그룹 context c_bl = min(1, (그룹이 아는 발견 · 미구조 · 미만료 생존자 수) / (Σ_{그룹 UAV} q^i_t + 1)) (N,) — 분자는
@@ -2255,7 +2278,7 @@ class RoleSimulation(ExploreMixin, BaseSimulation):
                 for l in members:
                     d = self._dist(l, t.pos)
                     us_d[l, s_] = self._nd(d)
-                    eta = self.eta(l, d, d_ds)
+                    eta = self.eta(l, t.pos, d, d_ds)
                     if eta is not None and tau > 0:
                         us_sigma[l, s_] = float(_clip((tau - self.time - eta) / tau, -1, 1))
             if "S2S" in self.knn_relations and active[g] and len(s_list) > 1:   # S–S kNN 간선 거리 (끈 관계면 1 그대로)

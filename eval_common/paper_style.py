@@ -64,6 +64,8 @@ LABEL = {"rescue_rate": "Rescue rate", "expire_rate": "Expire rate", "discover_r
          "ret_voluntary_energy_frac": "Return: voluntary (energy)", "ret_no_candidate_frac": "Return: no candidate",
          "ret_partial_frac": "Return: partial", "n_returns": "Returns / episode", "forced_return": "Forced returns (E5)",
          "charges_per_uav": "Charges / UAV", "energy_depleted": "Energy depleted (UAV-steps)", "energy_mean": "Mean energy / B",
+         "e5_rescue_enroute": "E5 while rescuing", "e5_search": "E5 while exploring", "e5_other": "E5 (other role)",
+         "rescue_wasted_rate": "Rescue targets lost to E5", "e5_fallback_depot_dist": "E5 depot_dist fallbacks",
          "expire_found_rate": "Expired after discovery", "dec_role_explore": "Role decisions: explore",
          "dec_role_rescue": "Role decisions: rescue", "dec_role_return": "Role decisions: return",
          "layout_rho_bg": r"$\rho_{bg}$", "layout_K": "Clusters K", "layout_sigma": r"Cluster spread $\sigma$",
@@ -75,6 +77,7 @@ _LOWER = ("expire_rate", "expire_undiscovered_rate", "expire_unassigned_rate", "
           "conflict_concurrent_per_dec", "conflict_concurrent_same_group_per_dec", "conflict_concurrent_cross_group_per_dec",
           "wasted_trips_per_dec", "wasted_steps_per_dec", "conflict_reward_per_dec", "same_cell", "conflict_cross",
           "decision_ms", "infer_ms_per_uav", "unresolved_end_rate", "expire_found_rate", "energy_depleted", "forced_return",
+          "e5_rescue_enroute", "e5_search", "e5_other", "rescue_wasted_rate", "e5_fallback_depot_dist",
           *(f"t_{k}_ms" for k in STAGE_NAMES))
 BETTER = {**{k: 1 for k in _HIGHER}, **{k: -1 for k in _LOWER}}   # 지표의 좋은 방향 (없는 지표 = 방향 없음: 굵게 · 분리 판정 안 함)
 ROLE_COLORS = {"explore": OKABE_ITO["skyblue"], "rescue": OKABE_ITO["orange"], "return": OKABE_ITO["gray"]}

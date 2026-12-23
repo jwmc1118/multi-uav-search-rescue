@@ -34,6 +34,9 @@ class RoleCallbacks(DefaultCallbacks):
                            no_candidate / partial, 에피소드 RETURN 시작 수로 나눔, RETURN 이 없으면 기록 안 함)
         charges_per_uav : UAV 당 에피소드 충전 (depot 도착) 횟수,  forced_return : 강제 귀환 (E5) 수,
         energy_depleted : e < 0 이 된 UAV-step (0 이어야 함),  energy_mean : step 평균 팀 에너지 / B
+        e5_rescue_enroute / e5_search / e5_other : 강제 귀환 (E5) 때 역할이 RESCUE (목표 생존자로 가던 중) / EXPLORE / 그 외 인 수,
+        rescue_wasted_rate : E5 로 구조 못 하고 해제된 구조 목표 / 구조 목표 새 할당 수 (할당이 없으면 기록 안 함),
+        e5_fallback_depot_dist : _energy_short 에서 d_kn 이 없어 depot_dist 대체값을 쓴 수 (0 이어야 함)
     iteration (on_train_result)
         decisions_per_batch_{role,rescue,explore} : train batch 당 네트워크별 학습 결정 수            (fig_learning e)
         eval/rescue_rate (+ _std), eval/expired_rate, eval/episode_len, eval/explored_rate, eval/n_seeds : eval.every iteration
@@ -80,7 +83,8 @@ class RoleCallbacks(DefaultCallbacks):
             n_ret = sum(rc.values())
             if n_ret:
                 m.update({f"ret_{k[len('return_'):]}_frac": v / n_ret for k, v in rc.items()})
-            for k in ("charges_per_uav", "forced_return", "energy_depleted", "energy_mean"):
+            for k in ("charges_per_uav", "forced_return", "energy_depleted", "energy_mean", "e5_rescue_enroute", "e5_search",
+                      "e5_other", "rescue_wasted_rate", "e5_fallback_depot_dist"):
                 if k in es and es[k] == es[k]:
                     m[k] = float(es[k])
 

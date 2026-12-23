@@ -138,6 +138,11 @@ metrics:                        # summary.csv 에 남길 seed 별 지표 (eval_c
   - charges_per_uav             # UAV 당 충전 (depot 도착) 횟수
   - energy_depleted             # e < 0 이 된 UAV-step (0 이어야 함)
   - energy_mean                 # step 평균 팀 에너지 / B
+  - e5_rescue_enroute           # E5 진단: 강제 귀환 때 RESCUE 중 (목표 생존자로 가던 중) 수
+  - e5_search                   #   EXPLORE 중 수
+  - e5_other                    #   그 외 역할 수
+  - rescue_wasted_rate          #   E5 로 구조 못 하고 해제된 구조 목표 / 구조 목표 새 할당
+  - e5_fallback_depot_dist      #   d_kn 이 없어 depot_dist 대체값을 쓴 수 (0 이어야 함)
   - expire_found_rate           # 발견 후 만료 / N_T
   - dec_role_explore            # 역할 결정 중 EXPLORE 비율 (실종자 수 sweep = 실종자 수별 역할 비율)
   - dec_role_rescue             #   RESCUE

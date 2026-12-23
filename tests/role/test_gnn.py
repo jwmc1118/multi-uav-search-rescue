@@ -7,7 +7,7 @@
     세 네트워크 같음), S 노드 = 그룹이 아는 생존자만, 값: 절대 위치, 에너지 e / B, d_kn depot BFS, 그룹 context [ρ, η, ν, c_bl, c_dem,
     ω^g_i, t / T_max] (ω = 결정 UAV 자신의 team_omega, c_bl = backlog, c_dem = N_T / (N_T + |U| q_max)), U–U 간선 = (Δx, Δy, BFS(a, b)), U–S BFS 와 ETA 기반 σ, 앞 차례
     RESCUE 결정이 뒤 그래프에 반영
-[1b] σ: 용량 0 이면 depot 경유 ETA = BFS(l, depot) + BFS(depot, s), 용량 > 0 이면 ETA = BFS(l, s)
+[1b] σ: 용량 0 이면 depot 경유 ETA = d_kn(l, depot) + BFS(depot, s), 용량 > 0 이면 ETA = BFS(l, s)
 [2] attention 집계 순열 불변, 패딩 노드 무영향 (출력 0), U–S 간선 갱신도 순열 불변
 [3] 2-hop: A–B–C 사슬에서 L = 1 이면 C 가 A 에 안 닿고 L = 2 면 닿음
 [4] 그룹 연결도 ω^g_i = (|U_i| - 1) / (|U| - 1) (U_i = 통신 그룹): 그룹 {3, 2} -> 3 쪽 0.5, 2 쪽 0.25
@@ -122,7 +122,7 @@ def check_graph(steps=200):
                     d_ds = int(sim.group_depot_field[sim.comp[i]][tg.pos])
                     for l in np.flatnonzero(mU):
                         d = sim._dist(l, tg.pos)
-                        eta = sim.eta(l, d, d_ds)
+                        eta = sim.eta(l, tg.pos, d, d_ds)
                         assert abs(eUS[l, s_, 0] - sim._nd(d)) < 1e-6, "U–S BFS"
                         sig = -1.0 if eta is None else float(np.clip((tau - sim.time - eta) / tau, -1, 1))
                         assert abs(eUS[l, s_, 1] - sig) < 1e-5, ("σ", eUS[l, s_, 1], sig)
@@ -177,7 +177,7 @@ def check_sigma_depot():
         ob = sim.rl_observation()
         s_ = list(ob["agents"][0]["s_ids"]).index(v)
         d = sim._dist(0, sim.targets[v].pos)
-        eta = d if cap > 0 else sim._dist(0, sim.depot) + int(sim.group_depot_field[sim.comp[0]][sim.targets[v].pos])
+        eta = d if cap > 0 else sim.d_kn(0) + int(sim.group_depot_field[sim.comp[0]][sim.targets[v].pos])
         want = float(np.clip((200 - 10 - eta) / 200, -1, 1))
         got = float(ob["agents"][0]["us_sigma"][0, s_])
         assert abs(got - want) < 1e-6, (cap, got, want)

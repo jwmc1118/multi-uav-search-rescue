@@ -15,7 +15,8 @@
   learn → learn). learn 은 저장 모델의 가중치에서 시작할 수 있다.
 - **배터리** UAV 마다 에너지 e (최대 B = `battery_capacity` 150, 매 step `battery_drain` 1 소모, depot 에서 구호품 (q_max 5) 과
   함께 충전). 귀환 거리 d_kn (관측된 free 셀만 지나는 depot BFS) 으로 RETURN 이동 · 강제 귀환 (E5) · U 노드 depot BFS 를 정하고,
-  구조 / 탐색 후보는 에너지 실현 가능 ε^i(p) = 1[e >= d(p_i, p) + d(p, depot)] 인 것만 (모든 파이프라인). 아래 '배터리 · 귀환'.
+  구조 / 탐색 후보는 에너지 실현 가능 ε^i(p) = 1[e >= d(p_i, p) + d_kn(p, depot)] 인 것만 (모든 파이프라인 — 어떤 지점 → depot
+  구간은 모두 d_kn). 아래 '배터리 · 귀환'.
 - **학습 구간** 결정 단위 SMDP GAE. rescue / explore 는 같은 네트워크의 다음 결정 또는 그 역할을 벗어나는 순간까지 (`training/role/ppo.py`).
 - 모든 명령은 **레포 루트에서** 실행한다. 참고 논문 `paper/` 는 저작권 때문에 git 에 올리지 않는다.
 
@@ -310,9 +311,9 @@ python -m tests.role.test_stage_timer     # 결정 시간 단계 (배타 구간 
 - 강제 귀환 E5: 이동 전에 e − drain < drain · d_kn(다음 셀) 이면 다음 셀로 가지 않고 RETURN 으로 바꿔 d_kn 경로로 이동, 맡던
   생존자 claim · CBBA 번들 해제. 다음 step 재결정 원인 "5" (역할 마스크 RETURN 만 — 학습 정책은 선택지 하나), depot 도착 ("3") 까지
   다른 재결정 원인에서 제외. 불변식 e^i_t ≥ drain · d_kn(p^i_t) 이라 고갈이 없다.
-- 에너지 실현 가능성 ε^i(p) = 1[e^i_t ≥ drain (d(p^i_t, p) + d(p, p_dep))] (d = 미지 통과 BFS, d(p, p_dep) = 그룹 depot 장): 구조
+- 에너지 실현 가능성 ε^i(p) = 1[e^i_t ≥ drain (d(p^i_t, p) + d_kn(p, p_dep))] (d = 미지 통과 BFS, d_kn 도달 불가면 ε = 0): 구조
   후보 (victim_slots · |A_g| — 에너지 조건을 만족하는 결정 UAV 기준) · 탐색 후보 (덩어리의 가장 가까운 셀 k_pos) 에서 뺀다.
-  LLF 는 후보 슬롯이 이미 ε 를 반영하므로 σ_k 의 min · 배정도 ε = 1 인 UAV 만 본다. CBBA 는 경로 길이 + 마지막 생존자 → depot >
+  LLF 는 후보 슬롯이 이미 ε 를 반영하므로 σ_k 의 min · 배정도 ε = 1 인 UAV 만 본다. CBBA 는 경로 길이 + 마지막 생존자 → depot (d_kn) >
   e 인 삽입을 입찰하지 않는다. MinPos / Utility 는 후보 덩어리만 제한 (점수 그대로).
 - 역할 마스크 RETURN: 물품 0 · 부분 귀환 · 나머지 모두 막힘 · e / B ≤ `return_energy_frac` (0.5, 자발적 충전 귀환 — 규칙 파이프라인은
   스스로 고르지 않음) · E5 (RETURN 만).

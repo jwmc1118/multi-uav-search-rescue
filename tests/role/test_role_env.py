@@ -80,7 +80,7 @@ def check_rescue_mask_conflict():
     t = sim.targets[0]
     t.discovered_at = 0
     for k in range(sim.n_agents):
-        sim.knowledge.known_free[k][t.pos] = True
+        sim.knowledge.known_free[k][:] = ~np.asarray(sim.obstacles, bool)   # 지도 전체 관측 — 귀환 거리 d_kn 이 닿게 (ε)
     sim._pair_cache.clear()                                # step 내 캐시 (그룹이 아는 생존자) 를 바꾼 지식으로 다시
     sim._prepare_role()
     sim._set_decide_order()                                # |A_g| (rescue llf 기본 조합의 RESCUE 마스크) 를 지금 지식으로

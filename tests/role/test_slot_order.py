@@ -31,6 +31,8 @@ def _sim(s_max):
     sim.time = 0
     spec = {"A": (50, 60), "B": (5, 100), "C": (10, 30), "D": (8, 28), "E": (8, 28)}
     names = sorted(spec)                                        # 번호 순 = A, B, C, D, E (D < E)
+    sim.knowledge.known_free[0][:] = ~np.asarray(sim.obstacles, bool)   # 지도 전체 관측 — 귀환 거리 d_kn 이 닿게 (ε 의 귀환 구간)
+    sim._prepare_role()
     field = np.full((sim.rows, sim.cols), -1, np.int32)
     ids = {}
     for ti, t in enumerate(sim.targets):

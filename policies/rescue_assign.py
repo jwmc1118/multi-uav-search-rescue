@@ -5,8 +5,8 @@ env (env/role/simulation.py _assign_pending) 가 결정 시점의 할당 입력 
 step 수):
 
     view(ob) / make_view(get)  관측 한 행 -> {s_ids (N,S), rescue_mask (N,S), asg_d (N,S) UAV -> 자기 S 노드 BFS, asg_tau (N,S) τ - t,
-              asg_pair (N,S,S) 자기 S 노드끼리 BFS (그룹 지도, rescue cbba 만), asg_dep (N,S) S 노드 -> depot BFS (그룹 지도, -1
-              도달 불가), budget (N,) e / drain (남은 에너지로 갈 칸 수), cap (N,) 남은 용량, role (N,) 지금 역할,
+              asg_pair (N,S,S) 자기 S 노드끼리 BFS (그룹 지도, rescue cbba 만), asg_dep (N,S) S 노드 -> depot d_known (그룹 지도, 관측된
+              free 셀만, -1 도달 불가), budget (N,) e / drain (남은 에너지로 갈 칸 수), cap (N,) 남은 용량, role (N,) 지금 역할,
               target (N,) RESCUE 목표 (-1 없음), kappa (N,) 재결정 안 함, group (N,N), adj (N,N)}. env 는 결정 시점의
               RoleSimulation.assign_view() (관측 rl_observation 과 같은 함수 · 같은 값 — 관측 없이 직접 계산).
     UAV i 의 후보 = 자기 생존자 슬롯 (rescue_mask — 그룹 belief 상 미구조 · 미만료, 재결정하지 않는 UAV 가 맡지 않음, i 가 마감 안에

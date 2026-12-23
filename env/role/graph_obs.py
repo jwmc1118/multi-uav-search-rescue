@@ -7,8 +7,9 @@
 BFS 거리는 모두 BFS / d_max (도달 불가 1). 같은 이벤트의 순차 결정 중 앞 차례 결정 (역할, 목표, κ) 은 모델이 결정마다 반영한다.
 depot 은 노드가 아니다 (U 노드의 depot BFS 특징 · σ 의 depot 경유 ETA 로만 들어간다).
 에너지 · 귀환 (env/role/simulation.py): e^i (최대 B = battery_capacity, 매 step battery_drain 소모, depot 에서 충전).
-    d_kn = 신념 지도에서 관측된 free 셀만 지나는 BFS 귀환 거리 (RETURN 이동 · 강제 귀환 E5 · U 노드 depot_bfs).
-    에너지 실현 가능성 ε^i(p) = 1[e^i >= d(p^i, p) + d(p, p_dep)] (d = 미지 통과 BFS) — 구조 후보 (S 노드 앞쪽 · rescue_mask) 와
+    d_kn = 신념 지도에서 관측된 free 셀만 지나는 BFS 귀환 거리 — "어떤 지점 -> depot" 구간은 모두 이것 (RETURN 이동 · 강제 귀환
+    E5 · U 노드 depot_bfs · ε 의 귀환 구간 · CBBA 번들 끝 -> depot · σ 의 depot 경유 첫 구간).
+    에너지 실현 가능성 ε^i(p) = 1[e^i >= drain (d(p^i, p) + d_kn(p, p_dep))] (d = 미지 통과 BFS, d_kn 도달 불가면 ε = 0) — 구조 후보 (S 노드 앞쪽 · rescue_mask) 와
     탐색 후보 (explore_mask, 덩어리의 가장 가까운 셀 k_pos 기준) 에서 ε = 0 인 후보를 뺀다. 역할 마스크: e / B <= return_energy_frac
     면 RETURN 허용, 강제 귀환 (재결정 원인 "5") 이면 RETURN 만.
 
@@ -39,7 +40,7 @@ depot 은 노드가 아니다 (U 노드의 depot BFS 특징 · σ 의 depot 경�
 간선 (엣지 텐서 E[a, b] 는 a 행 · b 열, 상대 위치 = pos_b - pos_a — 받는 노드 기준 보내는 노드의 위치)
     U–U  Δx, Δy, BFS(a, b) (UAV a 의 BFS 장에서 b 위치 — 추가 BFS 없음)                                              = 3
     U–S  BFS(l, s), 골든타임 여유 σ = (τ - t - ETA) / τ ∈ [-1, 1] (ETA = BFS(l, s) — 물품이 있고 ε^l(p_s) = 1 일 때, 그 외 (물품 0
-         또는 에너지 부족) 는 BFS(l, depot) + BFS(depot, s), v = 1 칸 / step, 도달 불가면 -1), s 가 l 의 현재 목표                  = 3
+         또는 ε = 0) 는 d_kn(p_l, depot) + BFS(depot, s), v = 1 칸 / step, 도달 불가면 -1), s 가 l 의 현재 목표                    = 3
     U–F  덩어리의 가장 가까운 셀까지 BFS, l 이 지금 배정된 덩어리                                                   = 2
     아래 kNN 간선은 knn_relations 에 켠 관계만 (model gnn.knn_relations = env_config.knn_relations, 기본 [S2S, S2F] — 끈 관계는 env
     가 그 거리 (ss_dist / sf_dist) 를 계산하지 않고 1 로 채우며 (관측 키 · shape 는 그대로) 모델도 그 간선 · 관계를 만들지 않는다)
